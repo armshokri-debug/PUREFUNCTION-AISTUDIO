@@ -256,6 +256,18 @@ const today = iso(new Date());
   ok(await R.getByLabel('Calories (kcal)', { exact: true }).isEditable() && mock.db.food_entries.length === 2, 'manual entry remains available without saving');
   ok(mock.log.filter(l => l.includes('/functions/v1/food-parse')).length === foodNetworkBefore, 'local food analysis never invokes external AI endpoint');
   await R.getByLabel('Food and portion', { exact: true }).fill('');
+  await R.getByText('Search food library', { exact: true }).click();
+  await R.getByLabel('Search food library', { exact: true }).fill('white rice');
+  const rawRiceReference = R.getByRole('radio', { name: /White Rice \(Raw\).*FDC 168877/ });
+  await rawRiceReference.check();
+  await R.getByLabel('Library weight in grams').fill('100');
+  await R.getByRole('button', { name: 'Add selected food', exact: true }).click();
+  await R.getByRole('button', { name: 'Analyze food', exact: true }).click();
+  ok(await R.getByLabel('Estimated calories for White Rice (Raw)').inputValue() === '365', 'library selection preserves exact raw rice reference and amount');
+  ok(await R.getByRole('link', { name: 'USDA FDC 168877', exact: true }).count() === 1, 'review shows original USDA reference link');
+  ok(await R.getByRole('button', { name: 'Save meal', exact: true }).isDisabled(), 'explicit food library selection still requires review');
+  await R.getByLabel('Food and portion', { exact: true }).fill('');
+  await R.getByText('Search food library', { exact: true }).click();
 
   ok(!(await R.evaluate(() => location.search.includes('invite='))), 'invite parameter removed after sign-in');
   // live: coach adds an exercise -> appears on client without reload
