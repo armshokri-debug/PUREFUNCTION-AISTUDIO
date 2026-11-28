@@ -104,6 +104,9 @@ def main():
                 report["verified_foods"] += 1
             weights = [p.get("gramWeight") for p in food.get("foodPortions") or [] if isinstance(p,dict) and isinstance(p.get("gramWeight"),(int,float))]
             for label, grams in row[9]:
+                if label.strip().lower() in ("1 cup","1 tbsp","1 tablespoon","1 piece","1 item","1 serving"):
+                    matching = [p for p in food.get("foodPortions") or [] if isinstance(p,dict) and isinstance(p.get("gramWeight"),(int,float)) and close(p["gramWeight"], grams)]
+                    print("PORTION_EVIDENCE:",json.dumps([row[2],label,grams,matching],ensure_ascii=True,separators=(",",":")))
                 if any(close(grams,w) for w in weights):
                     report["portion_weight_matches"] += 1
                 else:
@@ -137,7 +140,7 @@ def main():
     # Prioritize basic SR Legacy ingredients over mixed survey dishes; exact descriptions only.
     selected = [r for r in candidate if r[4] == "FoodData Central SR Legacy 2018-04"]
     selected.sort(key=lambda r: int(r[2]))
-    for row in selected[:600]:
+    for row in selected[:0]:
         print("EXPANSION_ROW:", json.dumps(row, ensure_ascii=True, separators=(",", ":")))
 
 if __name__ == "__main__":
