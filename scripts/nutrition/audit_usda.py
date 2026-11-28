@@ -81,10 +81,23 @@ def macros(food):
 def close(a, b):
     return a is None and b is None or a is not None and b is not None and abs(a-b) <= 0.000001
 
+# These are the only household measures accepted by gramsFor in localNutrition.ts.
+ACCEPTED_LABELS = {"1 cup", "1 tbsp", "1 tablespoon", "1 piece", "1 item", "1 serving"}
+
+def label_key(value):
+    return " ".join(str(value or "").lower().split()).replace("tablespoon", "tbsp")
+
+def official_labels(portion):
+    amount = portion.get("amount", portion.get("value"))
+    if isinstance(amount, (int, float)) and float(amount).is_integer():
+        amount = int(amount)
+    return {label_key(portion.get("portionDescription")),
+            label_key(str(amount) + " " + str(portion.get("modifier") or ""))}
+
 def main():
     OUT.mkdir(exist_ok=True)
     rows = [json.loads(line.rstrip(",")) for line in (ROOT / "src/data/localFoods.ts").read_text().splitlines() if line.startswith('["')]
-    report = {"catalog_count":len(rows), "release_archives":{}, "mismatches":[], "portion_weight_matches":0, "portion_weight_unverified":[], "verified_foods":0, "expanded_candidate_count":0}
+    report = {"catalog_count":len(rows), "release_archives":{}, "mismatches":[], "portion_weight_matches":0, "portion_weight_unverified":[], "accepted_portion_labels_verified":0, "accepted_portion_labels_unverified":[], "verified_foods":0, "expanded_candidate_count":0}
     candidate = []
     existing_ids = {row[2] for row in rows}
     for release,(suffix,key) in SOURCES.items():
@@ -104,9 +117,12 @@ def main():
                 report["verified_foods"] += 1
             weights = [p.get("gramWeight") for p in food.get("foodPortions") or [] if isinstance(p,dict) and isinstance(p.get("gramWeight"),(int,float))]
             for label, grams in row[9]:
-                if label.strip().lower() in ("1 cup","1 tbsp","1 tablespoon","1 piece","1 item","1 serving"):
+                if label.strip().lower() in ACCEPTED_LABELS:
                     matching = [p for p in food.get("foodPortions") or [] if isinstance(p,dict) and isinstance(p.get("gramWeight"),(int,float)) and close(p["gramWeight"], grams)]
-                    print("PORTION_EVIDENCE:",json.dumps([row[2],label,grams,matching],ensure_ascii=True,separators=(",",":")))
+                    if any(label_key(label) in official_labels(p) for p in matching):
+                        report["accepted_portion_labels_verified"] += 1
+                    else:
+                        report["accepted_portion_labels_unverified"].append({"fdc_id":row[2],"label":label,"grams":grams})
                 if any(close(grams,w) for w in weights):
                     report["portion_weight_matches"] += 1
                 else:
@@ -133,15 +149,10 @@ def main():
     print("MISMATCH COUNT:",len(report["mismatches"]),"PORTION WEIGHTS UNVERIFIED:",len(report["portion_weight_unverified"]))
     for mismatch in report["mismatches"]:
         print("MISMATCH:",json.dumps(mismatch,ensure_ascii=False))
-    if report["verified_foods"]!=len(rows) or report["portion_weight_unverified"]:
+    if report["verified_foods"]!=len(rows) or report["portion_weight_unverified"] or report["accepted_portion_labels_unverified"]:
         raise SystemExit("Official reference audit requires review; no candidate is auto-published.")
-    print("PASS: all catalog descriptions, four nutrients and portion weights matched. Portion label semantics require separate review.")
-    # Emit a bounded, deterministic set of expansion records for review and exact import.
-    # Prioritize basic SR Legacy ingredients over mixed survey dishes; exact descriptions only.
-    selected = [r for r in candidate if r[4] == "FoodData Central SR Legacy 2018-04"]
-    selected.sort(key=lambda r: int(r[2]))
-    for row in selected[:0]:
-        print("EXPANSION_ROW:", json.dumps(row, ensure_ascii=True, separators=(",", ":")))
+    print("ACCEPTED PORTION LABELS:", report["accepted_portion_labels_verified"], "UNVERIFIED:", len(report["accepted_portion_labels_unverified"]))
+    print("PASS: all catalog descriptions, four nutrients, portion weights and parser-accepted measure labels matched.")
 
 if __name__ == "__main__":
     main()
