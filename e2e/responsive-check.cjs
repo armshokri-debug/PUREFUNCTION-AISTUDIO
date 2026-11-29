@@ -119,6 +119,15 @@ async function measure(p) {
       const styled = await hero.evaluate(el=>getComputedStyle(el).backgroundColor==='rgb(255, 255, 255)');
       if (!styled) failures++;
       console.log(`${styled?'ok':'XX'} [${vn}] white real-data performance card`);
+      const overviewOK=await overview.evaluate(el=>{
+        const regions=[...el.querySelectorAll(':scope > section')];
+        const expected=['Client weekly workout preview','Client performance preview','Client nutrition targets preview'];
+        return regions.map(r=>r.getAttribute('aria-label')).join('|')===expected.join('|') &&
+          regions.every(r=>getComputedStyle(r).backgroundColor==='rgb(255, 255, 255)') &&
+          el.querySelectorAll('.pf-home-day').length===7;
+      });
+      if(!overviewOK)failures++;
+      console.log(`${overviewOK?'ok':'XX'} [${vn}] three white overview cards and seven-day plan`);
     }
     // open the nav (mobile may hide it behind a menu button)
     for (const nav of ['Library', 'Programs', 'Messages', 'Clients']) {
