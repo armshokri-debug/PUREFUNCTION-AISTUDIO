@@ -89,7 +89,7 @@ async function measure(p) {
     await report('home');
     if (await p.getByRole('region',{name:'Clients summary',exact:true}).count()) { failures++; console.log('XX roster metrics occupy space'); }
     const details = p.getByText('Profile details',{exact:true});
-    if(await details.isVisible()) { const closed=await details.evaluate(el=>!el.closest('details').open); if(!closed)failures++; await details.click(); await report('profile-details-expanded'); await details.click(); }
+    if(await details.count()) { failures++; console.log('XX old profile details visible'); }
     const alerts = p.getByRole('region',{name:'Needs attention',exact:true});
     if(await alerts.isVisible()){
       const toggle = alerts.getByRole('button',{name:'Toggle needs attention'});
@@ -119,6 +119,15 @@ async function measure(p) {
       const styled = await hero.evaluate(el=>getComputedStyle(el).backgroundColor==='rgb(255, 255, 255)');
       if (!styled) failures++;
       console.log(`${styled?'ok':'XX'} [${vn}] white real-data performance card`);
+      const overviewOK=await overview.evaluate(el=>{
+        const regions=[...el.querySelectorAll(':scope > section')];
+        const expected=['Client weekly workout preview','Client performance preview','Client nutrition targets preview'];
+        return regions.map(r=>r.getAttribute('aria-label')).join('|')===expected.join('|') &&
+          regions.every(r=>getComputedStyle(r).backgroundColor==='rgb(255, 255, 255)') &&
+          el.querySelectorAll('.pf-home-day').length===7;
+      });
+      if(!overviewOK)failures++;
+      console.log(`${overviewOK?'ok':'XX'} [${vn}] three white overview cards and seven-day plan`);
     }
     // open the nav (mobile may hide it behind a menu button)
     for (const nav of ['Library', 'Programs', 'Messages', 'Clients']) {
@@ -135,7 +144,7 @@ async function measure(p) {
       const actual = await tiles.evaluateAll(nodes => nodes.map(el => ({
         id: el.dataset.clientWorkspaceAction, icon: el.querySelector('svg')?.getAttribute('class')?.split(' ').find(c => c.startsWith('lucide-'))
       })));
-      const ok = actual.map(x => x.id).join(',') === sectionIds.join(',') && actual.every(x => x.icon);
+      const ok = actual.map(x => x.id).join(',') === ['exercises','goals','assessment','notes','progression','nutrition'].join(',') && actual.every(x => x.icon);
       if (!ok) failures++;
       actual.forEach(x => { tileIcons[x.id] = x.icon; });
     };
@@ -173,12 +182,16 @@ async function measure(p) {
     if (vp.width >= 768) {
       const tiles = p.locator('[data-client-workspace-action]:visible');
       await tiles.first().waitFor({state:'visible'});
+      await tiles.evaluateAll(nodes=>Promise.all(nodes.map(el=>el.querySelector('img')?.decode())));
       const tileStyleOK = await tiles.evaluateAll(nodes => nodes.length === 6 && nodes.every(el => {
         const icon=el.querySelector('svg');
         const label=el.querySelector('div div');
-        return getComputedStyle(el).backgroundColor === 'rgb(17, 24, 39)' && !!icon && getComputedStyle(icon).color === 'rgb(255, 200, 9)' && !!label && getComputedStyle(label).color === 'rgb(255, 255, 255)';
+        return getComputedStyle(el).backgroundColor === 'rgb(17, 24, 39)' && !!icon && getComputedStyle(icon).color === 'rgb(255, 200, 9)' && !!label && getComputedStyle(label).color === 'rgb(255, 255, 255)' && !!el.querySelector('img') && el.querySelector('img').complete && el.querySelector('img').naturalWidth>0;
       }));
       if (!tileStyleOK) failures++;
+      const gridOK=await tiles.evaluateAll(nodes=>{const a=nodes.map(n=>n.getBoundingClientRect());return a.length===6 && a.every(r=>Math.abs(r.width-a[0].width)<2&&Math.abs(r.height-a[0].height)<2) && (Math.abs(a[0].top-a[1].top)<2 ? a[0].left<a[1].left && a[2].top>a[0].top && Math.abs(a[2].top-a[3].top)<2 && a[4].top>a[2].top && Math.abs(a[4].top-a[5].top)<2 : a[0].width<261 && a[5].top>a[4].top);});
+      if(!gridOK)failures++;
+      console.log(`${gridOK?'ok':'XX'} [${vn}] six equal photo tiles in approved order`);
       console.log(`${tileStyleOK ? 'ok' : 'XX'} [${vn}] six charcoal client tiles, yellow icons, white labels`);
       await rememberTiles(tiles);
       await tiles.filter({hasText:'Assessment'}).click();
@@ -192,12 +205,16 @@ async function measure(p) {
     if (vp.width < 768) {
       const tiles = p.locator('[data-client-workspace-action]:visible');
       await tiles.first().waitFor({state:'visible'});
+      await tiles.evaluateAll(nodes=>Promise.all(nodes.map(el=>el.querySelector('img')?.decode())));
       const tileStyleOK = await tiles.evaluateAll(nodes => nodes.length === 6 && nodes.every(el => {
         const icon=el.querySelector('svg');
         const label=el.querySelector('div div');
-        return getComputedStyle(el).backgroundColor === 'rgb(17, 24, 39)' && !!icon && getComputedStyle(icon).color === 'rgb(255, 200, 9)' && !!label && getComputedStyle(label).color === 'rgb(255, 255, 255)';
+        return getComputedStyle(el).backgroundColor === 'rgb(17, 24, 39)' && !!icon && getComputedStyle(icon).color === 'rgb(255, 200, 9)' && !!label && getComputedStyle(label).color === 'rgb(255, 255, 255)' && !!el.querySelector('img') && el.querySelector('img').complete && el.querySelector('img').naturalWidth>0;
       }));
       if (!tileStyleOK) failures++;
+      const gridOK=await tiles.evaluateAll(nodes=>{const a=nodes.map(n=>n.getBoundingClientRect());return a.length===6 && a.every(r=>Math.abs(r.width-a[0].width)<2&&Math.abs(r.height-a[0].height)<2) && (Math.abs(a[0].top-a[1].top)<2 ? a[0].left<a[1].left && a[2].top>a[0].top && Math.abs(a[2].top-a[3].top)<2 && a[4].top>a[2].top && Math.abs(a[4].top-a[5].top)<2 : a[0].width<261 && a[5].top>a[4].top);});
+      if(!gridOK)failures++;
+      console.log(`${gridOK?'ok':'XX'} [${vn}] six equal photo tiles in approved order`);
       console.log(`${tileStyleOK ? 'ok' : 'XX'} [${vn}] six charcoal client tiles, yellow icons, white labels`);
       await rememberTiles(tiles);
       await tiles.filter({hasText:'Assessment'}).click();

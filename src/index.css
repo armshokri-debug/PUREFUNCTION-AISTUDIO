@@ -320,3 +320,97 @@
   }
   .pf-client-detail-panel details[open] > summary {background:#fff4cf;}
 }
+
+/* Reference athletic client home. Real HTML controls with six local WebP decorations. */
+@media screen {
+  .pf-reference-home {background:#fff;}
+  .pf-coach-main:has(.pf-reference-home) {background:linear-gradient(137deg,#fff 0%,#fafbfc 100%);}
+  .pf-reference-home {background:transparent;}
+  .pf-reference-home .pf-roster-title {min-height:44px;}
+  .pf-reference-home .pf-roster-management:empty {display:none;}
+  .pf-reference-home .pf-roster-management button,.pf-reference-home .pf-roster-management summary {font-size:12px;}
+  .pf-reference-home [aria-label="Client list filter"] button[aria-selected="true"] {background:linear-gradient(180deg,#fff6cf,#ffefb0);color:#111827;border:1px solid #f4d66c;}
+  .pf-coach-main .pf-reference-panel.pf-surface {background:transparent;border:0;border-radius:0;box-shadow:none;}
+  .pf-reference-panel-body {display:flex;flex-direction:column;gap:14px;}
+  .pf-reference-identity {min-height:100px;padding:8px 2px;position:relative;isolation:isolate;}
+  .pf-reference-identity::before {content:'';position:absolute;inset:0;pointer-events:none;z-index:-1;background:linear-gradient(151deg,transparent 68%,rgba(255,203,19,.08) 68%,rgba(255,203,19,.18) 74%,transparent 74%),linear-gradient(151deg,transparent 80%,rgba(255,209,40,.13) 80%,rgba(255,209,40,.3) 86%,transparent 86%);border-radius:16px;}
+  .pf-reference-person {flex:1 1 210px;}
+  .pf-reference-person > :first-child {box-shadow:0 0 0 2px #ffc809;border-radius:50%;flex-shrink:0;}
+  .pf-person-status {background:#f1f5ee;border-radius:999px;padding:3px 8px;}
+  .pf-reference-header-stats {display:none;align-items:center;gap:0;flex-shrink:0;}
+  .pf-reference-header-stats > div {display:flex;flex-direction:column;min-width:66px;padding:2px 10px;border-left:1px solid #e5e7eb;}
+  .pf-reference-header-stats b {font-size:18px;line-height:1.2;font-variant-numeric:tabular-nums;}
+  .pf-reference-header-stats small {font-size:10px;color:#64748b;}
+  .pf-coach-main [data-client-workspace-navigation="tiles"].pf-photo-menu {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
+  .pf-coach-main .pf-photo-menu-button {position:relative;isolation:isolate;overflow:hidden;min-height:74px;aspect-ratio:auto;border-radius:17px;padding:12px 13px;background-color:#111827;background-image:linear-gradient(145deg,#2b2d30,#121315 68%);box-shadow:0 3px 8px #11182712,inset 0 1px 0 #ffffff27;}
+  .pf-photo-menu-image {position:absolute;right:0;top:0;height:100%;width:57%;object-fit:cover;object-position:right center;z-index:-2;}
+  .pf-photo-menu-shade {position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#151619 0%,#151619 32%,rgba(21,22,25,.92) 46%,rgba(21,22,25,.12) 80%,rgba(21,22,25,.35)),radial-gradient(ellipse at 100% 0%,#ffd33270,transparent 27%);pointer-events:none;}
+  .pf-photo-menu-icon {color:#ffc809;z-index:1;}
+  .pf-photo-menu-label {z-index:1;}
+  .pf-photo-menu-title {font-size:clamp(12px,2.4cqi,25px);letter-spacing:-.025em;line-height:1.2;font-weight:700;overflow-wrap:anywhere;}
+  .pf-photo-menu-arrow {display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-left:auto;width:27px;height:27px;border-radius:50%;border:1px solid #ffffff44;background:#15161955;color:#fff;}
+  .pf-coach-main .pf-photo-menu-button:hover {border-color:#c89a0e;box-shadow:0 4px 12px #11182726;}
+  .pf-photo-menu-button:hover .pf-photo-menu-arrow {background:#ffc809;color:#111827;}
+  .pf-reference-overview {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:4px;align-items:stretch;}
+  .pf-coach-main .pf-reference-card {min-width:0;display:flex;flex-direction:column;gap:12px;padding:13px;border-radius:18px;}
+  .pf-reference-card-header {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px;}
+  .pf-reference-card-header h3 {display:flex;align-items:center;gap:5px;font-size:13px;font-weight:700;min-width:0;}
+  .pf-reference-card-header h3 svg {width:17px;height:17px;flex-shrink:0;color:#a36b00;}
+  .pf-reference-tag {font-size:10px;font-weight:600;padding:5px 8px;border-radius:999px;background:#f6f7f9;white-space:nowrap;}
+  .pf-positive {color:#166534;background:#dcfce7;}
+  .pf-negative {color:#991b1b;background:#fee2e2;}
+  .pf-home-week {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;margin:auto 0;}
+  .pf-home-day {min-width:0;display:flex;flex-direction:column;align-items:center;gap:6px;background:#f5f6f8;border:1px solid #eef0f3;border-radius:8px;padding:8px 1px;font-size:10px;color:#667085;}
+  .pf-home-day svg {color:#9ca3af;}
+  .pf-home-day[data-workout="true"] {color:#111827;}
+  .pf-home-day[data-workout="true"] svg {color:#a36b00;}
+  .pf-home-day[data-today="true"] {background:#fff4cf;border-color:#edbb00;}
+  .pf-reference-workout-action {margin-top:auto;}
+  .pf-reference-chart-button {display:flex;flex-direction:column;gap:7px;width:100%;min-width:0;text-align:left;flex:1;justify-content:space-between;}
+  .pf-home-spark {display:block;width:100%;height:auto;max-height:120px;}
+  .pf-home-empty {min-height:72px;display:grid;place-items:center;font-size:12px;color:#64748b;text-align:center;background:#f8f9fb;border-radius:10px;padding:8px;}
+  .pf-reference-stat {display:flex;align-items:center;justify-content:space-between;gap:5px;border-top:1px solid #edf0f3;padding-top:7px;}
+  .pf-reference-stat strong,.pf-reference-stat small {display:block;overflow-wrap:anywhere;}
+  .pf-reference-stat strong {font-size:12px;}
+  .pf-reference-stat small {font-size:10px;color:#64748b;}
+  .pf-reference-stat b {font-size:17px;white-space:nowrap;}
+  .pf-reference-nutrition {display:flex;align-items:center;justify-content:center;gap:9px;flex:1;min-width:0;text-align:left;}
+  .pf-reference-ring {width:78px;height:78px;border:6px solid #f2cf58;border-radius:50%;background:#fffef8;display:flex;flex-direction:column;align-items:center;justify-content:center;flex-shrink:0;}
+  .pf-reference-ring b {font-size:18px;font-variant-numeric:tabular-nums;}
+  .pf-reference-ring small {font-size:10px;color:#64748b;}
+  .pf-reference-macros {display:flex;flex-direction:column;gap:8px;flex:1;min-width:0;}
+  .pf-reference-macros > span > span:first-child {display:flex;justify-content:space-between;gap:3px;font-size:11px;}
+  .pf-reference-track {display:block;background:#edf0f3;border-radius:999px;height:5px;margin-top:4px;}
+  .pf-reference-track > span {display:block;background:#ffc809;border-radius:999px;height:100%;}
+  @container (min-width:500px) {
+    .pf-reference-overview {grid-template-columns:repeat(2,minmax(0,1fr));}
+    .pf-coach-main .pf-photo-menu-button {min-height:90px;padding:14px 18px;}
+    .pf-photo-menu-icon {width:29px;height:29px;}
+  }
+  @container (min-width:780px) {
+    .pf-reference-overview {grid-template-columns:1.1fr 1fr 1.1fr;}
+    .pf-coach-main .pf-photo-menu-button {min-height:100px;padding:18px 22px;}
+    .pf-photo-menu-icon {width:31px;height:31px;}
+    .pf-photo-menu-arrow {width:34px;height:34px;}
+    .pf-reference-header-stats {display:flex;}
+  }
+  @container (max-width:390px) {
+    .pf-photo-menu-arrow {display:none;}
+    .pf-coach-main .pf-photo-menu-button {padding:9px;gap:6px;min-height:66px;}
+    .pf-photo-menu-icon {width:20px;height:20px;}
+    .pf-photo-menu-title {font-size:12px;}
+    .pf-photo-menu-shade {background:linear-gradient(90deg,#151619 0%,#151619ed 65%,#15161988);}
+  }
+  @container (max-width:260px) {.pf-coach-main [data-client-workspace-navigation="tiles"].pf-photo-menu {grid-template-columns:minmax(0,1fr);}}
+}
+
+@media screen {
+  .pf-coach-main .pf-photo-menu {grid-auto-rows:1fr;}
+  .pf-reference-roster .pf-person-status {white-space:nowrap;}
+  @media (min-width:640px) {
+    .pf-roster-management details > div {left:0;right:auto;width:min(440px,calc(100vw - 120px));}
+  }
+  @container (min-width:500px) and (max-width:779px) {
+    .pf-reference-overview > [aria-label="Client nutrition targets preview"] {grid-column:1/-1;}
+  }
+}
