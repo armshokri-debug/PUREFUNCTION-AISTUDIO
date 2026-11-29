@@ -72,7 +72,7 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
       <p className="text-[11px] text-gray-500 mb-2 xl:hidden">Swipe for more days.</p>
       <div role="region" tabIndex={0} aria-label="Scroll the full seven-day workout calendar"
         className="overflow-x-auto overscroll-x-contain pb-3 rounded-2xl">
-        <div className="grid grid-cols-7 gap-2 min-w-[1120px] xl:min-w-0 items-stretch">
+        <div className="grid grid-cols-7 gap-2 min-w-[980px] xl:min-w-0 items-stretch">
           {days.map((date) => {
             const workout = workoutOn(client, date);
             const groups = workout ? workoutExerciseGroups(workout.blocks) : [];
@@ -120,7 +120,8 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
                     attempt(value.fromDate, date, 'move');
                   } catch { /* Ignore non-workout drag payloads. */ }
                 }}
-                className={`min-w-0 rounded-2xl border p-2.5 sm:p-3 flex flex-col cursor-pointer transition-colors ${isToday ? 'bg-[#FFF4CF]' : 'bg-white'} ${hovered ? 'ring-2 ring-[#FFC809] border-[#FFC809]' : selected ? 'border-[#111827] ring-1 ring-inset ring-[#111827] shadow-sm' : isToday ? 'border-[#D97706]' : 'border-gray-200 hover:border-gray-400'}`}
+                data-today={isToday} data-selected={selected}
+                className={`pf-day-card min-w-0 rounded-2xl border p-2.5 sm:p-3 flex flex-col cursor-pointer transition-colors ${isToday ? 'bg-[#FFF4CF]' : 'bg-white'} ${hovered ? 'ring-2 ring-[#FFC809] border-[#FFC809]' : selected ? 'border-[#111827] ring-1 ring-inset ring-[#111827] shadow-sm' : isToday ? 'border-[#D97706]' : 'border-gray-200 hover:border-gray-400'}`}
               >
                 <button type="button" onClick={() => onSelectDate(date)}
                   aria-label={formatDate(date, { weekday: true })}
@@ -158,14 +159,14 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
                           </div>
                           {block.loadKg > 0 && <div className="text-[10px] text-gray-500">{formatWeight(block.loadKg)}</div>}
                           {block.restSec > 0 && <div className="text-[10px] text-gray-500">Rest {block.restSec}s</div>}
-                          {block.notes && <p className="text-[10px] text-gray-500 mt-0.5 break-words">{block.notes}</p>}
+                          {block.notes && <p className="text-[10px] text-gray-600 mt-0.5 break-words">{block.notes}</p>}
                         </div>
                         );
                       })}
                       {workout.blocks.length === 0 && <p className="text-xs text-gray-400">No exercises yet</p>}
                     </div>
                   </>
-                ) : <p className="flex-1 text-xs text-gray-400 pt-2 pb-5">No workout planned</p>}
+                ) : <p className="pf-workout-empty flex-1 text-xs text-gray-500 pt-2 pb-3">No workout planned</p>}
                 {(workout || (clipboard && clipboard.fromDate !== date)) && (
                 <div className="mt-3 pt-2 border-t border-gray-100 space-y-1.5">
                   {workout && (
