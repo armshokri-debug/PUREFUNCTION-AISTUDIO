@@ -309,9 +309,9 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
   return (
     <div className="max-w-7xl mx-auto">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         <div className="min-w-0">
-          <h1 className="text-2xl sm:text-[34px] font-bold tracking-tight text-[#111827] leading-tight">
+          <h1 className="text-lg sm:text-xl font-bold tracking-tight text-[#111827] leading-tight">
             Workout Builder
           </h1>
           {clients.length > 1 && (
@@ -351,12 +351,12 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
       </div>
 
       {/* Week navigation */}
-      <div className="flex items-center justify-between gap-3 mb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         <div className="flex items-center gap-1">
           <button onClick={() => goWeek(-1)} aria-label="Previous week" className="p-2 rounded-lg hover:bg-gray-100 cursor-pointer">
             <ChevronLeft className="w-5 h-5" />
           </button>
-          <span className="text-sm sm:text-base font-semibold text-[#111827] tabular-nums min-w-[120px] text-center">
+          <span className="text-sm sm:text-base font-semibold text-[#111827] tabular-nums min-w-[104px] text-center">
             {formatWeekRange(weekStart)}
           </span>
           <button onClick={() => goWeek(1)} aria-label="Next week" className="p-2 rounded-lg hover:bg-gray-100 cursor-pointer">
