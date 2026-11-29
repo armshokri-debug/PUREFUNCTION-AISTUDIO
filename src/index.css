@@ -342,3 +342,11 @@
   @container (max-width:299px) {.pf-six-cards {grid-template-columns:minmax(0,1fr);}}
   .pf-client-detail-panel [data-client-workspace-navigation="tiles"] {gap:5px;}
 }
+
+@media screen {
+  .pf-coach-main .pf-nutrition-grid {align-items:stretch;}
+  .pf-coach-main .pf-nutrition-grid .pf-surface {border-radius:16px;}
+  .pf-coach-main .pf-nutrition-grid textarea {display:block;}
+  .pf-coach-main .pf-day-card {border-radius:12px;}
+  .pf-coach-main .pf-compact-rest {min-height:0;}
+}
