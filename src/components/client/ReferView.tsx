@@ -14,13 +14,13 @@ import {
   referralLink
 } from '../../cloud/referrals';
 
-const card = 'bg-white rounded-2xl p-4 sm:p-5 shadow-[0_2px_14px_rgba(0,0,0,0.04)] border border-gray-100';
+const card = 'pf-surface bg-white rounded-2xl p-3 sm:p-4 shadow-[0_2px_14px_rgba(0,0,0,0.04)] border border-gray-100';
 
 const STATUS_STYLE: Record<Referral['status'], string> = {
   invited: 'bg-gray-100 text-gray-700',
   signed_up: 'bg-blue-50 text-blue-700',
   paying: 'bg-[#FFC809] text-[#111827]',
-  declined: 'bg-gray-100 text-gray-400'
+  declined: 'bg-gray-100 text-gray-600'
 };
 
 export const ReferView: React.FC<{ firstName?: string; wide?: boolean }> = ({ firstName, wide = false }) => {
@@ -77,17 +77,17 @@ export const ReferView: React.FC<{ firstName?: string; wide?: boolean }> = ({ fi
   };
 
   return (
-    <div data-client-refer-layout className={`mx-auto w-full min-w-0 grid grid-cols-1 gap-4 pb-8 items-start [&>*]:min-w-0 ${wide ? 'max-w-lg md:max-w-none lg:grid-cols-2 lg:gap-6' : 'max-w-lg'}`}>
+    <div data-client-refer-layout className={`mx-auto w-full min-w-0 grid grid-cols-1 gap-3 pb-4 items-start [&>*]:min-w-0 ${wide ? 'max-w-lg md:max-w-none lg:grid-cols-2 lg:gap-4' : 'max-w-lg'}`}>
       <div className={wide ? 'lg:col-span-2' : undefined}>
         <h1 className="text-2xl font-bold tracking-tight text-[#111827] mt-0.5">Refer</h1>
       </div>
 
       {/* Credit */}
-      <div className="bg-[#111827] text-white rounded-2xl p-5 flex items-center justify-between gap-4">
+      <div className="pf-surface bg-white text-[#111827] rounded-2xl p-4 flex items-center justify-between gap-4">
         <div>
-          <div className="text-xs font-semibold text-gray-400">Available credit</div>
+          <div className="text-xs font-semibold text-gray-600">Available credit</div>
           <div className="text-3xl font-bold tabular-nums mt-1">{loading ? '…' : formatMoney(credit)}</div>
-          <div className="text-xs text-gray-400 mt-1">
+          <div className="text-xs text-gray-600 mt-1">
             {earned} paying {earned === 1 ? 'member' : 'members'} referred · use it toward your own purchases
           </div>
         </div>
@@ -121,7 +121,7 @@ export const ReferView: React.FC<{ firstName?: string; wide?: boolean }> = ({ fi
             <button
               onClick={share}
               disabled={!code}
-              className="mt-3 w-full flex items-center justify-center gap-2 bg-[#FFC809] text-[#111827] font-semibold text-sm py-3 rounded-xl disabled:opacity-40 cursor-pointer"
+              className="mt-3 w-full flex items-center justify-center gap-2 pf-gold-action pf-glass-button bg-[#FFC809] text-[#111827] font-semibold text-sm py-3 rounded-xl disabled:opacity-40 cursor-pointer"
             >
               <Share2 className="w-4 h-4" /> Share invite
             </button>

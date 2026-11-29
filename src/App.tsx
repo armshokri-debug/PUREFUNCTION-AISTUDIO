@@ -386,7 +386,7 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
   return (
     <div
       className={`min-h-screen bg-[#F7F8FA] text-[#111827] flex flex-col ${
-        role === 'coach' ? 'pf-coach-shell md:flex-row' : ''
+        role === 'coach' ? 'pf-coach-shell md:flex-row' : 'pf-client-shell'
       }`}
     >
       {/* =====================================================================
@@ -512,7 +512,7 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
           MOBILE & CLIENT TOP BAR
          ===================================================================== */}
       <header
-        className={`no-print flex items-center justify-between px-4 py-3 bg-white border-b border-gray-200/80 sticky top-0 z-30 ${
+        className={`pf-app-header no-print flex items-center justify-between px-4 py-2.5 bg-white border-b border-gray-200/80 sticky top-0 z-30 ${
           role === 'coach' ? 'md:hidden' : 'w-full'
         }`}
       >
@@ -600,7 +600,7 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
           CLIENT RESPONSIVE NAVIGATION
          ===================================================================== */}
       {role === 'client' && (
-        <nav aria-label="Client navigation" className={`no-print fixed bottom-0 inset-x-0 bg-white border-t border-gray-200 z-40 pb-[env(safe-area-inset-bottom)] ${clientPreviewFrame ? '' : 'md:static md:z-auto md:border-t-0 md:border-b md:pb-0'}`}>
+        <nav aria-label="Client navigation" className={`pf-client-nav no-print fixed bottom-0 inset-x-0 border-t border-white/10 z-40 pb-[env(safe-area-inset-bottom)] ${clientPreviewFrame ? '' : 'md:static md:z-auto md:border-t-0 md:border-b md:pb-0'}`}>
           <div className={`mx-auto grid grid-cols-4 gap-1.5 px-3 py-2 ${clientPreviewFrame ? 'max-w-md' : 'max-w-md md:max-w-3xl lg:max-w-7xl md:flex md:justify-center md:gap-3 md:px-6'}`}>
             {([
               { id: 'today', label: 'Today', icon: CalendarCheck },
@@ -616,7 +616,7 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
                   onClick={() => setClientTab(t.id)}
                   aria-current={active ? 'page' : undefined}
                   className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 py-2 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${clientPreviewFrame ? '' : 'md:flex-row md:gap-2 md:px-6 md:text-sm md:rounded-xl'} ${
-                    active ? 'bg-[#111827] text-white' : 'text-gray-500 hover:text-[#111827]'
+                    active ? 'pf-glass-button pf-gold-action bg-[#FFC809] text-[#111827]' : 'text-gray-200 hover:bg-white/10'
                   }`}
                 >
                   <Icon className="w-4 h-4" />
@@ -718,7 +718,7 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
         </main>
       ) : (
         /* CLIENT RESPONSIVE VIEWPORT */
-        <main data-client-workspace className={`flex-1 min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-4 px-4 ${clientPreviewFrame ? '' : 'md:pb-8 md:px-6 md:pt-6 lg:px-8'}`}>
+        <main data-client-workspace className={`pf-client-main flex-1 min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-4 px-4 ${clientPreviewFrame ? '' : 'md:pb-8 md:px-5 md:pt-4 lg:px-6'}`}>
           <div
             className={
               clientPreviewFrame
@@ -745,15 +745,15 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
                 Your coach is setting up your profile. Pull to refresh in a moment.
               </div>
             ) : clientTab === 'today' ? (
-              <div data-client-today-layout className={`grid grid-cols-1 gap-4 items-start ${clientPreviewFrame ? '' : 'lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] lg:gap-6'}`}>
-                <div data-client-today-support className={`min-w-0 ${clientPreviewFrame ? '' : 'lg:order-2'}`}>
+              <div data-client-today-layout className={`grid grid-cols-1 gap-3 items-start ${clientPreviewFrame ? '' : 'lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] lg:gap-4'}`}>
+                <div data-client-today-workout className={`min-w-0 ${clientPreviewFrame ? '' : 'lg:order-1'}`}>
+                  <ClientTodayView client={selectedClient} onUpdateClient={handleUpdateClient} wide={!clientPreviewFrame} />
+                </div>
+                <div data-client-today-support className={`pf-client-support space-y-3 min-w-0 ${clientPreviewFrame ? '' : 'lg:order-2'}`}>
                   <CoachNotesCard client={selectedClient} />
                   <PostureReports clientId={selectedClient.id} />
                   <FoodDiary clientId={selectedClient.id} />
                   <NutritionTodayCard client={selectedClient} onUpdateClient={handleUpdateClient} />
-                </div>
-                <div data-client-today-workout className={`min-w-0 ${clientPreviewFrame ? '' : 'lg:order-1'}`}>
-                  <ClientTodayView client={selectedClient} onUpdateClient={handleUpdateClient} wide={!clientPreviewFrame} />
                 </div>
               </div>
             ) : clientTab === 'messages' ? (
@@ -771,7 +771,7 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
           COACH MOBILE BOTTOM NAVIGATION BAR (< md)
          ===================================================================== */}
       {role === 'coach' && (
-        <nav className="no-print md:hidden fixed bottom-0 inset-x-0 bg-[#EAECEF] border-t border-gray-300/80 z-40 grid grid-cols-4 px-1 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]">
+        <nav className="pf-mobile-coach-nav no-print md:hidden fixed bottom-0 inset-x-0 border-t border-white/10 z-40 grid grid-cols-4 px-1 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]">
           {COACH_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = coachTab === item.id;
@@ -784,8 +784,8 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
                 }}
                 className={`relative min-h-[44px] flex flex-col items-center justify-center py-1 rounded-xl transition-colors cursor-pointer ${
                   isActive
-                    ? 'bg-[#111827] text-white font-semibold'
-                    : 'text-[#1F2937] font-medium'
+                    ? 'pf-gold-action pf-glass-button bg-[#FFC809] text-[#111827] font-semibold'
+                    : 'text-gray-200 font-medium'
                 }`}
               >
                 <div className="relative">

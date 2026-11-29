@@ -30,23 +30,23 @@ export function ClientOverview({client,onSelect}:{client:ClientProfile;onSelect:
   const macroTotal=macros.reduce((total,[,v])=>total+(typeof v==='number'&&v>0&&Number.isFinite(v)?v:0),0);
   const days=Array.from({length:7},(_,i)=>addDays(start,i));
   const week=days.map(date=>({date,workout:(client.workouts??[]).find(w=>w.date===date)}));
-  const open=(section:ClientSection,label:string,dark=false)=><button type="button" aria-label={label} onClick={()=>onSelect(section)} className={`min-h-[44px] inline-flex shrink-0 items-center gap-1 rounded-full px-3 text-xs font-semibold cursor-pointer ${dark?'bg-white/10 text-white hover:bg-white/20':'bg-gray-100 text-[#111827] hover:bg-[#FFF4CF]'}`}>View <ArrowUpRight className="w-3.5 h-3.5"/></button>;
+  const open=(section:ClientSection,label:string)=><button type="button" aria-label={label} onClick={()=>onSelect(section)} className="min-h-[44px] inline-flex shrink-0 items-center gap-1 rounded-full px-3 text-xs font-semibold cursor-pointer bg-gray-100 text-[#111827] hover:bg-[#FFF4CF]">View <ArrowUpRight className="w-3.5 h-3.5"/></button>;
   return <div className="pf-overview-grid grid grid-cols-1 gap-2.5 mt-3 min-w-0" data-pf-client-overview>
-    <section aria-label="Client performance preview" className="pf-hero p-3 sm:p-4 min-w-0">
-      <div className="flex items-center justify-between gap-2 mb-3">
-        <div className="flex items-center gap-2 min-w-0"><TrendingUp className="w-4 h-4 text-[#FFC809] shrink-0"/><h3 className="text-xs uppercase tracking-[.12em] font-semibold text-white">Performance trend</h3></div>
-        {open('progression','View client progression',true)}
+    <section aria-label="Client performance preview" className="pf-surface pf-strength-preview p-3 sm:p-4 min-w-0">
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <div className="flex items-center gap-2 min-w-0"><TrendingUp className="w-4 h-4 text-[#FFC809] shrink-0"/><h3 className="text-xs uppercase tracking-[.12em] font-semibold text-[#111827]">Performance trend</h3></div>
+        {open('progression','View client progression')}
       </div>
       <div className="grid grid-cols-1 gap-2 items-center">
         <div className="min-w-0">
-          <p className="pf-hero-title text-xl sm:text-2xl font-bold break-words">{lift?.name??'Strength'}</p>
-          <p className="pf-muted text-xs mt-1">Estimated 1RM · recorded sets</p>
-          {latest?<><p className="pf-hero-value text-2xl sm:text-3xl font-bold tabular-nums mt-3">{latest.value} <span className="text-lg">lb</span></p>
-          <p className="pf-muted text-xs mt-1">{change===null?'One recorded measurement':`${change>=0?'+':''}${change.toFixed(1)}% since first measurement`}</p></>:<p className="pf-muted text-sm py-4">No logged strength measurements yet.</p>}
+          <p className="text-xl sm:text-2xl font-bold break-words">{lift?.name??'Strength'}</p>
+          <p className="text-gray-600 text-xs mt-1">Estimated 1RM · recorded sets</p>
+          {latest?<><p className="text-[#925B00] text-2xl sm:text-3xl font-bold tabular-nums mt-2">{latest.value} <span className="text-lg">lb</span></p>
+          <p className="text-gray-600 text-xs mt-1">{change===null?'One recorded measurement':`${change>=0?'+':''}${change.toFixed(1)}% since first measurement`}</p></>:<p className="text-gray-600 text-sm py-1">No logged strength measurements yet.</p>}
         </div>
-        {points.length>1?<LineChart points={points} unit="lb" label={lift!.name+' overview'} theme="dark" color="#FFC809"/>:<div className="rounded-xl border border-white/10 py-2 px-3 text-center pf-muted text-xs">{latest?'Trend appears after the next measured session.':'Progress will appear after completed weighted sets are logged.'}</div>}
+        {points.length>1?<LineChart points={points} unit="lb" label={lift!.name+' overview'} theme="light" color="#B77900"/>:<div className="rounded-xl border border-gray-100 py-2 px-3 text-center text-gray-600 text-xs">{latest?'Trend appears after the next measured session.':'Log weighted sets to see your trend.'}</div>}
       </div>
-      {lifts.length>1&&<div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3 border-t border-white/10 pt-3">{lifts.slice(1,3).map(l=><div key={l.id} className="flex justify-between items-center gap-2 text-xs min-w-0"><span className="pf-muted truncate">{l.name}</span><span className="font-semibold text-white shrink-0">{formatWeight(l.points.at(-1)!.value)}</span></div>)}</div>}
+      {lifts.length>1&&<div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3 border-t border-gray-100 pt-3">{lifts.slice(1,3).map(l=><div key={l.id} className="flex justify-between items-center gap-2 text-xs min-w-0"><span className="text-gray-600 truncate">{l.name}</span><span className="font-semibold text-[#111827] shrink-0">{formatWeight(l.points.at(-1)!.value)}</span></div>)}</div>}
     </section>
     <section className="pf-surface p-3 sm:p-4 min-w-0" aria-label="Client weekly workout preview">
       <div className="flex items-center justify-between gap-2 mb-2"><h3 className="font-semibold text-sm flex items-center gap-2"><CalendarDays className="w-4 h-4 text-[#9A6500]"/>Workout plan</h3>{open('exercises','View client workout plan')}</div>

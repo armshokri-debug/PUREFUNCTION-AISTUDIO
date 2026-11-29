@@ -33,7 +33,7 @@ export const ClientProgressView: React.FC<ClientProgressViewProps> = ({
   ];
 
   return (
-    <div data-client-progress-layout className={`mx-auto w-full min-w-0 grid grid-cols-1 gap-4 pb-8 items-start ${wide ? 'max-w-lg md:max-w-none lg:grid-cols-2 lg:gap-6' : 'max-w-lg'}`}>
+    <div data-client-progress-layout className={`mx-auto w-full min-w-0 grid grid-cols-1 gap-3 pb-4 items-start ${wide ? 'max-w-lg md:max-w-none lg:grid-cols-2 lg:gap-4' : 'max-w-lg'}`}>
       {/* Page Title */}
       <div className={wide ? 'lg:col-span-2' : undefined}>
         <span className="text-xs font-semibold text-gray-500">
@@ -73,7 +73,7 @@ export const ClientProgressView: React.FC<ClientProgressViewProps> = ({
       )}
       <div className={wide?'lg:col-span-2 lg:order-5':undefined}>
           {/* 1. Phase Progress Card */}
-      <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-[0_2px_14px_rgba(0,0,0,0.04)] border border-gray-100">
+      <div className="pf-surface bg-white rounded-2xl p-3 sm:p-4 shadow-[0_2px_14px_rgba(0,0,0,0.04)] border border-gray-100">
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-sm font-bold text-[#111827]">Phase Progress</h2>
           <span className="bg-[#FEF3C7] text-[#92400E] text-xs font-semibold px-2.5 py-0.5 rounded-full">
@@ -81,7 +81,7 @@ export const ClientProgressView: React.FC<ClientProgressViewProps> = ({
           </span>
         </div>
 
-        <div className="grid grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {phases.map((p) => {
             const isDone = p.num < client.phaseNumber;
             const isCurrent = p.num === client.phaseNumber;
@@ -90,7 +90,7 @@ export const ClientProgressView: React.FC<ClientProgressViewProps> = ({
                 key={p.num}
                 className={`p-2.5 rounded-xl border text-center ${
                   isCurrent
-                    ? 'bg-[#111827] text-white border-[#111827]'
+                    ? 'bg-[#FFF4CF] text-[#111827] border-[#E8B400]'
                     : isDone
                     ? 'bg-gray-50 text-[#111827] border-gray-200'
                     : 'bg-white text-gray-400 border-gray-100'
@@ -107,10 +107,10 @@ export const ClientProgressView: React.FC<ClientProgressViewProps> = ({
                     <div className="w-2.5 h-2.5 rounded-full bg-gray-200" />
                   )}
                 </div>
-                <div className="text-[11px] font-semibold truncate">{p.name}</div>
+                <div className="text-[11px] font-semibold break-words">{p.name}</div>
                 <div
                   className={`text-[10px] ${
-                    isCurrent ? 'text-gray-300' : 'text-gray-400'
+                    isCurrent ? 'text-[#854D0E]' : 'text-gray-600'
                   }`}
                 >
                   {p.weeks}

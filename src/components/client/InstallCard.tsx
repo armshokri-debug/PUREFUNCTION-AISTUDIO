@@ -58,8 +58,8 @@ export const InstallCard: React.FC = () => {
   };
 
   return (
-    <section aria-label="Add to home screen" className="relative mb-4 rounded-2xl border border-[#FEF3C7] bg-[#FFFDF5] p-4 pr-10">
-      <button onClick={dismiss} aria-label="Close" className="absolute right-2 top-2 p-2 text-gray-400 hover:text-[#111827] cursor-pointer">
+    <section aria-label="Add to home screen" className="relative mb-3 rounded-2xl border border-[#FEF3C7] bg-[#FFFDF5] p-3 pr-12">
+      <button onClick={dismiss} aria-label="Close" className="absolute right-1 top-1 min-h-[44px] min-w-[44px] flex items-center justify-center text-gray-600 hover:text-[#111827] cursor-pointer">
         <X className="w-4 h-4" />
       </button>
       <div className="text-sm font-bold text-[#111827] mb-1">Put Pure Function on your home screen</div>

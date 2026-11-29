@@ -14,7 +14,7 @@ export function PostureReports({ clientId }: { clientId: string }) {
     return () => { active = false; };
   }, [clientId]);
   if (!supabase || (!error && !reports.length)) return null;
-  return <section className="bg-white rounded-[28px] border border-gray-100 p-4 sm:p-6 my-4">
+  return <section className="pf-surface bg-white rounded-[28px] border border-gray-100 p-3 sm:p-4 my-3">
     <h2 className="text-sm font-bold">Posture Overview · published reports</h2>
     {error && <p role="status" className="text-sm text-gray-500">Published reports are temporarily unavailable.</p>}
     {reports.filter((r) => r.data.summaryApprovedByCoach).map((r) => <article key={r.assessment_id} className="py-3 text-sm">

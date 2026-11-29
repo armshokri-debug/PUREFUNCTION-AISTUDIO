@@ -286,3 +286,25 @@
   .pf-coach-main .pf-nutrition-grid {align-items:start;}
   .pf-coach-main .pf-nutrition-grid input:focus-visible,.pf-coach-main .pf-nutrition-grid textarea:focus-visible {outline:2px solid #b77900;outline-offset:1px;}
 }
+
+/* Shared premium client and coach surfaces. Static gradients only. */
+@media screen {
+  .pf-client-shell { background:#f8f9fb; }
+  .pf-app-header { box-shadow:0 2px 12px rgba(17,24,39,.04); }
+  .pf-client-nav,.pf-mobile-coach-nav { background:linear-gradient(150deg,#1c2026,#111318 72%,#252219); color:#fff; }
+  :is(.pf-client-shell,.pf-mobile-coach-nav) .pf-glass-button { border-radius:999px; background-image:linear-gradient(180deg,rgba(255,255,255,.17),transparent 45%,rgba(0,0,0,.10)); }
+  :is(.pf-client-shell,.pf-mobile-coach-nav) .pf-gold-action { background-color:#ffc809; color:#111827; background-image:linear-gradient(180deg,#ffe477,rgba(255,255,255,.08) 40%,rgba(194,134,0,.08)); box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 2px 8px rgba(222,163,0,.18); }
+  .pf-client-main :is(section,div,details).pf-surface, .pf-coach-main details.pf-surface { background:#fff; border:1px solid #e8eaee; border-radius:20px; box-shadow:0 3px 14px rgba(17,24,39,.04); }
+  .pf-client-main :is(h1,h2) {letter-spacing:-.025em;}
+  .pf-client-shell :is(button,input,textarea,select,summary):focus-visible,.pf-mobile-coach-nav button:focus-visible {outline:2px solid #b77900; outline-offset:2px;}
+  :is(.pf-client-nav,.pf-mobile-coach-nav) button:focus-visible {outline-color:#ffc809;}
+  .pf-strength-preview {align-self:stretch;}
+  .pf-overview-grid > [aria-label="Client weekly workout preview"] {align-self:stretch;}
+  .pf-client-main .pf-client-week {background:#fff; border:1px solid #e8eaee; border-radius:18px; padding:6px; box-shadow:0 2px 8px rgba(17,24,39,.035);}
+  .pf-client-main .pf-client-week button[aria-pressed="true"] {background:#ffc809;color:#111827;}
+  .pf-client-main .pf-client-week button[aria-pressed="false"] {background-color:#f4f5f7;}
+  .pf-client-main .pf-client-week button[data-today="true"][aria-pressed="false"] {background:#fff4cf;box-shadow:inset 0 0 0 1px #e8b400;}
+  .pf-client-main .pf-chart-shell {background:#fff; border:1px solid #e8eaee; border-radius:20px;}
+  .pf-client-main .pf-client-support > * {margin-top:0;margin-bottom:0;}
+}
+@media (prefers-reduced-motion:reduce) {.pf-client-shell * {transition-duration:0s!important;}}

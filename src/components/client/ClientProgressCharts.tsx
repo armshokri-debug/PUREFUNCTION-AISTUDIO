@@ -216,7 +216,7 @@ const MeasureLineChart: React.FC<{
         <polyline
           points={sorted.map((p) => `${X(p.date)},${Y(p.value)}`).join(' ')}
           fill="none"
-          stroke="#111827"
+          stroke="#B77900"
           strokeWidth="2.5"
           strokeLinejoin="round"
           strokeLinecap="round"
@@ -237,7 +237,7 @@ const MeasureLineChart: React.FC<{
                 cx={cx}
                 cy={cy}
                 r={isFirst || isLast ? 5.5 : 4.5}
-                fill={isFirst ? '#FFC809' : '#111827'}
+                fill={isFirst ? '#FFC809' : '#B77900'}
                 stroke="#fff"
                 strokeWidth="2"
               >

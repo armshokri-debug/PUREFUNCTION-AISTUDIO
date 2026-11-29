@@ -83,7 +83,7 @@ export const NutritionTodayCard: React.FC<{ client: ClientProfile; onUpdateClien
       </div>
     ) : null;
   return (
-    <section className="bg-white rounded-[28px] border border-gray-100 shadow-[0_2px_14px_rgba(0,0,0,0.04)] p-4 sm:p-5 mb-4">
+    <section className="pf-surface bg-white rounded-[28px] border border-gray-100 shadow-[0_2px_14px_rgba(0,0,0,0.04)] p-3 sm:p-4 mb-3">
       <h2 className="text-sm font-bold text-[#111827]">Nutrition today</h2>
       {row('protein', 'Protein', 'g', plan.protein, 10)}
       {row('waterL', 'Water', 'L', plan.waterL, 0.25)}
