@@ -207,6 +207,16 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
   useEffect(() => writeSaved('pf.clientId', selectedClientIdState), [selectedClientIdState]);
   const selectedClientId = isClientUser ? profile!.clientId ?? '' : selectedClientIdState;
   const [clientPreviewFrame, setClientPreviewFrame] = useState<boolean>(false);
+  // Render exactly one profile-photo editor across the responsive header layouts.
+  const [desktopClientViewport,setDesktopClientViewport] = useState(() => window.matchMedia('(min-width: 768px)').matches);
+  useEffect(() => {
+    const media=window.matchMedia('(min-width: 768px)');
+    const update=()=>setDesktopClientViewport(media.matches);
+    update();
+    media.addEventListener('change',update);
+    return ()=>media.removeEventListener('change',update);
+  },[]);
+  const clientUsesSidebar=desktopClientViewport&&!clientPreviewFrame;
   const [signingOut, setSigningOut] = useState(false);
   const [signOutWarning, setSignOutWarning] = useState(false);
 
@@ -549,7 +559,7 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
 
           {profile && <SyncBadge sync={sync} />}
 
-          {role === 'client' && selectedClient && (
+          {role === 'client' && selectedClient && !clientUsesSidebar && (
             <ProfilePhotoButton client={selectedClient} onUpdateClient={handleUpdateClient} />
           )}
 
@@ -731,7 +741,7 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
                 : 'max-w-xl md:max-w-3xl lg:max-w-7xl mx-auto w-full min-w-0'
             }
           >
-            {!clientPreviewFrame && selectedClient && <div className="hidden md:flex items-center justify-end mb-2"><ProfilePhotoButton client={selectedClient} onUpdateClient={handleUpdateClient} /></div>}
+            {clientUsesSidebar && selectedClient && <div className="hidden md:flex items-center justify-end mb-2"><ProfilePhotoButton client={selectedClient} onUpdateClient={handleUpdateClient} /></div>}
             {role === 'client' && !clientPreviewFrame && <InstallCard />}
             {signOutWarning && (
               <div role="alert" className="mb-4 rounded-2xl border border-red-200 bg-red-50 p-4 space-y-2 text-sm text-red-800">
