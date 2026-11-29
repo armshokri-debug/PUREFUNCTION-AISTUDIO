@@ -35,7 +35,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   const progressPercent = (clampedWeek / 12) * 100;
 
   return (
-    <div className="max-w-5xl mx-auto">
+    <div className="max-w-7xl mx-auto min-w-0">
       {/* Page Title matching Mockup 5: "Alex Carter · Progress" */}
       <div className="flex flex-wrap items-baseline gap-2 mb-8">
         <div className="relative inline-flex items-center">
@@ -70,9 +70,11 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
           </>
       ) : <p className="text-sm text-gray-500 mb-4">No assessments for {client.name} yet</p>}
       <ProgressCharts key={`charts-${client.id}`} client={client} onUpdateClient={onUpdateClient} />
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
+          <PatternSpectrum client={client} />
+          <RecordsPanel client={client} onUpdateClient={onUpdateClient} by="coach" />
+        </div>
         <BeforeAfter key={`ba-${client.id}`} client={client} />
-        <PatternSpectrum client={client} />
-        <RecordsPanel client={client} onUpdateClient={onUpdateClient} by="coach" />
 
       {/* Phase Timeline (Week 0 / 4 / 8 / 12) matching Mockup 5 */}
       <div className="bg-white rounded-2xl p-6 sm:p-8 shadow-[0_2px_14px_rgba(0,0,0,0.04)] border border-gray-100 mb-6">
