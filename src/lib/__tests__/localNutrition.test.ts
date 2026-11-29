@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FOOD_CATALOG } from '../../data/localFoods';
-import { analyzeLocalFood, searchLocalFoods } from '../localNutrition';
+import { analyzeLocalFood, searchLocalFoods, foodDisplayName } from '../localNutrition';
 
 describe('bundled local nutrition reference', () => {
   it('retains the source counts and unique food identifiers', () => {
@@ -118,4 +118,13 @@ it('requires explicit selection for expanded records and preserves exact source 
   expect(row).toBeDefined();
   expect(analyzeLocalFood('100 g '+row[1]).items.every(i=>i.sourceId!==row[2])).toBe(true);
   expect(analyzeLocalFood('100 g fdc:'+row[2]).items[0]).toMatchObject({sourceId:row[2],kcal:307});
+});
+
+it('prioritizes core foods and excludes unrelated substring matches',()=>{
+  const salmon=searchLocalFoods('salmon');
+  expect(salmon.slice(0,2).map(r=>r[2])).toEqual(['175167','175168']);
+  expect(salmon.some(r=>r[1].toLowerCase().includes('salmonberries'))).toBe(false);
+  expect(foodDisplayName(salmon[0])).toBe('Salmon (Raw)');
+  expect(searchLocalFoods('rice').slice(0,4).map(r=>r[0]).sort()).toEqual(['brown-rice','brown-rice-raw','white-rice','white-rice-raw']);
+  expect(searchLocalFoods('salmo').length).toBeGreaterThan(0);
 });
