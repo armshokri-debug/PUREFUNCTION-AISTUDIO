@@ -92,6 +92,7 @@ const today = iso(new Date());
   await C.waitForTimeout(800);
   // Dashboard uses the same authorized roster; pending account links open the invite sheet.
   const attention = C.getByRole('region', { name: 'Needs attention', exact: true });
+  ok(await attention.getByRole('button',{name:'Toggle needs attention'}).getAttribute('aria-expanded')==='false','attention starts collapsed and does not displace client workspace');
   await attention.getByRole('button',{name:'Toggle needs attention'}).click();
   await attention.getByRole('button', { name: 'Ryan Lee: Account not activated', exact: true }).waitFor();
   ok(await attention.getByRole('button', { name: 'Ryan Lee: Initial assessment needed', exact: true }).isVisible(), 'coach dashboard shows initial assessment and activation needs');
