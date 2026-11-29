@@ -44,7 +44,7 @@ interface ClientTodayViewProps {
   onUpdateClient: (updated: ClientProfile) => void;
 }
 
-const card = 'bg-white rounded-2xl p-4 sm:p-5 shadow-[0_2px_14px_rgba(0,0,0,0.04)] border border-gray-100';
+const card = 'pf-surface bg-white rounded-2xl p-3 sm:p-4 shadow-[0_2px_14px_rgba(0,0,0,0.04)] border border-gray-100';
 const cellInput =
   'w-full min-w-0 bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-base text-[#111827] tabular-nums text-center focus:outline-none focus:border-[#111827] disabled:bg-gray-50 disabled:text-gray-500';
 
@@ -148,9 +148,9 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
   const videoExercise = videoFor ? getExercise(videoFor) : undefined;
 
   return (
-    <div className={`w-full min-w-0 mx-auto pb-8 ${wide ? 'max-w-lg md:max-w-none' : 'max-w-lg'}`}>
+    <div className={`w-full min-w-0 mx-auto pb-3 ${wide ? 'max-w-lg md:max-w-none' : 'max-w-lg'}`}>
       {/* Header */}
-      <div className="mb-4">
+      <div className="mb-3">
         <div className="flex items-center justify-between gap-2 mb-1.5">
           <span className="text-xs font-semibold text-gray-500">
             {date === today ? 'Today' : formatDate(date, { weekday: true })}
@@ -169,7 +169,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
       </div>
 
       {/* Week strip */}
-      <div className="flex items-center gap-1 mb-4">
+      <div className="pf-client-week flex items-center gap-1 mb-3">
         <button
           onClick={() => {
             const ws = addDays(weekStart, -7);
@@ -177,7 +177,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
             setDate(ws);
           }}
           aria-label="Previous week"
-          className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100 cursor-pointer shrink-0"
+          className="min-h-[44px] min-w-[32px] flex items-center justify-center rounded-lg text-gray-600 hover:bg-gray-100 cursor-pointer shrink-0"
         >
           <ChevronLeft className="w-4 h-4" />
         </button>
@@ -195,8 +195,9 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
                 }}
                 aria-label={formatDate(d, { weekday: true })}
                 aria-pressed={active}
-                className={`py-1.5 rounded-xl text-center cursor-pointer ${
-                  active ? 'bg-[#111827] text-white' : d === today ? 'bg-[#FEF3C7] text-[#111827]' : 'text-gray-600'
+                data-today={d===today}
+                className={`min-h-[44px] py-1.5 rounded-xl text-center cursor-pointer ${
+                  active ? 'pf-glass-button pf-gold-action bg-[#FFC809] text-[#111827]' : d === today ? 'bg-[#FEF3C7] text-[#111827]' : 'text-gray-600'
                 }`}
               >
                 <div className="text-[10px] font-semibold">{dayShort(d)}</div>
@@ -228,7 +229,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
       </div>
 
       {!workout ? (
-        <div className={`${card} text-center py-10`}>
+        <div className={`${card} text-center py-6`}>
           <p className="text-base font-semibold text-[#111827] mb-1">No workout scheduled</p>
           {nextWorkout && (
             <button
@@ -263,7 +264,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
           )}
 
           {/* Progress + rest timer */}
-          <div className={`${card} mb-4 !p-4`}>
+          <div className={`${card} mb-3 !p-3`}>
             <div className="flex items-center justify-between text-xs font-medium mb-2">
               <span className="text-gray-600">
                 {doneSets}/{totalSets} sets
@@ -283,7 +284,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
           )}
 
           {/* Exercises */}
-          <div className="space-y-4">
+          <div className="space-y-3">
             {workout.blocks.map((block, i) => {
               const exercise = getExercise(block.exerciseId);
               const last = lastPerformance(client, block.exerciseId, date);
@@ -486,7 +487,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
             <button
               onClick={() => setFinishing(true)}
               disabled={doneSets === 0}
-              className="mt-5 w-full bg-[#111827] disabled:bg-gray-300 text-white text-sm font-semibold py-3.5 rounded-2xl cursor-pointer"
+              className="mt-3 w-full bg-[#111827] disabled:bg-gray-300 text-white pf-glass-button text-sm font-semibold py-3.5 rounded-2xl cursor-pointer"
             >
               {doneSets === 0 ? 'Log at least one set to finish' : 'Finish workout'}
             </button>
@@ -552,7 +553,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
               rows={3}
               className="w-full text-base bg-white border border-gray-200 rounded-xl px-3 py-2 focus:outline-none focus:border-[#111827] mb-4"
             />
-            <button onClick={finish} className="w-full bg-[#111827] text-white text-sm font-semibold py-3.5 rounded-2xl cursor-pointer">
+            <button onClick={finish} className="w-full bg-[#111827] text-white text-sm font-semibold py-3.5 rounded-2xl pf-glass-button cursor-pointer">
               Finish workout ({doneSets}/{totalSets} sets)
             </button>
           </div>
