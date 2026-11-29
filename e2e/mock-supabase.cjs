@@ -368,7 +368,20 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       const prof = profileOf(uid);
 
       if (method === 'GET') {
-        const out = rows.filter((r) => canRead(prof, table, r) && matches(r, url.searchParams));
+        let out = rows.filter((r) => canRead(prof, table, r) && matches(r, url.searchParams));
+        // Emulate keyset pagination and the real PostgREST count/row cap on roster reads.
+        if (['clients','workouts'].includes(table) && url.searchParams.get('order')==='id.asc') {
+          out = out.filter(r => !url.searchParams.get('id')?.startsWith('gt.') ||
+            String(r.id) > url.searchParams.get('id').slice(3));
+          out.sort((a,b) => String(a.id)<String(b.id)?-1:String(a.id)>String(b.id)?1:0);
+          const total=out.length;
+          const limit=Math.min(1000,Number(url.searchParams.get('limit')||1000));
+          const page=out.slice(0,limit);
+          if ((req.headers()['prefer']||'').includes('count=exact')) {
+            return route.fulfill({status:200,headers:{...cors,'content-type':'application/json','content-range':page.length?'0-'+(page.length-1)+'/'+total:'*/'+total},body:JSON.stringify(page)});
+          }
+          return json(route,200,page);
+        }
         if ((req.headers()['accept'] || '').includes('vnd.pgrst.object')) {
           return out.length ? json(route, 200, out[0]) : json(route, 406, { code: 'PGRST116', message: 'no rows' });
         }
