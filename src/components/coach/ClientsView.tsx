@@ -50,6 +50,7 @@ interface ClientsViewProps {
   ) => Promise<DeleteClientOutcome | string | null | void> | DeleteClientOutcome | string | null | void;
   /** client ids that have an account (cloud only; undefined in demo mode) */
   joinedIds?: Set<string>;
+  cloudMode?: boolean;
 }
 
 type ClientStatusKind = 'active' | 'invited' | 'pending' | 'archived' | 'demo';
@@ -89,7 +90,8 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   onCreateTestClient,
   onDeleteClient,
   onDeleteTestClient,
-  joinedIds
+  joinedIds,
+  cloudMode=false
 }) => {
   const [modalState, setModalState] = useState<{
     clientId: string;
@@ -278,7 +280,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
       </div>
 
       <div className={mobileDetailOpen ? 'hidden md:block' : ''}>
-        <CoachDashboard clients={clients} joinedIds={joinedIds} onSelect={onSelectClient}/>
+        <CoachDashboard clients={clients} joinedIds={joinedIds} cloudMode={cloudMode} onSelect={onSelectClient} onAccess={onUpdateClient ? id=>setModalState({clientId:id,mode:'invite'}) : undefined}/>
       </div>
 
       {/* Empty Workspace State (brand-new coach with zero clients) */}
@@ -637,7 +639,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                     </div>
 
                     <div className="min-w-0">
-                      <span className="text-xs font-medium text-gray-500">Next assessment</span>
+                      <span className="text-xs font-medium text-gray-500">Suggested assessment</span>
                       <div className="text-sm font-semibold text-[#111827] mt-1.5 tabular-nums">
                         <span
                           className={
