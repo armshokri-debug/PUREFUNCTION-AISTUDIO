@@ -17,14 +17,12 @@ import { ClientProfile, ClientSection } from '../../types';
 import { ClientAvatar } from '../VisualAssets';
 import { CoachDashboard } from './CoachDashboard';
 import { ClientOverview } from './ClientOverview';
-import { assessmentReview } from '../../lib/coachDashboard';
 import {
   duplicateClientEmailMessage,
   findDuplicateClientByEmail,
   getClientSnapshotStats
 } from '../../lib/clients';
-import { formatDate } from '../../lib/workouts';
-import { formatWeight } from '../../lib/units';
+import { addDays, startOfWeek, todayISO } from '../../lib/workouts';
 
 interface ClientsViewProps {
   clients: ClientProfile[];
@@ -53,6 +51,7 @@ interface ClientsViewProps {
   joinedIds?: Set<string>;
   cloudMode?: boolean;
   managementActions?: React.ReactNode;
+  secondaryActions?: React.ReactNode;
 }
 
 type ClientStatusKind = 'active' | 'invited' | 'pending' | 'archived' | 'demo';
@@ -94,7 +93,8 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   onDeleteTestClient,
   joinedIds,
   cloudMode=false,
-  managementActions
+  managementActions,
+  secondaryActions
 }) => {
   const [modalState, setModalState] = useState<{
     clientId: string;
@@ -243,7 +243,6 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
     return { ok: true };
   };
 
-  const selectedReview = activeSelection ? assessmentReview(activeSelection) : null;
   const selectedStatus = activeSelection ? getClientStatus(activeSelection, joinedIds) : null;
   const selectedSnapshot = useMemo(
     () => (activeSelection ? getClientSnapshotStats(activeSelection) : null),
@@ -264,29 +263,29 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
       ? 'Account Access'
       : 'Invite Link';
 
-  return (
-    <div className="max-w-[1500px] mx-auto w-full min-w-0 space-y-3 sm:space-y-4">
-      {/* 1. Header Row — Page Title + Single Primary Action */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl sm:text-[32px] font-bold tracking-tight text-[#111827] leading-tight">
+  const rosterHeader = (      <div className="pf-roster-title flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-[#111827] leading-tight">
           Clients
         </h1>
 
-        <div className="flex flex-wrap gap-2 items-center">{managementActions}<button
+        <div className="flex flex-wrap gap-2 items-center"><button
           type="button"
           onClick={() => setIsAddModalOpen(true)}
-          className="pf-gold-action pf-glass-button min-h-[44px] inline-flex items-center justify-center gap-2 bg-[#111827] hover:bg-[#1F2937] text-white text-sm font-semibold px-4 py-2 rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          className="pf-gold-action pf-glass-button min-h-[44px] inline-flex items-center justify-center gap-2 bg-[#111827] hover:bg-[#1F2937] text-white text-xs font-semibold px-3 py-2 rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
           <span>Add client</span>
         </button></div>
-      </div>
-
-
-
+      </div>);
+  const today=todayISO(), weekStart=startOfWeek(today), weekEnd=addDays(weekStart,6);
+  const weekWorkouts=(activeSelection?.workouts??[]).filter(w=>w.date>=weekStart&&w.date<=weekEnd);
+  const weekCompleted=weekWorkouts.filter(w=>w.status==='completed').length;
+  const assessmentCount=(activeSelection?.assessments??[]).filter(a=>a.date<=today).length;
+  return (
+    <div className="pf-reference-home max-w-[1600px] mx-auto w-full min-w-0">
       {/* Empty Workspace State (brand-new coach with zero clients) */}
       {clients.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-gray-200/80 py-14 px-6 text-center">
+        <div className="space-y-3">{rosterHeader}{managementActions}<div className="bg-white rounded-2xl border border-gray-200/80 py-14 px-6 text-center">
           <p className="text-sm text-gray-600 max-w-md mx-auto mb-5 leading-relaxed">
             No clients yet.
           </p>
@@ -309,12 +308,14 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
               </button>
             )}
           </div>
-        </div>
+        </div>{secondaryActions}</div>
       ) : (
         <>
           {/* 3. Main Content Area — Compact Client List (Left) + Selected Client Details (Right) */}
-          <div className="grid grid-cols-1 md:grid-cols-[260px_minmax(0,1fr)] lg:grid-cols-[296px_minmax(0,1fr)] xl:grid-cols-[286px_minmax(0,1fr)] gap-3 lg:gap-4 items-start">
-            <div className={`min-w-0 space-y-3 ${mobileDetailOpen ? 'hidden md:block' : ''}`}>
+          <div className="pf-reference-layout grid grid-cols-1 md:grid-cols-[minmax(205px,24%)_minmax(0,1fr)] gap-3 lg:gap-4 items-start">
+            <div className={`min-w-0 space-y-2.5 ${mobileDetailOpen ? 'hidden md:block' : ''}`}>
+            {rosterHeader}
+            <div className="pf-roster-management">{managementActions}</div>
             {/* LEFT PANEL — COMPACT CLIENT LIST */}
             <section
               aria-label="Client list"
@@ -381,7 +382,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
               </div>
 
               {/* Compact Client Rows */}
-              <div className="divide-y divide-gray-100 md:max-h-[min(55dvh,560px)] md:overflow-y-auto">
+              <div className="divide-y divide-gray-100 md:max-h-[min(45dvh,460px)] md:overflow-y-auto">
                 {filteredClients.length === 0 ? (
                   <div className="py-10 px-4 text-center">
                     <p className="text-sm text-gray-500 mb-3">
@@ -453,11 +454,12 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
             </section>
 
             <CoachDashboard part="attention" clients={clients} joinedIds={joinedIds} cloudMode={cloudMode} onSelect={onSelectClient} onAccess={onUpdateClient ? id=>setModalState({clientId:id,mode:'invite'}) : undefined}/>
+            {secondaryActions}
             </div>
             {/* RIGHT PANEL — SELECTED CLIENT DETAILS */}
             <section
               aria-label="Selected client details"
-              className={`pf-client-detail-panel pf-surface min-w-0 flex-col bg-white rounded-2xl border border-gray-200/80 ${
+              className={`pf-client-detail-panel pf-reference-panel pf-surface min-w-0 flex-col bg-white rounded-2xl border border-gray-200/80 ${
                 mobileDetailOpen ? 'flex' : 'hidden md:flex'
               }`}
             >
@@ -470,7 +472,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                   </p>
                 </div>
               ) : (
-                <div className="p-3 sm:p-4 min-w-0">
+                <div className="pf-reference-panel-body min-w-0">
                   {/* Mobile Back Navigation */}
                   <div className="md:hidden pb-3 mb-4 border-b border-gray-100 flex items-center justify-between">
                     <button
@@ -482,7 +484,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                       <span>Back to clients</span>
                     </button>
                     {selectedStatus && (
-                      <span className={`text-xs font-semibold ${selectedStatus.textClass}`}>
+                      <span className={`pf-person-status text-xs font-semibold ${selectedStatus.textClass}`}>
                         {selectedStatus.label}
                       </span>
                     )}
@@ -514,16 +516,16 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                   )}
 
                   {/* Identity + Clean Action Group */}
-                  <div className="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-2 pb-2 border-b border-gray-100">
-                    <div className="flex items-start gap-3.5 min-w-0">
+                  <div className="pf-reference-identity flex flex-wrap items-center justify-between gap-2">
+                    <div className="pf-reference-person flex items-center gap-3 min-w-0">
                       <ClientAvatar
                         name={activeSelection.name}
                         photoUrl={activeSelection.photoUrl}
-                        size="md"
+                        size="lg"
                       />
                       <div className="min-w-0 pt-0.5">
                         <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
-                          <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-[#111827] truncate">
+                          <h2 className="text-xl sm:text-[30px] font-bold tracking-tight text-[#111827] break-words">
                             {activeSelection.name}
                           </h2>
                           {selectedStatus && (
@@ -532,16 +534,21 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                             </span>
                           )}
                         </div>
-                        <p className="text-sm text-gray-500 mt-1 break-words">
+                        <p className="text-xs text-gray-500 mt-0.5 break-words">
                           {activeSelection.email || 'No email set'}
                         </p>
-                        <p className="text-xs text-gray-500 mt-1 tabular-nums">
+                        <p className="text-xs text-gray-500 mt-0.5 tabular-nums">
                           Week {activeSelection.currentWeek} · Phase {activeSelection.phaseNumber} ·{' '}
                           {activeSelection.phaseName}
                         </p>
                       </div>
                     </div>
 
+                    <div className="pf-reference-header-stats" aria-label="Selected client statistics">
+                      <div><b>{activeSelection.currentWeek}</b><small>Week</small></div>
+                      <div><b>{weekCompleted}/{weekWorkouts.length}</b><small>Workouts</small></div>
+                      <div><b>{assessmentCount}</b><small>Assessments</small></div>
+                    </div>
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
                       {selectedUnjoined && onUpdateClient && (
                         <button
@@ -608,91 +615,12 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                   </div>
 
                   {/* Direct Workspace Navigation (Single Action Per Section) */}
-                  <div className="pt-2">
+                  <div className="pf-reference-menu-wrap">
                     <ClientWorkspaceNavigation
                       variant="tiles"
                       onSelect={(section) => onSelectClient(activeSelection.id, section)}
                     />
                   </div>
-                  <details key={activeSelection.id+'-summary'} className="mt-2">
-                    <summary className="w-fit min-h-[44px] sm:min-h-[36px] px-3 flex items-center gap-2 rounded-full border border-gray-200 bg-white cursor-pointer text-xs font-semibold text-gray-700"><span>Profile details</span><span aria-hidden="true" className="text-[#925B00]">⌄</span></summary>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 bg-[#F7F8FA] rounded-xl">
-                    <div className="min-w-0">
-                      <div className="flex items-center justify-between gap-2 mb-2">
-                        <span className="text-xs font-medium text-gray-500">Weekly workouts</span>
-                        <span className="text-xs font-semibold text-[#111827] tabular-nums">
-                          {activeSelection.adherenceCompleted}/{activeSelection.adherenceTotal}
-                        </span>
-                      </div>
-                      <div
-                        className="flex items-center gap-1.5 w-full"
-                        title={`${activeSelection.adherenceCompleted} of ${activeSelection.adherenceTotal} sessions completed`}
-                      >
-                        {activeSelection.adherenceTotal > 0 ? (
-                          Array.from({ length: activeSelection.adherenceTotal }).map((_, idx) => (
-                            <div
-                              key={idx}
-                              className={`h-2.5 flex-1 rounded-sm transition-colors ${
-                                idx < activeSelection.adherenceCompleted
-                                  ? 'bg-[#FFC809]'
-                                  : 'bg-[#E5E7EB]'
-                              }`}
-                            />
-                          ))
-                        ) : (
-                          <div className="text-xs text-gray-400">None scheduled</div>
-                        )}
-                      </div>
-                      {selectedSnapshot.lastCompletedWorkoutDate && (
-                        <div className="text-xs text-gray-500 mt-2 truncate tabular-nums">
-                          Last logged {formatDate(selectedSnapshot.lastCompletedWorkoutDate)}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="min-w-0">
-                      <span className="text-xs font-medium text-gray-500">Suggested assessment</span>
-                      <div className="text-sm font-semibold text-[#111827] mt-1.5 tabular-nums">
-                        <span
-                          className={
-                            selectedReview?.due
-                              ? 'text-[#B45309]'
-                              : 'text-[#111827]'
-                          }
-                        >
-                          {selectedReview?.label}{selectedReview?.date ? ` · ${formatDate(selectedReview.date)}` : ''}
-                        </span>
-                      </div>
-                      <div className="text-xs text-gray-500 mt-1 truncate tabular-nums">
-                        {selectedSnapshot.completedAssessments} completed
-                        {selectedSnapshot.lastAssessmentDate
-                          ? ` · ${formatDate(selectedSnapshot.lastAssessmentDate)}`
-                          : ''}
-                      </div>
-                    </div>
-
-                    <div className="min-w-0">
-                      <span className="text-xs font-medium text-gray-500">Body &amp; nutrition</span>
-                      <div className="text-sm font-semibold text-[#111827] mt-1.5 truncate tabular-nums">
-                        {selectedSnapshot.weightKg !== null ? (
-                          <>
-                            {formatWeight(selectedSnapshot.weightKg)}
-                            {selectedSnapshot.bodyFatPercent !== null
-                              ? ` · ${selectedSnapshot.bodyFatPercent}% BF`
-                              : ''}
-                          </>
-                        ) : (
-                          <span className="text-gray-400 font-medium">Not recorded</span>
-                        )}
-                      </div>
-                      <div className="text-xs text-gray-500 mt-1 truncate tabular-nums">
-                        {selectedSnapshot.nutritionCalories
-                          ? `${selectedSnapshot.nutritionCalories} kcal target`
-                          : 'Nutrition target not set'}
-                      </div>
-                    </div>
-                  </div>
-                  </details>
                   <ClientOverview key={activeSelection.id} client={activeSelection} onSelect={section=>onSelectClient(activeSelection.id,section)} />
                 </div>
               )}
