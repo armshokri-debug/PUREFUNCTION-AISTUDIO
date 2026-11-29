@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../cloud/supabase';
 import { todayISO } from '../lib/workouts';
-import { analyzeLocalFood, searchLocalFoods, type LocalEstimate } from '../lib/localNutrition';
+import { analyzeLocalFood, searchLocalFoods, foodDisplayName, type LocalEstimate } from '../lib/localNutrition';
 
 interface Entry { id: string; date: string; description: string; status: string }
 interface Item { entry_id: string; name: string; kcal: number | null; protein: number | null }
@@ -14,8 +14,14 @@ export function FoodDiary({ clientId, readOnly = false }: { clientId: string; re
   const [description, setDescription] = useState('');
   const [catalogQuery, setCatalogQuery] = useState('');
   const [catalogId, setCatalogId] = useState('');
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [showMore, setShowMore] = useState(false);
+  const [selectedFoods, setSelectedFoods] = useState<{id:string;name:string;grams:number}[]>([]);
+  const [manualOpen, setManualOpen] = useState(false);
   const [catalogGrams, setCatalogGrams] = useState('100');
   const catalogMatches = React.useMemo(() => searchLocalFoods(catalogQuery), [catalogQuery]);
+  const analysisDescription = [description.trim(), ...selectedFoods.map(f=>f.grams+' g fdc:'+f.id)].filter(Boolean).join('; ');
+  const mealDescription = [description.trim(), ...selectedFoods.map(f=>f.grams+' g '+f.name)].filter(Boolean).join('; ');
   const [date, setDate] = useState(todayISO());
   const [kcal, setKcal] = useState('');
   const [protein, setProtein] = useState('');
@@ -41,7 +47,7 @@ export function FoodDiary({ clientId, readOnly = false }: { clientId: string; re
     let active = true;
     scope.current++;
     setReady(false); setEntries([]); setItems([]); setError(null);
-    setCatalogQuery(''); setCatalogId(''); setCatalogGrams('100');
+    setCatalogQuery(''); setCatalogId(''); setCatalogGrams('100'); setCatalogOpen(false); setShowMore(false); setSelectedFoods([]); setManualOpen(false);
     setDescription(''); setDate(todayISO()); setKcal(''); setProtein('');
     setBusy(false); clearAnalysis(); key.current = null;
     if (supabase) void load().then((data) => { if (active) { setEntries(data.entries); setItems(data.items); setReady(true); } })
@@ -49,9 +55,9 @@ export function FoodDiary({ clientId, readOnly = false }: { clientId: string; re
     return () => { active = false; scope.current++; };
   }, [clientId]);
   const analyze = () => {
-    if (locked || readOnly || !description.trim()) return;
-    clearAnalysis();
-    const result = analyzeLocalFood(description);
+    if (locked || readOnly || !analysisDescription) return;
+    clearAnalysis(); setManualOpen(false); setCatalogOpen(false);
+    const result = analyzeLocalFood(analysisDescription);
     setQuestions(result.questions);
     setEstimates(result.items.length ? result.items : null);
   };
@@ -69,14 +75,14 @@ export function FoodDiary({ clientId, readOnly = false }: { clientId: string; re
     {error && <p role="alert" className="text-sm text-red-700 mb-3">{error}</p>}
     {!readOnly && <form className="grid gap-3 min-w-0" onSubmit={async (event) => {
       event.preventDefault();
-      if (!ready || locked || (estimates && !reviewed)) return;
+      if (!ready || locked || !mealDescription || mealDescription.length>2000 || (estimates && !reviewed) || (selectedFoods.length>0 && !estimates)) return;
       const requestScope = scope.current;
       setBusy(true); setError(null);
       key.current ??= crypto.randomUUID();
       try {
         const { error: err } = await supabase!.rpc('pf_save_food_entry', {
           p_client_id: clientId, p_existing_id: null, p_date: date,
-          p_description: description.trim(), p_key: key.current,
+          p_description: mealDescription, p_key: key.current,
           p_status: estimates ? (questions.length || estimates.some(item => item.kcal === null || item.protein === null) ? 'incomplete' : 'estimate') : (kcal === '' || protein === '' ? 'incomplete' : 'confirmed'),
           p_items: estimates?.map(({ fat: _fat, carbs: _carbs, ...item }) => item) ?? [{ name: description.trim().slice(0, 200), quantity: 1, unit: 'serving', state: 'unknown',
             kcal: kcal === '' ? null : Number(kcal), protein: protein === '' ? null : Number(protein),
@@ -85,34 +91,38 @@ export function FoodDiary({ clientId, readOnly = false }: { clientId: string; re
         if (err) throw err;
         const data = await load(); if (scope.current !== requestScope) return;
         setEntries(data.entries); setItems(data.items);
-        setDescription(''); setKcal(''); setProtein(''); clearAnalysis(); key.current = null;
+        setDescription(''); setSelectedFoods([]); setCatalogQuery(''); setCatalogId(''); setCatalogOpen(false); setShowMore(false); setManualOpen(false); setKcal(''); setProtein(''); clearAnalysis(); key.current = null;
       } catch { if (scope.current === requestScope) setError('Meal was not confirmed saved. Retry to check the same entry safely.'); }
       finally { if (scope.current === requestScope) setBusy(false); }
     }}>
-      <label className="text-sm">Date<input type="date" required disabled={locked} value={date} max={todayISO()} onChange={(e) => { setDate(e.target.value); key.current = null; }} className="block w-full min-w-0 border rounded-xl px-3 py-3 text-base" /></label>
-      <label className="text-sm">Food and portion<textarea aria-label="Food and portion" required disabled={locked} maxLength={2000} value={description} onChange={(e) => { setDescription(e.target.value); clearAnalysis(); setKcal(''); setProtein(''); if (ready) setError(null); }} className="block w-full border rounded-xl p-3 text-base" /></label>
-      <button type="button" disabled={locked || !description.trim()} onClick={analyze} className="min-h-[44px] rounded-full border border-gray-300 font-semibold disabled:opacity-40">Analyze food</button>
-      <p className="text-xs text-gray-500">Local USDA food reference · no external AI or API. Analysis works offline; saving requires a connection.</p>
-      <details className="rounded-xl border p-3">
-        <summary className="cursor-pointer text-sm font-semibold">Search food library</summary>
-        <div className="grid gap-2 mt-3">
-          <label className="text-sm">Search food<input aria-label="Search food library" value={catalogQuery} disabled={locked} onChange={e=>{setCatalogQuery(e.target.value);setCatalogId('');}} className="block w-full border rounded-lg p-2" /></label>
-          {catalogQuery.trim().length>=2 && !catalogMatches.length && <p className="text-sm">No matching reference. Try an ingredient or enter label values manually.</p>}
-          {catalogMatches.map(row=><label key={row[2]} className="flex gap-2 items-start text-sm border rounded-lg p-2"><input type="radio" name="food-reference" checked={catalogId===row[2]} disabled={locked} onChange={()=>setCatalogId(row[2])}/><span>{row[1]}<span className="block text-xs text-gray-600">{row[3]} · {row[5]??'Unknown'} kcal / 100 g · FDC {row[2]}</span></span></label>)}
-          {catalogMatches.length>0 && <><label className="text-sm">Weight (g)<input aria-label="Library weight in grams" type="number" min="0.1" max="5000" step="any" value={catalogGrams} disabled={locked} onChange={e=>setCatalogGrams(e.target.value)} className="block w-full border rounded-lg p-2" /></label>
-          <button type="button" disabled={locked||!catalogMatches.some(row=>row[2]===catalogId)||!Number.isFinite(Number(catalogGrams))||Number(catalogGrams)<=0||Number(catalogGrams)>5000} onClick={()=>{const line=Number(catalogGrams)+' g fdc:'+catalogId;const next=description.trim()?description.trim()+'; '+line:line;if(next.length>2000)return;setDescription(next);clearAnalysis();setKcal('');setProtein('');setCatalogId('');}} className="border rounded-lg p-2">Add selected food</button></>}
+      <div className="flex items-center gap-3 min-w-0"><label className="text-sm font-medium shrink-0">Date</label><input aria-label="Date" type="date" required disabled={locked} value={date} max={todayISO()} onChange={(e) => { setDate(e.target.value); key.current = null; }} className="flex-1 w-0 min-w-0 rounded-xl border border-gray-200 px-3 py-2 text-base" /></div>
+      <label className="text-sm font-medium">Food and portion<textarea aria-label="Food and portion" required={!selectedFoods.length} disabled={locked} maxLength={2000} rows={2} placeholder="e.g. 150 g cooked chicken" value={description} onChange={(e) => { setDescription(e.target.value); clearAnalysis(); setKcal(''); setProtein(''); if (ready) setError(null); }} className="block w-full mt-1 rounded-xl border border-gray-200 p-3 text-base" /></label>
+      {selectedFoods.length>0 && <div className="divide-y divide-gray-100 rounded-xl bg-gray-50 px-3">{selectedFoods.map((food,i)=><div key={i} className="flex items-center gap-2 py-2 text-sm"><span className="flex-1 min-w-0 break-words">{food.name} · {food.grams} g</span><button type="button" disabled={locked} aria-label={'Remove '+food.name} onClick={()=>{setSelectedFoods(prev=>prev.filter((_,j)=>i!==j));clearAnalysis();}} className="min-h-[44px] min-w-[44px] text-gray-500">✕</button></div>)}</div>}
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" disabled={locked || !analysisDescription} onClick={analyze} className="min-h-[44px] rounded-xl bg-[#111827] text-white font-semibold disabled:opacity-40">Analyze food</button>
+        <button type="button" disabled={locked} aria-expanded={catalogOpen} onClick={()=>setCatalogOpen(v=>!v)} className="min-h-[44px] rounded-xl border border-gray-200 text-sm font-semibold">Search food library</button>
+      </div>
+      {catalogOpen && <div className="rounded-xl bg-gray-50 p-3 grid gap-2 min-w-0">
+        <input aria-label="Search food library" placeholder="Search food..." value={catalogQuery} disabled={locked} onChange={e=>{setCatalogQuery(e.target.value);setCatalogId('');setShowMore(false);}} className="block w-full bg-white border border-gray-200 rounded-lg p-3 text-base" />
+        {catalogQuery.trim().length>=2 && !catalogMatches.length && <p className="text-sm text-gray-600">No match. Try a different name.</p>}
+        <div className="divide-y divide-gray-200">
+          {(showMore?catalogMatches:catalogMatches.slice(0,4)).map(row=><label key={row[2]} className={'flex gap-2 items-center min-h-[52px] py-2 px-1 cursor-pointer '+(catalogId===row[2]?'bg-yellow-50 rounded-lg':'')}><input type="radio" name="food-reference" checked={catalogId===row[2]} disabled={locked} onChange={()=>setCatalogId(row[2])}/><span className="flex-1 min-w-0 text-sm font-medium break-words">{foodDisplayName(row)}</span><span className="text-xs text-gray-500 shrink-0 text-right">{row[5]??'—'} kcal<span className="block">/ 100 g</span></span></label>)}
         </div>
-      </details>
-      {questions.length > 0 && <div className="text-sm bg-gray-50 rounded-xl p-3" role="status"><p className="font-semibold">Please clarify your food description:</p><ul className="list-disc pl-5">{questions.map((question, i) => <li key={i}>{question}</li>)}</ul></div>}
+        {catalogMatches.length>4 && <button type="button" className="min-h-[44px] text-sm underline text-gray-600" onClick={()=>setShowMore(v=>!v)}>{showMore?'Show less':'More results'}</button>}
+        {catalogId && <><p className="text-xs text-gray-500 break-words">{catalogMatches.find(row=>row[2]===catalogId)?.[3]}</p><div className="flex items-center gap-2"><label className="text-sm shrink-0">Weight (g)</label><input aria-label="Library weight in grams" type="number" min="0.1" max="5000" step="any" value={catalogGrams} disabled={locked} onChange={e=>setCatalogGrams(e.target.value)} className="min-w-0 flex-1 w-0 bg-white border border-gray-200 rounded-lg p-2 text-base" /><button type="button" disabled={locked||!catalogMatches.some(row=>row[2]===catalogId)||!Number.isFinite(Number(catalogGrams))||Number(catalogGrams)<=0||Number(catalogGrams)>5000||selectedFoods.length>=20} onClick={()=>{const row=catalogMatches.find(r=>r[2]===catalogId);if(!row)return;const food={id:row[2],name:foodDisplayName(row),grams:Number(catalogGrams)};const next=[...selectedFoods,food];const input=[description.trim(),...next.map(f=>f.grams+' g fdc:'+f.id)].filter(Boolean).join('; ');const display=[description.trim(),...next.map(f=>f.grams+' g '+f.name)].filter(Boolean).join('; ');if(input.length>2000||display.length>2000)return;setSelectedFoods(next);setKcal('');setProtein('');setManualOpen(false);setCatalogId('');setCatalogOpen(false);setCatalogQuery('');setShowMore(false);setReviewed(false);const result=analyzeLocalFood(input);setQuestions(result.questions);setEstimates(result.items.length?result.items:null);}} className="rounded-lg bg-[#111827] text-white min-h-[44px] px-4 text-sm font-semibold disabled:opacity-40">Add food</button></div></>}
+      </div>}
+      {questions.length > 0 && <div className="text-sm bg-gray-50 rounded-xl p-3" role="status"><p className="font-semibold">Check food or portion</p><ul className="list-disc pl-5">{questions.map((question, i) => <li key={i}>{question}</li>)}</ul></div>}
       {estimates ? <div className="grid gap-3 min-w-0">
         <p className="text-sm font-semibold">Review food estimates</p>
-        <p className="text-xs text-gray-500">Check food, portion and estimated nutrients. Unknown values stay blank. Fat and carbs are reference only; the diary saves calories and protein. To change the food or portion, edit the description and analyze again.</p>
+        <p className="text-xs text-gray-500">Estimated values · check food and weight.</p>
         {estimates.map((item, i) => <div key={i} className="border rounded-xl p-3 grid gap-2 min-w-0">
           <p className="text-sm font-semibold break-words">{item.name}</p>
-          <p className="text-xs text-gray-600">{item.quantity} {item.unit}{item.grams !== null ? ' · ' + item.grams + ' g' : ''} · {item.state} · {item.source}</p>
-          {item.assumptions && <p className="text-xs text-gray-500 break-words">{item.assumptions}</p>}
-          {item.source==='USDA' && item.sourceId && <a className="text-xs underline" target="_blank" rel="noreferrer" href={'https://fdc.nal.usda.gov/food-details/'+encodeURIComponent(item.sourceId)+'/nutrients'}>USDA FDC {item.sourceId}</a>}
-          {item.source === 'USDA' && <p className="text-xs text-gray-600">Fat: {item.fat ?? 'Unknown'} g · Carbs: {item.carbs ?? 'Unknown'} g (reference only)</p>}
+          <p className="text-xs text-gray-500">{item.grams!==null?item.grams+' g':item.quantity+' '+item.unit}{item.state!=='unknown'?' · '+item.state:''}</p>
+          <details className="text-xs text-gray-500"><summary className="cursor-pointer min-h-[32px] flex items-center">Nutrition details</summary>
+            {item.assumptions && <p className="break-words">{item.assumptions}</p>}
+            {item.source==='USDA' && item.sourceId && <a className="underline" target="_blank" rel="noreferrer" href={'https://fdc.nal.usda.gov/food-details/'+encodeURIComponent(item.sourceId)+'/nutrients'}>USDA FDC {item.sourceId}</a>}
+            {item.source==='USDA' && <p>Fat: {item.fat??'Unknown'} g · Carbs: {item.carbs??'Unknown'} g (reference only)</p>}
+          </details>
           <div className="grid grid-cols-2 gap-2">
             <label className="text-sm">Calories (kcal)<input aria-label={'Estimated calories for ' + item.name} type="number" min="0" step="any" disabled={locked} value={item.kcal ?? ''} onChange={e => editEstimate(i, 'kcal', e.target.value)} className="block w-full min-w-0 border rounded-xl p-2 text-base" /></label>
             <label className="text-sm">Protein (g)<input aria-label={'Estimated protein for ' + item.name} type="number" min="0" step="any" disabled={locked} value={item.protein ?? ''} onChange={e => editEstimate(i, 'protein', e.target.value)} className="block w-full min-w-0 border rounded-xl p-2 text-base" /></label>
@@ -120,15 +130,16 @@ export function FoodDiary({ clientId, readOnly = false }: { clientId: string; re
         </div>)}
         <p className="text-sm font-semibold">Total: {estimates.every(i => i.kcal !== null) ? Math.round(estimates.reduce((sum,i) => sum + (i.kcal ?? 0),0)) : 'Unknown'} kcal · {estimates.every(i => i.protein !== null) ? (estimates.reduce((sum,i) => sum + (i.protein ?? 0),0)).toFixed(1) : 'Unknown'} g protein</p>
         <label className="flex items-start gap-2 text-sm"><input type="checkbox" disabled={locked} checked={reviewed} onChange={e => setReviewed(e.target.checked)} />I reviewed these estimates</label>
-        <button type="button" disabled={locked} onClick={clearAnalysis} className="text-sm underline text-left min-h-[44px]">Enter manually instead</button>
+        <button type="button" disabled={locked} onClick={()=>{if(selectedFoods.length){setDescription(mealDescription);setSelectedFoods([]);}clearAnalysis();setManualOpen(true);}} className="text-sm underline text-left min-h-[44px]">Enter manually instead</button>
       </div> : <>
-      <div className="grid grid-cols-2 gap-3">
+      {!manualOpen && <button type="button" disabled={locked} onClick={()=>{if(selectedFoods.length){setDescription(mealDescription);setSelectedFoods([]);}clearAnalysis();setManualOpen(true);}} className="min-h-[44px] text-sm text-gray-500 underline text-left">Enter manually</button>}
+      {manualOpen && <><div className="grid grid-cols-2 gap-3">
         <label className="text-sm">Calories (kcal)<input type="number" min="0" step="any" disabled={locked} value={kcal} onChange={(e) => setKcal(e.target.value)} className="block w-full min-w-0 border rounded-xl p-3 text-base" /></label>
         <label className="text-sm">Protein (g)<input type="number" min="0" step="any" disabled={locked} value={protein} onChange={(e) => setProtein(e.target.value)} className="block w-full min-w-0 border rounded-xl p-3 text-base" /></label>
       </div>
-      <p className="text-xs text-gray-500">Use your label or known values. Leave unknown amounts blank.</p>
+      <p className="text-xs text-gray-500">Leave unknown values blank.</p></>}
       </>}
-      <button disabled={!ready || locked || !description.trim() || Boolean(estimates && !reviewed)} className="min-h-[44px] rounded-full bg-[#111827] text-white disabled:opacity-40">{busy ? 'Saving meal…' : 'Save meal'}</button>
+      <button disabled={!ready || locked || !mealDescription || mealDescription.length>2000 || (!estimates && !manualOpen) || Boolean(selectedFoods.length && !estimates) || Boolean(estimates && !reviewed)} className="min-h-[44px] rounded-full bg-[#111827] text-white disabled:opacity-40">{busy ? 'Saving meal…' : 'Save meal'}</button>
     </form>}
     {!ready && !error && <p role="status" className="text-sm text-gray-500">Loading diary…</p>}
     {ready && entries.length === 0 && <p className="text-sm text-gray-500 mt-3">No meals recorded yet.</p>}
