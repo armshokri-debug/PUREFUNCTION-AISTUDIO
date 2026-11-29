@@ -45,6 +45,9 @@ export const ExerciseEditorModal: React.FC<Props> = ({ exercise, saveAsCopy = fa
 
   // Video
   const [video, setVideo] = useState<ExerciseVideo | undefined>(exercise?.video);
+  const [coverTime,setCoverTime]=useState<number|undefined>(exercise?.video?.coverTimeSec);
+  const pendingPlayer=useRef<HTMLVideoElement>(null);
+  const [pendingReady,setPendingReady]=useState(false);
   const [mode, setMode] = useState<'upload' | 'link'>(exercise?.video && exercise.video.kind !== 'file' && exercise.video.kind !== 'storage' ? 'link' : 'upload');
   const [linkText, setLinkText] = useState('');
   const [pendingFile, setPendingFile] = useState<PendingFile | null>(null);
@@ -71,6 +74,7 @@ export const ExerciseEditorModal: React.FC<Props> = ({ exercise, saveAsCopy = fa
       setVideoError(result.error);
       return;
     }
+    setCoverTime(undefined); setPendingReady(false);
     setPendingFile({ file, durationSec: result.durationSec, previewUrl: URL.createObjectURL(file) });
   };
 
@@ -82,6 +86,7 @@ export const ExerciseEditorModal: React.FC<Props> = ({ exercise, saveAsCopy = fa
       return;
     }
     clearPending();
+    setCoverTime(undefined); setPendingReady(false);
     setVideo(result.video);
     setLinkText('');
   };
@@ -142,7 +147,7 @@ export const ExerciseEditorModal: React.FC<Props> = ({ exercise, saveAsCopy = fa
         .filter(Boolean),
       breathingPattern: breathing.trim(),
       whyItMatters: why.trim(),
-      video: finalVideo
+      video: finalVideo ? {...finalVideo, coverTimeSec: (finalVideo.kind==='file'||finalVideo.kind==='storage'||finalVideo.kind==='url') ? coverTime : undefined} : undefined
     } as Exercise);
     clearPending();
     setSaving(false);
@@ -192,10 +197,11 @@ export const ExerciseEditorModal: React.FC<Props> = ({ exercise, saveAsCopy = fa
             {(shownVideo || pendingFile) && (
               <div className="mb-3">
                 {pendingFile ? (
-                  <video src={pendingFile.previewUrl} controls playsInline className="w-full aspect-video rounded-xl bg-black object-contain" />
+                  <><video ref={pendingPlayer} src={pendingFile.previewUrl} onLoadedData={()=>setPendingReady(true)} onError={()=>setPendingReady(false)} controls playsInline className="w-full aspect-video rounded-xl bg-black object-contain" /><button type="button" disabled={!pendingReady || saving} className="pf-program-secondary mt-2" onClick={()=>{const el=pendingPlayer.current;if(el && el.readyState>=2 && Number.isFinite(el.currentTime)){el.pause();setCoverTime(el.currentTime);}}}>Use current frame as cover</button></>
                 ) : (
-                  <ExerciseVideoPlayer video={shownVideo} title={name || 'Exercise video'} />
+                  <ExerciseVideoPlayer video={shownVideo} title={name || 'Exercise video'} onCoverTime={saving ? undefined : setCoverTime} />
                 )}
+                {coverTime!==undefined && <div className="mt-2 flex items-center gap-2 text-xs text-gray-600" role="status">Cover: {coverTime.toFixed(1)}s <button type="button" disabled={saving} className="underline" onClick={()=>setCoverTime(undefined)}>Reset cover</button></div>}
                 <div className="flex items-center justify-between gap-3 mt-2">
                   <div className="flex items-center gap-1.5 text-xs text-[#111827] min-w-0">
                     <Check className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
@@ -210,7 +216,7 @@ export const ExerciseEditorModal: React.FC<Props> = ({ exercise, saveAsCopy = fa
                   <button
                     onClick={() => {
                       clearPending();
-                      setVideo(undefined);
+                      setVideo(undefined); setCoverTime(undefined); setPendingReady(false);
                     }}
                     className="inline-flex items-center gap-1 text-xs font-medium text-gray-500 hover:text-red-600 cursor-pointer shrink-0"
                   >

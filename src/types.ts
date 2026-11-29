@@ -89,6 +89,8 @@ export interface ExerciseVideo {
   fileName?: string;
   sizeBytes?: number;
   durationSec?: number;
+  /** Preferred still-frame time in seconds for direct or uploaded video. */
+  coverTimeSec?: number;
   addedAt: string;
 }
 

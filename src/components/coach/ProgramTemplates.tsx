@@ -1,4 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Layers, Plus, Search } from 'lucide-react';
+import { templateCover } from './workspaceCovers';
 import { ClientProfile, WorkoutBlock } from '../../types';
 import { DESIGNER_UNAVAILABLE_LABEL, useProgramTemplates } from '../../cloud/programTemplates';
 import { ActionDropdown } from './ActionDropdown';
@@ -10,6 +12,7 @@ import {
 } from '../../lib/programTemplates';
 import { formatWeight } from '../../lib/units';
 import { orderLabels, todayISO } from '../../lib/workouts';
+import { StandaloneTemplateBuilder } from './StandaloneTemplateBuilder';
 import { ProgramTemplateEditor } from './ProgramTemplateEditor';
 
 const TEMPLATE_WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
@@ -73,9 +76,13 @@ export const ProgramTemplates: React.FC<{
   client: ClientProfile;
   onApply: (template: ProgramTemplate, ids: string[], start: string) => void;
   onFlush?: () => Promise<boolean>;
-}> = ({ clients, client, onApply, onFlush }) => {
+  blankRequest?: number;
+}> = ({ clients, client, onApply, onFlush, blankRequest = 0 }) => {
   const { templates, designerNames, ready, loading, error, reload, save, update, remove } = useProgramTemplates();
   const [name, setName] = useState('');
+  const [templateQuery, setTemplateQuery] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [standaloneOpen, setStandaloneOpen] = useState(false);
   const [scope, setScope] = useState<'week' | 'program'>('week');
   const [sourceDate, setSourceDate] = useState(todayISO());
   const [startDate, setStartDate] = useState(todayISO());
@@ -93,6 +100,13 @@ export const ProgramTemplates: React.FC<{
   const [savingDuplicate, setSavingDuplicate] = useState(false);
   const [duplicateError, setDuplicateError] = useState<string | null>(null);
   const savingDuplicateRef = useRef(false);
+  const lastBlankRequest = useRef(blankRequest);
+  useEffect(() => {
+    if (!ready || blankRequest === lastBlankRequest.current) return;
+    lastBlankRequest.current = blankRequest;
+    if (busy || editingSnapshot || duplicatingSource || standaloneOpen) return;
+    setStandaloneOpen(true); setCreateOpen(false); setFeedback('');
+  }, [ready, blankRequest, busy, editingSnapshot, duplicatingSource, standaloneOpen]);
   if (!ready) {
     if (!error) {
       return <p role="status" className="text-sm text-gray-500 mb-4">Loading program templates…</p>;
@@ -122,7 +136,7 @@ export const ProgramTemplates: React.FC<{
       : selected?.scope === 'week'
       ? 'One week'
       : selected?.scope ?? '';
-  const operationLocked = busy || savingEdit || !!editingSnapshot || savingDuplicate || !!duplicatingSource;
+  const operationLocked = standaloneOpen || busy || savingEdit || !!editingSnapshot || savingDuplicate || !!duplicatingSource;
   const saveNew = async () => {
     if (operationLocked) return;
     try {
@@ -223,11 +237,21 @@ export const ProgramTemplates: React.FC<{
     setDuplicateError(null);
   };
   return (
-    <section className="bg-white rounded-2xl border border-gray-100 p-4 sm:p-6 space-y-4 mb-6 min-w-0">
-      <div>
-        <h2 className="text-lg font-bold text-[#111827]">Program templates</h2>
+    <section className="pf-template-gallery bg-white rounded-2xl border border-gray-100 p-4 sm:p-5 space-y-4 mb-5 min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-bold text-[#111827] flex items-center gap-2"><Layers className="w-5 h-5"/> Templates</h2>
+        <div className="flex flex-wrap items-center gap-2"><label className="pf-template-search"><Search className="w-4 h-4"/><input aria-label="Search templates" placeholder="Search templates" value={templateQuery} onChange={e => setTemplateQuery(e.target.value)} /></label><button type="button" aria-expanded={createOpen} disabled={operationLocked} className="pf-program-secondary" onClick={() => setCreateOpen(v => !v)}><Plus className="w-4 h-4"/> Create template</button><button type="button" disabled={operationLocked} className="pf-program-primary" onClick={() => { setStandaloneOpen(true); setCreateOpen(false); setFeedback(''); }}>Blank template</button></div>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      {standaloneOpen && <StandaloneTemplateBuilder onCancel={() => setStandaloneOpen(false)} onSave={async template => { await save(template); setSelectedId(template.id); setStandaloneOpen(false); setShowPreview(true); setFeedback(`Saved ${template.days.length} workouts as ${template.name}.`); }} />}
+      <div className="pf-template-cards" aria-label="Saved program templates">
+        {templates.filter(t => t.name.toLowerCase().includes(templateQuery.trim().toLowerCase())).map(t => {
+          const cover = templateCover(t.name);
+          return <button type="button" key={t.id} disabled={operationLocked} aria-pressed={selected?.id === t.id} aria-label={`Select template ${t.name}`} onClick={() => { setSelectedId(t.id); setShowPreview(true); }} className="pf-template-card"><img src={cover} alt="" loading="lazy"/><span>{t.name}</span><span aria-hidden="true" className="pf-template-plus">+</span></button>;
+        })}
+        {!templates.length && <button type="button" disabled={operationLocked} className="pf-template-empty" onClick={() => setStandaloneOpen(true)}><Plus className="w-6 h-6"/> Create your first template</button>}
+        {templates.length > 0 && !templates.some(t => t.name.toLowerCase().includes(templateQuery.trim().toLowerCase())) && <p className="text-sm text-gray-500">No matching templates.</p>}
+      </div>
+      <div className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 ${createOpen ? '' : 'hidden'}`}>
         <label className="min-w-0 text-xs font-semibold text-gray-600">Template name
           <input aria-label="Template name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Template name" className="mt-1 block w-full min-h-[44px] border rounded-xl px-3 text-base" />
         </label>
@@ -249,7 +273,7 @@ export const ProgramTemplates: React.FC<{
               <input aria-label="Destination week" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="mt-1 block w-full min-h-[44px] border rounded-xl px-3 text-base" />
             </label>
           </div>
-          <fieldset className="min-w-0"><legend className="text-xs font-semibold text-gray-600 mb-2">Apply to clients</legend>
+          <fieldset className="min-w-0 pf-template-targets"><legend className="text-xs font-semibold text-gray-600 mb-2">Apply to clients</legend>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
               {clients.map((c) => <label key={c.id} className="flex items-center gap-2 min-h-[44px] min-w-0 text-sm"><input type="checkbox" checked={targets.includes(c.id)} onChange={(e) => setTargets((prev) => e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id))} /><span className="truncate">{c.name}</span></label>)}
             </div>

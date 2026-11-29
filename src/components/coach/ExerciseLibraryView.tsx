@@ -8,7 +8,9 @@ import {
   Target,
   Pencil,
   Video,
-  Star
+  Star,
+  Dumbbell,
+  SlidersHorizontal
 } from 'lucide-react';
 import {
   ClientProfile,
@@ -21,10 +23,12 @@ import { searchExercises, useExerciseLibrary } from '../../state/ExerciseLibrary
 import { MUSCLE_GROUPS, equipmentTypeOf, groupOf, suggestQuery, SearchFilters } from '../../lib/exerciseSearch';
 import { useFavorites } from '../../state/favorites';
 import { formatDate, todayISO } from '../../lib/workouts';
-import { ExerciseThumb, ExerciseVideoPlayer } from '../ExerciseMedia';
+import { ExerciseVideoPlayer } from '../ExerciseMedia';
+import { ExerciseCover } from '../ExerciseCover';
 import { ExerciseEditorModal } from './ExerciseEditorModal';
 import { useSession } from '../../cloud/Session';
 import { isCloud } from '../../cloud/supabase';
+import { libraryCover } from './workspaceCovers';
 
 interface ExerciseLibraryViewProps {
   clients: ClientProfile[];
@@ -232,7 +236,7 @@ export const ExerciseLibraryView: React.FC<ExerciseLibraryViewProps> = ({
   );
 
   return (
-    <div className="max-w-[1500px] mx-auto relative min-w-0">
+    <div className="pf-library-redesign max-w-[1500px] mx-auto relative min-w-0">
       <div className="flex items-center justify-between gap-3 mb-5">
         <h1 className="text-3xl sm:text-[34px] font-bold tracking-tight text-[#111827]">Exercise Library</h1>
         <button
@@ -244,9 +248,10 @@ export const ExerciseLibraryView: React.FC<ExerciseLibraryViewProps> = ({
         </button>
       </div>
 
+      <div className="pf-library-hero" aria-hidden="true"><img src={libraryCover} alt="" /></div>
       {/* where "+" adds to */}
       {clients.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 bg-white border border-gray-100 rounded-2xl px-3.5 py-2.5 mb-4">
+        <div className="pf-library-target flex flex-wrap items-center gap-2">
           <span className="text-xs font-semibold text-gray-500">Adding to</span>
           <select value={targetClientId} onChange={(e) => setTargetClientId(e.target.value)} aria-label="Add to client" className={field}>
             {clients.map((c) => (
@@ -266,34 +271,8 @@ export const ExerciseLibraryView: React.FC<ExerciseLibraryViewProps> = ({
         </div>
       )}
 
-      {/* search */}
-      <div className="relative mb-3">
-        <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-        <input
-          type="search"
-          value={searchQuery}
-          onChange={(e) => {
-            setSearchQuery(e.target.value);
-            setShown(PAGE);
-          }}
-          aria-label="Search exercises"
-          placeholder={`Search ${exercises.length.toLocaleString()} exercises…`}
-          className="w-full bg-white border border-gray-200 rounded-xl pl-10 pr-10 py-3 text-base sm:text-sm text-[#111827] placeholder:text-gray-400 focus:outline-none focus:border-[#111827]"
-        />
-        {searchQuery && (
-          <button
-            onClick={() => setSearchQuery('')}
-            aria-label="Clear search"
-            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-gray-400 hover:text-[#111827] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        )}
-      </div>
-
-
       {/* scope */}
-      <div className="flex flex-wrap min-w-0 gap-1.5 pb-2" role="tablist" aria-label="Show">
+      <div className="pf-library-scopes flex flex-wrap min-w-0 gap-1.5" role="tablist" aria-label="Show">
         {scopes.map(([k, label]) => (
           <button
             key={k}
@@ -311,23 +290,50 @@ export const ExerciseLibraryView: React.FC<ExerciseLibraryViewProps> = ({
       </div>
 
       {/* Related filters share a single compact control row. */}
-      <div className="pf-surface flex flex-wrap items-center gap-2 p-3 mb-5">
+      <div className="pf-library-filters">
         <select value={group} onChange={(e)=>filterChanged(setGroup)(e.target.value)} aria-label="Muscle group" className={field}>
-          <option value="All">Categories · All muscles</option>
+          <option value="All">Muscle group</option>
           {MUSCLE_GROUPS.map(g=><option key={g} value={g}>{g}</option>)}
         </select>
         <select value={selectedEquipment} onChange={(e) => filterChanged(setSelectedEquipment)(e.target.value)} aria-label="Equipment" className={field}>
-          <option value="All">Any equipment</option>
+          <option value="All">Equipment</option>
           {EQUIPMENT.map((o) => (
             <option key={o}>{o}</option>
           ))}
         </select>
         <select value={selectedPattern} onChange={(e) => filterChanged(setSelectedPattern)(e.target.value)} aria-label="Movement pattern" className={field}>
-          <option value="All">Any pattern</option>
+          <option value="All">Movement pattern</option>
           {PATTERNS.map((o) => (
             <option key={o}>{o}</option>
           ))}
         </select>
+      {/* search */}
+      <div className="pf-library-search relative min-w-0">
+        <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="search"
+          value={searchQuery}
+          onChange={(e) => {
+            setSearchQuery(e.target.value);
+            setShown(PAGE);
+          }}
+          aria-label="Search exercises"
+          placeholder="Search exercises…"
+          className="w-full bg-white border border-gray-200 rounded-xl pl-10 pr-10 py-3 text-base sm:text-sm text-[#111827] placeholder:text-gray-400 focus:outline-none focus:border-[#111827]"
+        />
+        {searchQuery && (
+          <button
+            onClick={() => setSearchQuery('')}
+            aria-label="Clear search"
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-gray-400 hover:text-[#111827] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+
+
+        <details className="pf-library-more"><summary className="min-h-[44px] flex items-center gap-2 cursor-pointer"><SlidersHorizontal className="w-4 h-4"/> More filters</summary><div className="flex flex-wrap gap-2 p-2">
         <select value={selectedPlane} onChange={(e) => filterChanged(setSelectedPlane)(e.target.value)} aria-label="Plane of motion" className={field}>
           <option value="All">Any plane</option>
           {PLANES.map((o) => (
@@ -338,7 +344,8 @@ export const ExerciseLibraryView: React.FC<ExerciseLibraryViewProps> = ({
           <option value="best">Best match</option>
           <option value="az">A → Z</option>
         </select>
-        <span className="text-xs text-gray-400 ml-auto tabular-nums" aria-live="polite">
+        </div></details>
+        <span className="text-xs text-gray-500 tabular-nums" aria-live="polite">
           {filteredExercises.length.toLocaleString()} {filteredExercises.length === 1 ? 'exercise' : 'exercises'}
         </span>
         {anyFilter && (
@@ -350,7 +357,7 @@ export const ExerciseLibraryView: React.FC<ExerciseLibraryViewProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* results */}
-        <div className={`${activeExercise ? 'lg:col-span-7 xl:col-span-8' : 'lg:col-span-12'} grid grid-cols-1 ${activeExercise ? '' : 'lg:grid-cols-2'} gap-2.5`}>
+        <div className={`${activeExercise ? 'lg:col-span-7 xl:col-span-8' : 'lg:col-span-12'} pf-library-grid grid grid-cols-1 ${activeExercise ? 'sm:grid-cols-2' : 'sm:grid-cols-2 xl:grid-cols-3'} gap-4`}>
           {visibleExercises.map((exercise) => {
             const isSelected = activeExercise?.id === exercise.id;
             const fav = favorites.has(exercise.id);
@@ -358,17 +365,17 @@ export const ExerciseLibraryView: React.FC<ExerciseLibraryViewProps> = ({
               <div
                 key={exercise.id}
                 onClick={() => setActiveExercise(exercise)}
-                className={`pf-library-row bg-white rounded-2xl p-2.5 flex items-center gap-3 cursor-pointer transition-colors ${
+                className={`pf-library-row pf-exercise-card bg-white rounded-2xl p-2.5 grid cursor-pointer transition-colors ${
                   isSelected ? 'border-[1.5px] border-[#111827]' : 'border border-gray-100 hover:border-gray-300'
                 }`}
               >
-                <ExerciseThumb exercise={exercise} compact className="w-24 aspect-video shrink-0" />
-                <div className="min-w-0 flex-1">
+                <button type="button" className="pf-exercise-media" aria-label={`View ${exercise.name}`} onClick={(e) => { e.stopPropagation(); setActiveExercise(exercise); }}><ExerciseCover exercise={exercise} /></button>
+                <div className="pf-exercise-card-info min-w-0">
                   <h3 className="text-sm font-semibold text-[#111827] line-clamp-2 leading-snug" title={exercise.name}>
                     {exercise.name}
                   </h3>
-                  <p className="text-xs text-gray-500 truncate mt-0.5">
-                    {groupOf(exercise)} · {equipmentTypeOf(exercise)}
+                  <p className="pf-exercise-tags flex flex-wrap gap-1 mt-1.5">
+                    <span><Dumbbell className="w-3 h-3" />{equipmentTypeOf(exercise)}</span><span>{groupOf(exercise)}</span>
                     {(exercise.source === 'coach' || exercise.isCustom) &&
                       <span className="text-[#92400E] font-semibold"> · {ownsExercise(exercise) ? 'Yours' : 'Shared'}</span>}
                   </p>
@@ -380,9 +387,9 @@ export const ExerciseLibraryView: React.FC<ExerciseLibraryViewProps> = ({
                   }}
                   aria-label={fav ? `Remove ${exercise.name} from favorites` : `Favorite ${exercise.name}`}
                   aria-pressed={fav}
-                  className="p-2 rounded-lg hover:bg-gray-100 cursor-pointer shrink-0"
+                  className="pf-exercise-favorite p-2 rounded-lg cursor-pointer shrink-0"
                 >
-                  <Star className={`w-4 h-4 ${fav ? 'fill-[#FFC809] text-[#FFC809]' : 'text-gray-300'}`} />
+                  <Star className={`w-4 h-4 ${fav ? 'fill-[#FFC809] text-[#FFC809]' : 'text-white'}`} />
                 </button>
                 {clients.length > 0 && (
                   <button
@@ -391,7 +398,7 @@ export const ExerciseLibraryView: React.FC<ExerciseLibraryViewProps> = ({
                       quickAdd(exercise);
                     }}
                     aria-label={`Add ${exercise.name} to workout`}
-                    className="w-10 h-10 rounded-xl bg-[#111827] text-[#FFC809] flex items-center justify-center cursor-pointer shrink-0"
+                    className="pf-exercise-add w-11 h-11 rounded-xl bg-[#111827] text-[#FFC809] flex items-center justify-center cursor-pointer shrink-0"
                   >
                     <Plus className="w-4 h-4" />
                   </button>

@@ -829,6 +829,7 @@ async function measureOverflow(page) {
   await page.reload();
   await page.getByRole('button', { name: 'Programs' }).first().click();
   await page.getByLabel('Program for client').selectOption('client-syn-1');
+  await page.getByRole('button', { name: 'Create template', exact: true }).click();
   await page.getByLabel('Template name').fill('Lifecycle Week Template');
   await page.getByLabel('Template length').selectOption('week');
   await page.getByLabel('Source week').fill(sourceMon);
@@ -970,6 +971,7 @@ async function measureOverflow(page) {
 
   // 7. Simulate failed template save: retain form input and avoid false save success
   await page.getByLabel('Program for client').selectOption('client-syn-1');
+  if (!(await page.getByLabel('Template name').isVisible())) await page.getByRole('button', { name: 'Create template', exact: true }).click();
   const lcNameInput = page.getByLabel('Template name');
   const lcLengthSelect = page.getByLabel('Template length');
   const lcSourceInput = page.getByLabel('Source week');
