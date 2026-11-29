@@ -263,20 +263,24 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
       ? 'Account Access'
       : 'Invite Link';
 
-  const rosterHeader = (      <div className="pf-roster-title flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-[#111827] leading-tight">
-          Clients
-        </h1>
-
-        <div className="flex flex-wrap gap-2 items-center"><button
+  const rosterHeader = (
+    <div className="pf-roster-title flex items-center">
+      <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-[#111827] leading-tight">Clients</h1>
+    </div>
+  );
+  const rosterActions = (
+    <div className="pf-roster-management pf-roster-actions flex flex-wrap items-center gap-1.5">
+      {managementActions}
+      <button
           type="button"
           onClick={() => setIsAddModalOpen(true)}
           className="pf-gold-action pf-glass-button min-h-[44px] inline-flex items-center justify-center gap-2 bg-[#111827] hover:bg-[#1F2937] text-white text-xs font-semibold px-3 py-2 rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
           <span>Add client</span>
-        </button></div>
-      </div>);
+        </button>
+    </div>
+  );
   const today=todayISO(), weekStart=startOfWeek(today), weekEnd=addDays(weekStart,6);
   const weekWorkouts=(activeSelection?.workouts??[]).filter(w=>w.date>=weekStart&&w.date<=weekEnd);
   const weekCompleted=weekWorkouts.filter(w=>w.status==='completed').length;
@@ -285,7 +289,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
     <div className="pf-reference-home max-w-[1600px] mx-auto w-full min-w-0">
       {/* Empty Workspace State (brand-new coach with zero clients) */}
       {clients.length === 0 ? (
-        <div className="space-y-3">{rosterHeader}{managementActions}<div className="bg-white rounded-2xl border border-gray-200/80 py-14 px-6 text-center">
+        <div className="space-y-3">{rosterHeader}{rosterActions}<div className="bg-white rounded-2xl border border-gray-200/80 py-14 px-6 text-center">
           <p className="text-sm text-gray-600 max-w-md mx-auto mb-5 leading-relaxed">
             No clients yet.
           </p>
@@ -315,7 +319,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
           <div className="pf-reference-layout grid grid-cols-1 md:grid-cols-[minmax(205px,24%)_minmax(0,1fr)] gap-3 lg:gap-4 items-start">
             <div className={`min-w-0 space-y-2.5 ${mobileDetailOpen ? 'hidden md:block' : ''}`}>
             {rosterHeader}
-            <div className="pf-roster-management">{managementActions}</div>
+            {rosterActions}
             {/* LEFT PANEL — COMPACT CLIENT LIST */}
             <section
               aria-label="Client list"

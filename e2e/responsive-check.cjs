@@ -186,7 +186,7 @@ async function measure(p) {
       const tileStyleOK = await tiles.evaluateAll(nodes => nodes.length === 6 && nodes.every(el => {
         const icon=el.querySelector('svg');
         const label=el.querySelector('div div');
-        return getComputedStyle(el).backgroundColor === 'rgb(17, 24, 39)' && !!icon && getComputedStyle(icon).color === 'rgb(255, 200, 9)' && !!label && getComputedStyle(label).color === 'rgb(255, 255, 255)' && !!el.querySelector('img') && el.querySelector('img').complete && el.querySelector('img').naturalWidth>0;
+        return getComputedStyle(el).backgroundColor === 'rgb(17, 24, 39)' && !!icon && getComputedStyle(icon).color === 'rgb(255, 200, 9)' && !!label && getComputedStyle(label).color === 'rgb(255, 255, 255)' && !!el.querySelector('img') && el.querySelector('img').complete && el.querySelector('img').naturalWidth>=672 && el.querySelector('img').naturalHeight>=288;
       }));
       if (!tileStyleOK) failures++;
       const gridOK=await tiles.evaluateAll(nodes=>{const a=nodes.map(n=>n.getBoundingClientRect());return a.length===6 && a.every(r=>Math.abs(r.width-a[0].width)<2&&Math.abs(r.height-a[0].height)<2) && (Math.abs(a[0].top-a[1].top)<2 ? a[0].left<a[1].left && a[2].top>a[0].top && Math.abs(a[2].top-a[3].top)<2 && a[4].top>a[2].top && Math.abs(a[4].top-a[5].top)<2 : a[0].width<261 && a[5].top>a[4].top);});
@@ -209,7 +209,7 @@ async function measure(p) {
       const tileStyleOK = await tiles.evaluateAll(nodes => nodes.length === 6 && nodes.every(el => {
         const icon=el.querySelector('svg');
         const label=el.querySelector('div div');
-        return getComputedStyle(el).backgroundColor === 'rgb(17, 24, 39)' && !!icon && getComputedStyle(icon).color === 'rgb(255, 200, 9)' && !!label && getComputedStyle(label).color === 'rgb(255, 255, 255)' && !!el.querySelector('img') && el.querySelector('img').complete && el.querySelector('img').naturalWidth>0;
+        return getComputedStyle(el).backgroundColor === 'rgb(17, 24, 39)' && !!icon && getComputedStyle(icon).color === 'rgb(255, 200, 9)' && !!label && getComputedStyle(label).color === 'rgb(255, 255, 255)' && !!el.querySelector('img') && el.querySelector('img').complete && el.querySelector('img').naturalWidth>=672 && el.querySelector('img').naturalHeight>=288;
       }));
       if (!tileStyleOK) failures++;
       const gridOK=await tiles.evaluateAll(nodes=>{const a=nodes.map(n=>n.getBoundingClientRect());return a.length===6 && a.every(r=>Math.abs(r.width-a[0].width)<2&&Math.abs(r.height-a[0].height)<2) && (Math.abs(a[0].top-a[1].top)<2 ? a[0].left<a[1].left && a[2].top>a[0].top && Math.abs(a[2].top-a[3].top)<2 && a[4].top>a[2].top && Math.abs(a[4].top-a[5].top)<2 : a[0].width<261 && a[5].top>a[4].top);});
