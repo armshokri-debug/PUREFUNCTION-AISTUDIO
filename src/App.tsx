@@ -386,7 +386,7 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
   return (
     <div
       className={`min-h-screen bg-[#F7F8FA] text-[#111827] flex flex-col ${
-        role === 'coach' ? 'pf-coach-shell md:flex-row' : 'pf-client-shell'
+        role === 'coach' ? 'pf-coach-shell md:flex-row' : `pf-client-shell ${clientPreviewFrame ? '' : 'md:flex-row'}`
       }`}
     >
       {/* =====================================================================
@@ -513,7 +513,7 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
          ===================================================================== */}
       <header
         className={`pf-app-header no-print flex items-center justify-between px-4 py-2.5 bg-white border-b border-gray-200/80 sticky top-0 z-30 ${
-          role === 'coach' ? 'md:hidden' : 'w-full'
+          role === 'coach' ? 'md:hidden' : clientPreviewFrame ? 'w-full' : 'w-full md:hidden'
         }`}
       >
         <div
@@ -600,34 +600,39 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
           CLIENT RESPONSIVE NAVIGATION
          ===================================================================== */}
       {role === 'client' && (
-        <nav aria-label="Client navigation" className={`pf-client-nav no-print fixed bottom-0 inset-x-0 border-t border-white/10 z-40 pb-[env(safe-area-inset-bottom)] ${clientPreviewFrame ? '' : 'md:static md:z-auto md:border-t-0 md:border-b md:pb-0'}`}>
-          <div className={`mx-auto grid grid-cols-4 gap-1.5 px-3 py-2 ${clientPreviewFrame ? 'max-w-md' : 'max-w-md md:max-w-3xl lg:max-w-7xl md:flex md:justify-center md:gap-3 md:px-6'}`}>
-            {([
-              { id: 'today', label: 'Today', icon: CalendarCheck },
-              { id: 'progress', label: 'Progress', icon: TrendingUp },
-              { id: 'messages', label: 'Chat', icon: MessageCircle },
-              { id: 'refer', label: 'Refer', icon: Gift }
-            ] as const).map((t) => {
-              const Icon = t.icon;
-              const active = clientTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  onClick={() => setClientTab(t.id)}
-                  aria-current={active ? 'page' : undefined}
-                  className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 py-2 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${clientPreviewFrame ? '' : 'md:flex-row md:gap-2 md:px-6 md:text-sm md:rounded-xl'} ${
-                    active ? 'pf-glass-button pf-gold-action bg-[#FFC809] text-[#111827]' : 'text-gray-200 hover:bg-white/10'
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
+        <nav aria-label="Client navigation" data-pf-client-sidebar className={`pf-client-nav no-print fixed bottom-0 inset-x-0 border-t border-white/10 z-40 pb-[env(safe-area-inset-bottom)] ${clientPreviewFrame ? '' : 'md:sticky md:top-0 md:bottom-auto md:inset-x-auto md:w-[84px] lg:w-60 md:h-dvh md:shrink-0 md:flex md:flex-col md:justify-between md:border-t-0 md:border-r md:px-2 lg:px-4 md:py-6 pf-client-desktop-nav'}`}>
+          <div>
+            {!clientPreviewFrame && <button type="button" aria-label="Pure Function home" onClick={()=>setClientTab('today')} className="hidden md:flex w-full justify-center lg:block lg:text-left px-1 lg:px-3 pt-1 pb-7 cursor-pointer">
+              <span className="lg:hidden pf-sidebar-logo"><PureFunctionLogo compact darkBg /></span>
+              <span className="hidden lg:block"><PureFunctionLogo darkBg /></span>
+            </button>}
+            <div className={`mx-auto grid grid-cols-4 gap-1.5 px-3 py-2 ${clientPreviewFrame ? 'max-w-md' : 'max-w-md md:max-w-none md:flex md:flex-col md:p-0 md:gap-1.5'}`}>
+              {([
+                { id: 'today', label: 'Today', icon: CalendarCheck },
+                { id: 'progress', label: 'Progress', icon: TrendingUp },
+                { id: 'messages', label: 'Chat', icon: MessageCircle },
+                { id: 'refer', label: 'Refer', icon: Gift }
+              ] as const).map((t) => {
+                const Icon = t.icon;
+                const active = clientTab === t.id;
+                return <button key={t.id} type="button" onClick={() => setClientTab(t.id)} aria-current={active?'page':undefined} className={`pf-client-nav-item relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 py-2 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${clientPreviewFrame?'':'md:w-full md:gap-1 md:rounded-2xl lg:rounded-full lg:flex-row lg:justify-start lg:gap-3 lg:px-4 lg:py-2.5 lg:text-sm'} ${active?'pf-client-nav-selected':'text-gray-200 hover:bg-white/10'}`}>
+                  <Icon className="w-4 h-4 shrink-0"/>
                   <span>{t.label}</span>
-                  {t.id === 'messages' && unreadCount > 0 && (
-                    <span aria-label={`${unreadCount} unread messages`} className="absolute top-0 right-1 min-w-5 h-5 px-1 rounded-full bg-[#FFC809] text-[#111827] font-bold text-[10px]">{unreadCount > 99 ? '99+' : unreadCount}</span>
-                  )}
-                </button>
-              );
-            })}
+                  {t.id==='messages'&&unreadCount>0&&<span aria-label={`${unreadCount} unread messages`} className="absolute top-0 right-1 min-w-5 h-5 px-1 rounded-full bg-[#FFC809] text-[#111827] font-bold text-[10px]">{unreadCount>99?'99+':unreadCount}</span>}
+                  {active&&!clientPreviewFrame&&<span aria-hidden="true" className="hidden lg:block ml-auto w-2 h-2 rounded-full bg-[#FFC809] shrink-0"/>}
+                </button>;
+              })}
+            </div>
           </div>
+          {!clientPreviewFrame&&<div className="hidden md:flex flex-col gap-2 border-t border-white/10 pt-3">
+            {selectedClient&&<div className="flex flex-col lg:flex-row items-center lg:justify-start gap-2 lg:px-2 min-w-0">
+              <ClientAvatar name={selectedClient.name} photoUrl={selectedClient.photoUrl} size="sm"/>
+              <div className="hidden lg:block min-w-0"><p className="text-xs font-semibold truncate">{selectedClient.name}</p><p className="text-[11px] text-gray-300">Client</p></div>
+            </div>}
+            <button type="button" onClick={()=>setClientPreviewFrame(true)} title="Toggle mobile frame preview on desktop" className="min-h-[44px] flex flex-col lg:flex-row items-center justify-center lg:justify-start gap-1 lg:gap-2 lg:px-2 text-[10px] lg:text-xs text-gray-200 rounded-xl hover:bg-white/10 cursor-pointer"><Smartphone className="w-4 h-4"/><span>Phone frame</span></button>
+            {!profile&&<button type="button" onClick={()=>setRole('coach')} className="min-h-[44px] rounded-xl bg-white/10 text-xs font-semibold">Coach</button>}
+            {profile&&<div className="flex flex-col lg:flex-row items-center justify-between gap-1 lg:px-2"><SyncBadge sync={sync} railOnTablet/><button type="button" aria-label="Sign out" title="Sign out" onClick={()=>void handleSignOut()} disabled={signingOut} className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-gray-200 hover:bg-white/10 disabled:opacity-50"><LogOut className="w-4 h-4"/></button></div>}
+          </div>}
         </nav>
       )}
 
@@ -726,6 +731,7 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
                 : 'max-w-xl md:max-w-3xl lg:max-w-7xl mx-auto w-full min-w-0'
             }
           >
+            {!clientPreviewFrame && selectedClient && <div className="hidden md:flex items-center justify-end mb-2"><ProfilePhotoButton client={selectedClient} onUpdateClient={handleUpdateClient} /></div>}
             {role === 'client' && !clientPreviewFrame && <InstallCard />}
             {signOutWarning && (
               <div role="alert" className="mb-4 rounded-2xl border border-red-200 bg-red-50 p-4 space-y-2 text-sm text-red-800">
@@ -745,11 +751,11 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
                 Your coach is setting up your profile. Pull to refresh in a moment.
               </div>
             ) : clientTab === 'today' ? (
-              <div data-client-today-layout className={`grid grid-cols-1 gap-3 items-start ${clientPreviewFrame ? '' : 'lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] lg:gap-4'}`}>
-                <div data-client-today-workout className={`min-w-0 ${clientPreviewFrame ? '' : 'lg:order-1'}`}>
+              <div data-client-today-layout className={`grid grid-cols-1 gap-3 items-start ${clientPreviewFrame ? '' : 'xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] xl:gap-4'}`}>
+                <div data-client-today-workout className={`min-w-0 ${clientPreviewFrame ? '' : 'xl:order-1'}`}>
                   <ClientTodayView client={selectedClient} onUpdateClient={handleUpdateClient} wide={!clientPreviewFrame} />
                 </div>
-                <div data-client-today-support className={`pf-client-support space-y-3 min-w-0 ${clientPreviewFrame ? '' : 'lg:order-2'}`}>
+                <div data-client-today-support className={`pf-client-support space-y-3 min-w-0 ${clientPreviewFrame ? '' : 'xl:order-2'}`}>
                   <CoachNotesCard client={selectedClient} />
                   <PostureReports clientId={selectedClient.id} />
                   <FoodDiary clientId={selectedClient.id} />
