@@ -47,7 +47,7 @@ export interface ComparisonRow {
   better: 'up' | 'down';
 }
 
-const num = (v: unknown): number | null => (typeof v === 'number' && isFinite(v) && v !== 0 ? v : null);
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
 
 /** Side-by-side numbers for two assessments (missing values stay empty instead of 0). */
 export function compareAssessments(a: AssessmentSnapshot, b: AssessmentSnapshot): ComparisonRow[] {
@@ -69,7 +69,7 @@ export function compareAssessments(a: AssessmentSnapshot, b: AssessmentSnapshot)
     const ra = a.rom.find((r) => r.name === name);
     const rb = b.rom.find((r) => r.name === name);
     const asym = (r?: { left: number; right: number }) =>
-      r && (r.left > 0 || r.right > 0) ? calculateAsymmetryPercent(r.left, r.right) : null;
+      r && Number.isFinite(r.left) && Number.isFinite(r.right) && r.left > 0 && r.right > 0 ? calculateAsymmetryPercent(r.left, r.right) : null;
     const side = (r: typeof ra, s: 'left' | 'right') => (r ? num(r[s]) : null);
     rows.push({ key: `rom:${name}:L`, group: 'Range of motion', label: `${name} — L`, unit: '°', before: side(ra, 'left'), after: side(rb, 'left'), better: 'up' });
     rows.push({ key: `rom:${name}:R`, group: 'Range of motion', label: `${name} — R`, unit: '°', before: side(ra, 'right'), after: side(rb, 'right'), better: 'up' });
@@ -80,7 +80,7 @@ export function compareAssessments(a: AssessmentSnapshot, b: AssessmentSnapshot)
   for (const lift of lifts) {
     const e = (list: AssessmentSnapshot['strengthTests']) => {
       const t = list.find((s) => s.exercise === lift);
-      return t ? num(Math.round(estimated1RM(t.loadKg, t.reps))) : null;
+      return t && Number.isFinite(t.loadKg) && Number.isFinite(t.reps) && t.loadKg > 0 && t.reps > 0 ? num(Math.round(estimated1RM(t.loadKg, t.reps))) : null;
     };
     rows.push({ key: `str:${lift}`, group: 'Strength', label: `${lift} (est. 1RM)`, unit: WEIGHT_UNIT, before: e(a.strengthTests), after: e(b.strengthTests), better: 'up' });
   }

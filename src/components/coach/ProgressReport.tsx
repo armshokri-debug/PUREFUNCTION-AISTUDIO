@@ -27,11 +27,13 @@ export const ProgressReport: React.FC<{
   onSelectClientId: (id: string) => void;
   onUpdateClient?: (c: ClientProfile) => void;
 }> = ({ clients, client, onSelectClientId, onUpdateClient }) => {
-  const list = client.assessments ?? [];
+  const list = [...(client.assessments ?? [])].sort((a,b)=>a.date.localeCompare(b.date));
   const [fromId, setFromId] = useState(list[0]?.id);
   const [toId, setToId] = useState(list[list.length - 1]?.id);
-  const from = list.find((a) => a.id === fromId) ?? list[0];
-  const to = list.find((a) => a.id === toId) ?? list[list.length - 1];
+  const selectedFrom = list.find((a) => a.id === fromId) ?? list[0];
+  const selectedTo = list.find((a) => a.id === toId) ?? list[list.length - 1];
+  const from = selectedFrom.date <= selectedTo.date ? selectedFrom : selectedTo;
+  const to = selectedFrom.date <= selectedTo.date ? selectedTo : selectedFrom;
   const report = useMemo(() => buildReport(client, from, to), [client, from, to]);
 
   const notes = to.notes ?? {};
@@ -61,7 +63,7 @@ export const ProgressReport: React.FC<{
           ))}
         </select>
         <div className="flex flex-wrap items-center gap-2">
-          <select value={from.id} onChange={(e) => setFromId(e.target.value)} aria-label="Report from" className={select}>
+          <select value={from.id} onChange={(e) => {setFromId(e.target.value); const next=list.find(a=>a.id===e.target.value);if(next&&next.date>to.date)setToId(next.id);}} aria-label="Report from" className={select}>
             {list.map((a) => (
               <option key={a.id} value={a.id}>
                 {label(a)}
@@ -69,7 +71,7 @@ export const ProgressReport: React.FC<{
             ))}
           </select>
           <span className="text-gray-400">→</span>
-          <select value={to.id} onChange={(e) => setToId(e.target.value)} aria-label="Report to" className={select}>
+          <select value={to.id} onChange={(e) => {setToId(e.target.value); const next=list.find(a=>a.id===e.target.value);if(next&&next.date<from.date)setFromId(next.id);}} aria-label="Report to" className={select}>
             {list.map((a) => (
               <option key={a.id} value={a.id}>
                 {label(a)}
@@ -197,7 +199,7 @@ export const ProgressReport: React.FC<{
                       .filter((r) => r.group === g)
                       .map((r) => {
                         const v = verdict(r);
-                        const rawD = r.before != null && r.after != null ? r.after - r.before : null;
+                        const rawD = from.id !== to.id && r.before != null && r.after != null ? r.after - r.before : null;
                         const d = rawD != null && isWeightUnit(r.unit) ? roundLb(rawD) : rawD;
                         return (
                           <tr key={r.key} className="border-t border-gray-100">
