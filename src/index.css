@@ -272,12 +272,16 @@
   @container (min-width:570px) {
     .pf-overview-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
     .pf-overview-grid .pf-overview-food {grid-column:span 2;}
+    .pf-overview-grid > [aria-label="Client weekly workout preview"] {grid-column:span 2;}
+    .pf-overview-grid > [aria-label="Client performance preview"] {grid-column:span 2;}
     .pf-preview-week {grid-template-columns:repeat(7,minmax(0,1fr));}
     [data-client-workspace-navigation="tiles"] {grid-template-columns:repeat(3,minmax(0,1fr));}
   }
   @container (min-width:780px) {
     [data-client-workspace-navigation="tiles"] {grid-template-columns:repeat(6,minmax(0,1fr));}
-    .pf-overview-grid > [aria-label="Client weekly workout preview"] {grid-column:span 2;}
+     .pf-overview-grid > [aria-label="Client performance preview"] {grid-column:span 1;}
+    .pf-overview-grid > [aria-label="Client weekly workout preview"] {grid-column:span 1;}
+    .pf-overview-grid .pf-preview-week {grid-template-columns:repeat(4,minmax(0,1fr));}
   }
   .pf-coach-main .pf-nutrition-grid {align-items:start;}
   .pf-coach-main .pf-nutrition-grid input:focus-visible,.pf-coach-main .pf-nutrition-grid textarea:focus-visible {outline:2px solid #b77900;outline-offset:1px;}
