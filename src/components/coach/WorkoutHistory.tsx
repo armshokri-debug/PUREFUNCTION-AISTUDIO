@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ClientProfile } from '../../types';
 import { effectiveStatus, formatDate, todayISO } from '../../lib/workouts';
 import { formatWeight } from '../../lib/units';
@@ -13,28 +13,29 @@ const STATUS: Record<string, string> = {
 
 /** Past sessions with what the client actually logged. */
 export const WorkoutHistory: React.FC<{ client: ClientProfile }> = ({ client }) => {
+  const [limit,setLimit]=useState(10);
   const today = todayISO();
   const past = (client.workouts ?? []).filter((w) => w.date <= today && w.blocks.length).sort((a, b) => b.date.localeCompare(a.date));
   if (!past.length) {
     return <div className="bg-white rounded-[28px] border border-gray-100 p-6 text-sm text-gray-500">No sessions yet.</div>;
   }
   return (
-    <div className="space-y-3">
-      {past.slice(0, 30).map((w) => {
+    <div className="space-y-2">
+      {past.slice(0, limit).map((w) => {
         const st = effectiveStatus(w, today);
         return (
-          <section key={w.id} className="bg-white rounded-[28px] border border-gray-100 shadow-[0_2px_14px_rgba(0,0,0,0.04)] p-4 sm:p-5">
-            <div className="flex items-center justify-between gap-3 mb-2">
+          <details key={w.id} className="pf-surface p-3 sm:p-4">
+            <summary className="flex flex-wrap items-center justify-between gap-2 min-h-[44px] cursor-pointer">
               <div>
                 <div className="text-sm font-bold text-[#111827]">{formatDate(w.date, { weekday: true })}</div>
-                <div className="text-xs text-gray-500">{w.title || w.focus}</div>
+                <div className="text-xs text-gray-500">{w.title || w.focus} · {w.blocks.length} exercises</div>
               </div>
               <div className="flex items-center gap-2">
                 {w.sessionRpe != null && <span className="text-xs text-gray-500">RPE {w.sessionRpe}</span>}
                 <span className={`text-[11px] font-bold px-2.5 py-1 rounded-full capitalize ${STATUS[st] ?? STATUS.planned}`}>{st.replace('-', ' ')}</span>
               </div>
-            </div>
-            <ul className="divide-y divide-gray-100">
+            </summary>
+            <ul className="divide-y divide-gray-100 mt-2">
               {w.blocks.map((b) => {
                 const done = b.loggedSets.filter((s) => s.completed || s.reps != null);
                 return (
@@ -50,9 +51,10 @@ export const WorkoutHistory: React.FC<{ client: ClientProfile }> = ({ client }) 
               })}
             </ul>
             {w.clientFeedback && <p className="text-xs text-gray-500 mt-2">Client: “{w.clientFeedback}”</p>}
-          </section>
+          </details>
         );
       })}
+      {past.length>limit&&<button type="button" className="min-h-[44px] px-4 rounded-full border border-gray-200 text-sm font-semibold bg-white" onClick={()=>setLimit(n=>n+10)}>Show more sessions ({past.length-limit})</button>}
     </div>
   );
 };
