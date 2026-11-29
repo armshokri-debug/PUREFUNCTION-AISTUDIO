@@ -216,7 +216,7 @@ export const ClientMessages: React.FC<{ clientId: string; wide?: boolean }> = ({
   const data = useMessages(clientId);
   return (
     <div data-client-chat-layout className={`w-full min-w-0 mx-auto ${wide ? 'max-w-lg md:max-w-5xl' : 'max-w-lg'}`}>
-      <div className={`bg-white rounded-[28px] border border-gray-100 shadow-[0_2px_14px_rgba(0,0,0,0.04)] overflow-hidden h-[calc(100dvh-190px)] min-h-[320px] ${wide ? 'md:h-[calc(100dvh-200px)]' : ''}`}>
+      <div className={`pf-surface bg-white rounded-[28px] border border-gray-100 shadow-[0_2px_14px_rgba(0,0,0,0.04)] overflow-hidden h-[calc(100dvh-190px)] min-h-[320px] ${wide ? 'md:h-[calc(100dvh-200px)]' : ''}`}>
         <Thread clientId={clientId} me="client" title="Coach" subtitle="Pure Function" data={data} />
       </div>
     </div>
