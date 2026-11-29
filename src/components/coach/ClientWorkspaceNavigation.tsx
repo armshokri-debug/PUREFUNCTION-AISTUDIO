@@ -55,7 +55,7 @@ export const ClientWorkspaceNavigation: React.FC<{
               ? 'bg-[#FFC809] border-[#FFC809] text-[#111827] shadow-sm'
               : 'bg-[#111827] border-[#111827] text-white hover:bg-[#293241] hover:border-[#293241] active:bg-[#0B1220]'}`}
           >
-            {!isDetail&&<img src={MENU_IMAGES[id]} alt="" aria-hidden="true" className="pf-photo-menu-image" width={176} height={77} />}
+            {!isDetail&&<img src={MENU_IMAGES[id]} alt="" aria-hidden="true" className="pf-photo-menu-image" width={672} height={294} />}
             {!isDetail&&<span aria-hidden="true" className="pf-photo-menu-shade"/>}
             <Icon aria-hidden="true" className={`${isDetail?'w-4 h-4':'pf-photo-menu-icon w-6 h-6'} shrink-0 ${active ? 'text-[#111827]' : 'text-[#FFC809]'}`} />
             <div className={isDetail?"min-w-0":"pf-photo-menu-label min-w-0"}>

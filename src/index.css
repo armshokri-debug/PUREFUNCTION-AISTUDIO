@@ -414,3 +414,11 @@
     .pf-reference-overview > [aria-label="Client nutrition targets preview"] {grid-column:1/-1;}
   }
 }
+
+@media screen {
+  .pf-reference-home .pf-roster-actions > button {flex-shrink:0;}
+  .pf-reference-home .pf-roster-actions summary {padding-inline:10px;white-space:nowrap;}
+  .pf-reference-home .pf-roster-actions > button {padding-inline:10px;}
+  .pf-reference-home .pf-roster-actions > details {min-width:0;}
+  .pf-reference-home .pf-photo-menu-image {object-position:right center;}
+}
