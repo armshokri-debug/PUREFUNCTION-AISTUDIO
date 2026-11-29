@@ -12,8 +12,13 @@ export const LineChart: React.FC<{
   goal?: number;
   events?: { date: string; text: string }[];
   color?: string;
+  theme?: 'light'|'dark';
   label: string;
-}> = ({ points, unit, goal, events = [], color = '#111827', label }) => {
+}> = ({ points, unit, goal, events = [], color = '#111827', label, theme = 'light' }) => {
+  const gradientId = React.useId();
+  const dark = theme === 'dark';
+  const gridColor = dark ? '#343A45' : '#E5E7EB';
+  const axisColor = dark ? '#B6C0CF' : '#6B7280';
   const W = 640;
   const H = 240;
   const pad = { l: 44, r: 16, t: 18, b: 30 };
@@ -46,19 +51,20 @@ export const LineChart: React.FC<{
   return (
     <figure className="w-full">
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto" role="img" aria-label={`${label} chart`}>
+        <defs><linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={color} stopOpacity={dark?0.28:0.12}/><stop offset="100%" stopColor={color} stopOpacity="0"/></linearGradient></defs>
         {ticks.map((v, i) => (
           <g key={i}>
-            <line x1={pad.l} x2={W - pad.r} y1={Y(v)} y2={Y(v)} stroke="#F3F4F6" />
-            <text x={pad.l - 6} y={Y(v) + 4} textAnchor="end" fontSize="11" fill="#9CA3AF">
+            <line x1={pad.l} x2={W - pad.r} y1={Y(v)} y2={Y(v)} stroke={gridColor} />
+            <text x={pad.l - 6} y={Y(v) + 4} textAnchor="end" fontSize="11" fill={axisColor}>
               {fmt(v)}
             </text>
           </g>
         ))}
-        <text x={pad.l} y={H - 8} fontSize="11" fill="#9CA3AF">
+        <text x={pad.l} y={H - 8} fontSize="11" fill={axisColor}>
           {formatDate(first.date)}
         </text>
         {last.date !== first.date && (
-          <text x={W - pad.r} y={H - 8} fontSize="11" fill="#9CA3AF" textAnchor="end">
+          <text x={W - pad.r} y={H - 8} fontSize="11" fill={axisColor} textAnchor="end">
             {formatDate(last.date)}
           </text>
         )}
@@ -78,7 +84,7 @@ export const LineChart: React.FC<{
         {goal != null && (
           <g>
             <line x1={pad.l} x2={W - pad.r} y1={Y(goal)} y2={Y(goal)} stroke="#F59E0B" strokeWidth="1.5" strokeDasharray="6 5" />
-            <text x={W - pad.r} y={Y(goal) - 5} fontSize="11" fontWeight="600" textAnchor="end" fill="#B45309">
+            <text x={W - pad.r} y={Y(goal) - 5} fontSize="11" fontWeight="600" textAnchor="end" fill={dark?"#FFC809":"#B45309"}>
               Goal {fmt(goal)}
             </text>
           </g>
@@ -91,12 +97,14 @@ export const LineChart: React.FC<{
             x2={X(last.date)}
             y1={Y(trend.startFit)}
             y2={Y(trend.endFit)}
-            stroke="#9CA3AF"
+            stroke={axisColor}
             strokeWidth="1.5"
             strokeDasharray="4 4"
           />
         )}
 
+        {/* Actual measured points only; no interpolated or invented values. */}
+        {sorted.length > 1 && <polygon points={`${X(first.date)},${H-pad.b} ${sorted.map(p=>`${X(p.date)},${Y(p.value)}`).join(" ")} ${X(last.date)},${H-pad.b}`} fill={`url(#${gradientId})`}/>}
         {/* data */}
         {sorted.length > 1 && (
           <polyline
@@ -109,7 +117,7 @@ export const LineChart: React.FC<{
           />
         )}
         {sorted.map((p, i) => (
-          <circle key={p.date + i} cx={X(p.date)} cy={Y(p.value)} r={i === 0 ? 5.5 : 4} fill={i === 0 ? '#FFC809' : color} stroke="#fff" strokeWidth="2">
+          <circle key={p.date + i} cx={X(p.date)} cy={Y(p.value)} r={i === 0 ? 5.5 : 4} fill={i === 0 ? '#FFC809' : color} stroke={dark?"#15181D":"#fff"} strokeWidth="2">
             <title>
               {formatDate(p.date)}: {fmt(p.value)} {unit !== '%' && unit !== '°' ? unit : ''}
             </title>
@@ -127,7 +135,7 @@ export const LineChart: React.FC<{
       {evs.length > 0 && (
         <ol className="mt-1 space-y-0.5">
           {evs.map((e, i) => (
-            <li key={e.date + i} className="text-xs text-gray-600">
+            <li key={e.date + i} className={dark?"text-xs text-gray-300":"text-xs text-gray-600"}>
               <span className="font-bold text-[#92400E]">{i + 1}.</span> {formatDate(e.date)} — {e.text}
             </li>
           ))}

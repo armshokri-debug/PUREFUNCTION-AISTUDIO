@@ -37,7 +37,7 @@ export const ClientWorkspaceNavigation: React.FC<{
             data-client-workspace-action={!isDetail ? id : undefined}
             data-client-section-tab={isDetail ? id : undefined}
             onClick={() => onSelect(id)}
-            className={`min-w-0 rounded-xl border flex items-center transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B45309] ${isDetail
+            className={`pf-glass-button min-w-0 rounded-xl border flex items-center transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B45309] ${isDetail
               ? 'min-h-[48px] px-2 py-2.5 gap-2 justify-center text-center'
               : 'min-h-[58px] px-3.5 py-2.5 gap-3 text-left'} ${active
               ? 'bg-[#FFC809] border-[#FFC809] text-[#111827] shadow-sm'

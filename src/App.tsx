@@ -386,26 +386,26 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
   return (
     <div
       className={`min-h-screen bg-[#F7F8FA] text-[#111827] flex flex-col ${
-        role === 'coach' ? 'md:flex-row' : ''
+        role === 'coach' ? 'pf-coach-shell md:flex-row' : ''
       }`}
     >
       {/* =====================================================================
           COACH DESKTOP SIDEBAR (Matches Mockups 1–9)
          ===================================================================== */}
       {role === 'coach' && (
-        <aside className="no-print hidden md:flex md:w-[84px] lg:w-60 md:flex-col md:sticky md:top-0 md:h-dvh md:shrink-0 md:overflow-y-auto bg-[#EAECEF] border-r border-gray-300/80 px-2 lg:px-4 py-6 justify-between select-none z-30">
+        <aside data-pf-premium-sidebar className="pf-premium-sidebar no-print hidden md:flex md:w-[84px] lg:w-60 md:flex-col md:sticky md:top-0 md:h-dvh md:shrink-0 md:overflow-y-auto border-r border-white/10 px-2 lg:px-4 py-6 justify-between select-none z-30">
           <div>
             {/* Brand Logo placed directly above Clients */}
             <div
               onClick={() => setCoachTab('clients')}
               className="px-1 lg:px-3 pt-1 pb-7 cursor-pointer flex justify-center lg:block"
             >
-              <span className="lg:hidden pf-sidebar-logo"><PureFunctionLogo compact /></span>
-              <span className="hidden lg:block"><PureFunctionLogo /></span>
+              <span className="lg:hidden pf-sidebar-logo"><PureFunctionLogo compact darkBg /></span>
+              <span className="hidden lg:block"><PureFunctionLogo darkBg /></span>
             </div>
 
             {/* Primary Navigation Links */}
-            <nav className="space-y-1.5">
+            <nav aria-label="Coach navigation" className="space-y-1.5">
               {COACH_NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const isActive = coachTab === item.id;
@@ -417,16 +417,17 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
                       setCoachTab(item.id);
                     }}
                     title={item.label}
+                    aria-current={isActive ? 'page' : undefined}
                     className={`w-full flex items-center justify-center lg:justify-between px-1 lg:px-4 py-2 lg:py-2.5 rounded-2xl lg:rounded-full text-[10px] lg:text-sm transition-all cursor-pointer ${
                       isActive
-                        ? 'bg-[#111827] text-white font-semibold shadow-xs'
-                        : 'text-[#1F2937] hover:text-[#111827] hover:bg-gray-300/60 font-medium'
+                        ? 'pf-sidebar-selected text-white font-semibold'
+                        : 'pf-sidebar-link text-gray-200 font-medium'
                     }`}
                   >
                     <div className="flex flex-col lg:flex-row items-center gap-1 lg:gap-3">
                       <Icon
                         className={`w-5 h-5 lg:w-4 lg:h-4 ${
-                          isActive ? 'text-white' : 'text-[#374151]'
+                          isActive ? 'text-[#FFC809]' : 'text-gray-300'
                         }`}
                       />
                       <span className="whitespace-nowrap">
@@ -447,7 +448,7 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
           </div>
 
           {/* Bottom Active Client Context + Role Switcher (Coach / Client) */}
-          <div className="space-y-3 pt-4 border-t border-gray-300/80">
+          <div className="pf-sidebar-account space-y-3 pt-4 border-t border-white/10">
             {selectedClient && (
               <div className="px-0 lg:px-2 flex items-center justify-center lg:justify-start gap-2.5" title={`Active client: ${selectedClient.name}`}>
                 <ClientAvatar
@@ -456,8 +457,8 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
                   size="sm"
                 />
                 <div className="min-w-0 hidden lg:block">
-                  <div className="text-[11px] font-medium text-gray-600">Active Client</div>
-                  <div className="text-xs font-semibold text-[#111827] truncate">
+                  <div className="text-[11px] font-medium text-gray-300">Active Client</div>
+                  <div className="text-xs font-semibold text-white truncate">
                     {selectedClient.name}
                   </div>
                 </div>
@@ -487,7 +488,7 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
             {profile && (
               <div className="px-0 lg:px-2 flex flex-col lg:flex-row items-center lg:justify-between gap-1 lg:gap-2">
                 <div className="min-w-0">
-                  <div className="hidden lg:block text-xs font-semibold text-[#111827] truncate" title={profile.email}>
+                  <div className="hidden lg:block text-xs font-semibold text-white truncate" title={profile.email}>
                     {profile.displayName || profile.email}
                   </div>
                   <SyncBadge sync={sync} railOnTablet />
@@ -497,7 +498,7 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
                   disabled={signingOut}
                   aria-label="Sign out"
                   title="Sign out"
-                  className="p-2 rounded-lg text-gray-600 hover:text-[#111827] hover:bg-gray-300/60 cursor-pointer disabled:opacity-50"
+                  className="p-2 rounded-lg text-gray-300 hover:text-white hover:bg-white/10 cursor-pointer disabled:opacity-50"
                 >
                   <LogOut className="w-4 h-4" />
                 </button>
@@ -634,7 +635,7 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
           MAIN VIEWPORT CANVAS
          ===================================================================== */}
       {role === 'coach' ? (
-        <main className="flex-1 min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-12">
+        <main className="pf-coach-main flex-1 min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-12">
           <div className="px-4 sm:px-8 lg:px-12 py-6 sm:py-10">
             {signOutWarning && (
               <div role="alert" className="mb-4 rounded-2xl border border-red-200 bg-red-50 p-4 flex flex-wrap items-center justify-between gap-3 text-sm text-red-800">

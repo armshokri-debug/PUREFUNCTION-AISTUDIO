@@ -62,7 +62,7 @@ export const ProgressCharts: React.FC<{
   const select = 'border border-gray-200 rounded-lg px-2.5 py-2 bg-white text-sm text-[#111827] max-w-full';
 
   return (
-    <section className="bg-white rounded-2xl border border-gray-100 shadow-[0_2px_14px_rgba(0,0,0,0.04)] p-4 sm:p-6 mb-6">
+    <section className="pf-progress-panel bg-white rounded-2xl border border-gray-100 shadow-[0_2px_14px_rgba(0,0,0,0.04)] p-4 sm:p-6 mb-6">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <h2 className="text-lg font-bold text-[#111827]">Progress charts</h2>
         <div className="bg-gray-100 p-0.5 rounded-xl inline-flex" role="tablist">
@@ -115,7 +115,7 @@ export const ProgressCharts: React.FC<{
       </div>
 
       {points.length > 0 ? (
-        <LineChart points={points} unit={unit} goal={goal} events={events} label={title} />
+        <div className="pf-progress-chart-surface rounded-2xl p-2 sm:p-4"><LineChart points={points} unit={unit} goal={goal} events={events} label={title} color="#B77900" /></div>
       ) : (
         <p className="text-sm text-gray-500 py-6">No data for this yet.</p>
       )}

@@ -68,7 +68,7 @@ const ok = (c, m) => {
     await p.getByRole('button', { name: 'Clear search' }).click();
 
     // filters
-    await p.getByRole('button', { name: 'Glutes', exact: true }).click();
+    await p.getByLabel('Muscle group').selectOption('Glutes');
     await p.getByLabel('Equipment').selectOption('Dumbbell');
     await p.waitForTimeout(200);
     const r2 = await names(p);

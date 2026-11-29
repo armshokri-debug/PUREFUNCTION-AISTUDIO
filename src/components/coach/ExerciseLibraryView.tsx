@@ -232,12 +232,12 @@ export const ExerciseLibraryView: React.FC<ExerciseLibraryViewProps> = ({
   );
 
   return (
-    <div className="max-w-6xl mx-auto relative">
+    <div className="max-w-[1500px] mx-auto relative min-w-0">
       <div className="flex items-center justify-between gap-3 mb-5">
         <h1 className="text-3xl sm:text-[34px] font-bold tracking-tight text-[#111827]">Exercise Library</h1>
         <button
           onClick={() => setEditing(null)}
-          className="inline-flex items-center gap-2 bg-[#111827] hover:bg-[#1F2937] text-white text-sm font-medium px-4 py-2.5 rounded-xl cursor-pointer whitespace-nowrap shrink-0"
+          className="pf-gold-action pf-glass-button inline-flex items-center gap-2 bg-[#111827] hover:bg-[#1F2937] text-white text-sm font-medium px-4 py-2.5 rounded-xl cursor-pointer whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
           <span>New exercise</span>
@@ -310,23 +310,12 @@ export const ExerciseLibraryView: React.FC<ExerciseLibraryViewProps> = ({
         ))}
       </div>
 
-      {/* muscle group */}
-      <div className="flex flex-wrap min-w-0 gap-1.5 pb-2" role="group" aria-label="Muscle group">
-        {['All', ...MUSCLE_GROUPS].map((g) => (
-          <button
-            key={g}
-            onClick={() => filterChanged(setGroup)(g)}
-            aria-pressed={group === g}
-            className={`min-h-[44px] px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer ${
-              group === g ? 'bg-[#FFC809] text-[#111827] font-semibold' : 'bg-[#F3F4F6] text-gray-600 hover:text-[#111827]'
-            }`}
-          >
-            {g === 'All' ? 'All muscles' : g}
-          </button>
-        ))}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 mb-5">
+      {/* Related filters share a single compact control row. */}
+      <div className="pf-surface flex flex-wrap items-center gap-2 p-3 mb-5">
+        <select value={group} onChange={(e)=>filterChanged(setGroup)(e.target.value)} aria-label="Muscle group" className={field}>
+          <option value="All">Categories · All muscles</option>
+          {MUSCLE_GROUPS.map(g=><option key={g} value={g}>{g}</option>)}
+        </select>
         <select value={selectedEquipment} onChange={(e) => filterChanged(setSelectedEquipment)(e.target.value)} aria-label="Equipment" className={field}>
           <option value="All">Any equipment</option>
           {EQUIPMENT.map((o) => (
@@ -369,7 +358,7 @@ export const ExerciseLibraryView: React.FC<ExerciseLibraryViewProps> = ({
               <div
                 key={exercise.id}
                 onClick={() => setActiveExercise(exercise)}
-                className={`bg-white rounded-2xl p-2.5 flex items-center gap-3 cursor-pointer transition-colors ${
+                className={`pf-library-row bg-white rounded-2xl p-2.5 flex items-center gap-3 cursor-pointer transition-colors ${
                   isSelected ? 'border-[1.5px] border-[#111827]' : 'border border-gray-100 hover:border-gray-300'
                 }`}
               >

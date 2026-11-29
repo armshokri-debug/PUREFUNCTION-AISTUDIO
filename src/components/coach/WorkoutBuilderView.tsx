@@ -411,10 +411,10 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* ------------------------- Day editor ------------------------- */}
         <div
-          className={`lg:col-span-7 lg:order-2 ${card} p-4 sm:p-6 ${isDragOver ? 'ring-2 ring-[#FFC809]' : ''}`}
+          className={`lg:col-span-7 lg:order-1 ${card} p-4 sm:p-6 ${isDragOver ? 'ring-2 ring-[#FFC809]' : ''}`}
           onDragOver={(e) => {
             e.preventDefault();
             setIsDragOver(true);
@@ -699,7 +699,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
         </div>
 
         {/* ------------------------- Library ------------------------- */}
-        <div ref={libraryRef} className={`lg:col-span-5 lg:order-1 ${card} p-4 sm:p-5 scroll-mt-20`}>
+        <div ref={libraryRef} className={`lg:col-span-5 lg:order-2 ${card} p-4 sm:p-5 scroll-mt-20`}>
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-semibold text-[#111827]">Exercise Library</h2>
             <span className="text-[11px] text-gray-400">

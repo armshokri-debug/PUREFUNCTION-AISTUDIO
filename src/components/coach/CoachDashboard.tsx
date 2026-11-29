@@ -16,13 +16,13 @@ export function CoachDashboard({clients,joinedIds,cloudMode=false,onSelect,onAcc
   ];
   return <div className="space-y-3 min-w-0">
     <section aria-label="Clients summary" className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
-      {metrics.map((m,i)=><div key={m.label} className="bg-white rounded-xl border border-gray-200/80 p-3 sm:p-4 min-w-0">
+      {metrics.map((m,i)=><div key={m.label} className="pf-metric bg-white rounded-xl border border-gray-200/80 p-3 sm:p-4 min-w-0">
         <div className="text-xs font-medium text-gray-500">{m.label}</div>
         <div className={`text-2xl sm:text-[28px] leading-tight font-bold tabular-nums mt-1 ${i===2&&data.attention.some(a=>a.urgent)?'text-red-700':'text-[#111827]'}`}>{m.value}</div>
         {m.note&&<div className="text-[11px] text-gray-500 mt-1 break-words">{m.note}</div>}
       </div>)}
     </section>
-    {data.activeCount>0&&<section aria-label="Needs attention" className="bg-white rounded-2xl border border-gray-200/80 px-3 sm:px-4 py-3">
+    {data.activeCount>0&&<section aria-label="Needs attention" className="pf-surface bg-white rounded-2xl border border-gray-200/80 px-3 sm:px-4 py-3">
       <div className="flex items-center justify-between gap-2"><h2 className="font-semibold text-sm text-[#111827]">Needs attention</h2>{data.attention.length>4&&<button type="button" onClick={()=>setShowAll(v=>!v)} aria-expanded={showAll} className="text-xs font-semibold min-h-[44px] px-2 text-[#111827] cursor-pointer">{showAll?'Show less':'View all ('+data.attention.length+')'}</button>}</div>
       {data.attention.length===0?<p className="flex items-center gap-2 text-sm text-gray-600 mt-2"><CheckCircle2 className="w-4 h-4 text-green-700 shrink-0"/>No flagged items.</p>:<div className="divide-y divide-gray-100">
         {rows.map(({client,reasons,urgent})=><div key={client.id} className="flex items-start gap-2.5 py-3 min-w-0">

@@ -59,13 +59,13 @@ export const AssessmentSummary: React.FC<{ client: ClientProfile }> = ({ client 
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="px-3 py-1.5 rounded-full bg-gray-100 font-semibold text-[#111827]">
-            Weight: {formatWeight(inBody.weight)}
+            Weight: {inBody.weight>0?formatWeight(inBody.weight):'Not measured'}
           </span>
           <span className="px-3 py-1.5 rounded-full bg-gray-100 font-semibold text-[#111827]">
-            Muscle: {formatWeight(inBody.skeletalMuscleMass)}
+            Muscle: {inBody.skeletalMuscleMass>0?formatWeight(inBody.skeletalMuscleMass):'Not measured'}
           </span>
           <span className="px-3 py-1.5 rounded-full bg-gray-100 font-semibold text-[#111827]">
-            Body fat: {inBody.bodyFatPercent}%
+            Body fat: {inBody.bodyFatPercent>0?inBody.bodyFatPercent+'%':'Not measured'}
           </span>
         </div>
       </div>
@@ -89,8 +89,8 @@ export const AssessmentSummary: React.FC<{ client: ClientProfile }> = ({ client 
             </ul>
           ) : (
             <div className="flex items-center gap-2 text-xs sm:text-sm text-gray-600">
-              <span className="w-2.5 h-2.5 rounded-full shrink-0" style={dotStyle('ok')} />
-              <span>All measured tests are ≥ 90% of Full range.</span>
+              <span className="w-2.5 h-2.5 rounded-full shrink-0" style={dotStyle(findings.some(f=>f.left!==null||f.right!==null)?'ok':'watch')} />
+              <span>{findings.some(f=>f.left!==null||f.right!==null)?'No limitations flagged in measured tests.':'No movement measurements recorded yet.'}</span>
             </div>
           )}
         </div>

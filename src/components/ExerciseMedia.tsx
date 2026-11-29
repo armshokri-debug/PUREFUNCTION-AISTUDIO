@@ -111,15 +111,16 @@ export const ExerciseThumb: React.FC<{
   compact?: boolean;
 }> = ({ exercise, className = 'w-full aspect-video', compact }) => {
   const video = exercise.video;
+  const [brokenStill, setBrokenStill] = useState<string|null>(null);
   const { src, missing } = useVideoSrc(video?.kind === 'file' || video?.kind === 'url' || video?.kind === 'storage' ? video : undefined);
   const still = thumbnailUrl(video);
 
-  if (!video || missing) return <Placeholder className={className} label="No video yet" compact={compact} />;
+  if (!video || missing) return <Placeholder className={className} label={missing ? 'Video unavailable' : 'No video yet'} compact={compact} />;
 
   return (
     <div className={`${className} rounded-xl overflow-hidden bg-[#111827] relative select-none`}>
-      {still ? (
-        <img src={still} alt="" className="w-full h-full object-cover" loading="lazy" />
+      {still && brokenStill!==still ? (
+        <img src={still} alt="" className="w-full h-full object-cover" loading="lazy" onError={()=>setBrokenStill(still)} />
       ) : src ? (
         <video src={`${src}#t=0.5`} muted playsInline preload="metadata" className="w-full h-full object-cover pointer-events-none" />
       ) : (

@@ -87,6 +87,24 @@ async function measure(p) {
     };
     const click = async (loc) => { try { await loc.first().click({ timeout: 2500 }); return true; } catch { return false; } };
     await report('home');
+    // Verify the approved premium theme without weakening existing layout checks.
+    if (vp.width >= 768) {
+      const sidebar = p.locator('[data-pf-premium-sidebar]');
+      const styled = await sidebar.evaluate(el => {
+        const style = getComputedStyle(el);
+        return style.backgroundColor === 'rgb(17, 19, 24)' && style.backgroundImage.includes('gradient') &&
+          !!el.querySelector('[aria-current="page"]');
+      });
+      if (!styled) failures++;
+      console.log(`${styled?'ok':'XX'} [${vn}] premium black/gold sidebar`);
+    }
+    const overview = p.locator('[data-pf-client-overview]:visible');
+    if (await overview.count()) {
+      const hero = overview.getByRole('region',{name:'Client performance preview'});
+      const styled = await hero.evaluate(el=>getComputedStyle(el).backgroundImage.includes('gradient'));
+      if (!styled) failures++;
+      console.log(`${styled?'ok':'XX'} [${vn}] real-data performance hero`);
+    }
     // open the nav (mobile may hide it behind a menu button)
     for (const nav of ['Library', 'Programs', 'Messages', 'Clients']) {
       if (!(await click(p.getByRole('button', { name: new RegExp('^' + nav, 'i') })))) {
