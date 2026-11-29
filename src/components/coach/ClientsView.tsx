@@ -262,7 +262,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
       : 'Invite Link';
 
   return (
-    <div className="max-w-6xl mx-auto w-full min-w-0 space-y-6">
+    <div className="max-w-[1500px] mx-auto w-full min-w-0 space-y-4 sm:space-y-5">
       {/* 1. Header Row — Page Title + Single Primary Action */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl sm:text-[32px] font-bold tracking-tight text-[#111827] leading-tight">
@@ -272,7 +272,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         <button
           type="button"
           onClick={() => setIsAddModalOpen(true)}
-          className="min-h-[44px] inline-flex items-center justify-center gap-2 bg-[#111827] hover:bg-[#1F2937] text-white text-sm font-semibold px-4 py-2 rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          className="pf-gold-action pf-glass-button min-h-[44px] inline-flex items-center justify-center gap-2 bg-[#111827] hover:bg-[#1F2937] text-white text-sm font-semibold px-4 py-2 rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
           <span>Add client</span>
@@ -316,7 +316,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
             {/* LEFT PANEL — COMPACT CLIENT LIST */}
             <section
               aria-label="Client list"
-              className={`min-w-0 flex-col bg-white rounded-2xl border border-gray-200/80 overflow-hidden ${
+              className={`pf-surface min-w-0 flex-col bg-white rounded-2xl border border-gray-200/80 overflow-hidden ${
                 mobileDetailOpen ? 'hidden md:flex' : 'flex'
               }`}
             >
@@ -412,7 +412,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                         aria-current={isSelected ? 'true' : undefined}
                         className={`w-full min-h-[68px] text-left px-3.5 py-3 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                           isSelected
-                            ? 'bg-[#F3F4F6] ring-1 ring-inset ring-[#111827]/10'
+                            ? 'pf-selected-client bg-[#FFF4CF]'
                             : 'bg-white hover:bg-[#F7F8FA]'
                         }`}
                       >
@@ -545,7 +545,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                           onClick={() =>
                             setModalState({ clientId: activeSelection.id, mode: 'invite' })
                           }
-                          className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FEF3C7] hover:bg-[#FDE68A] text-[#92400E] text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                          className="pf-gold-action pf-glass-button min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FEF3C7] hover:bg-[#FDE68A] text-[#92400E] text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
                         >
                           <Send className="w-3.5 h-3.5" />
                           <span>{selectedInviteActionLabel}</span>
