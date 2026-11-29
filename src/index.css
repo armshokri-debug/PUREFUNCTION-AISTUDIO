@@ -320,3 +320,25 @@
   }
   .pf-client-detail-panel details[open] > summary {background:#fff4cf;}
 }
+
+/* Compact six-module preview: identical card dimensions, no ornamental spacer rows. */
+@media screen {
+  .pf-six-cards {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;grid-auto-rows:1fr;}
+  .pf-section-preview {display:flex;flex-direction:column;gap:8px;padding:12px;color:#fff;background:#111827;background-image:linear-gradient(150deg,#242a34,#111827 75%);border:1px solid #242b37;border-radius:16px;box-shadow:0 2px 6px rgba(17,24,39,.12);min-height:112px;}
+  .pf-section-preview:hover {background-color:#293241;border-color:#b77900;}
+  .pf-preview-heading {display:flex;align-items:center;gap:7px;font-size:13px;font-weight:700;line-height:1.25;overflow-wrap:anywhere;}
+  .pf-preview-heading svg {color:#ffc809;}
+  .pf-preview-body {display:flex;flex-direction:column;gap:3px;min-width:0;justify-content:center;flex:1;}
+  .pf-card-stat {display:block;font-size:20px;font-weight:700;color:#ffc809;line-height:1.2;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
+  .pf-card-stat span {color:#d1d5db;font-size:11px;font-weight:500;}
+  .pf-card-detail {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;font-size:12px;color:#e5e7eb;line-height:1.35;}
+  .pf-card-meta {font-size:11px;color:#cbd5e1;line-height:1.25;}
+  .pf-mini-week {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;max-width:220px;}
+  .pf-mini-week > span {display:flex;flex-direction:column;align-items:center;gap:3px;color:#cbd5e1;font-size:10px;line-height:1.2;}
+  .pf-mini-week i {display:block;width:7px;height:7px;border:1px solid #7b8491;border-radius:50%;}
+  .pf-mini-week [data-planned="true"] i {background:#ffc809;border-color:#ffc809;}
+  .pf-mini-week [data-done="true"] i {background:#86efac;border-color:#86efac;}
+  .pf-mini-week [data-today="true"] {color:#ffc809;font-weight:700;}
+  @container (max-width:299px) {.pf-six-cards {grid-template-columns:minmax(0,1fr);}}
+  .pf-client-detail-panel [data-client-workspace-navigation="tiles"] {gap:5px;}
+}
