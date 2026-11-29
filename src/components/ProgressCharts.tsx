@@ -45,7 +45,7 @@ export const ProgressCharts: React.FC<{
   const points = isWeight ? rawPoints.map((p) => ({ date: p.date, value: roundLb(p.value) })) : rawPoints;
   const goal = rawGoal != null && isWeight ? roundLb(rawGoal) : rawGoal;
   const trend = linearTrend(points);
-  const good = trend ? (trend.perWeek > 0) === (better === 'up') : null;
+  const good = trend && Math.abs(trend.perWeek)>1e-6 ? (trend.perWeek > 0) === (better === 'up') : null;
   const fmt = (v: number) => `${v > 0 ? '+' : ''}${Number(v.toFixed(2))}${unit === '%' || unit === '°' ? unit : ` ${unit}`}`;
 
   const addEvent = () => {
@@ -105,7 +105,7 @@ export const ProgressCharts: React.FC<{
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-2 text-sm">
         <span className="font-semibold text-[#111827]">{title}</span>
         {trend ? (
-          <span className={`inline-flex items-center gap-1 font-semibold ${good ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}>
+          <span className={`inline-flex items-center gap-1 font-semibold ${good === null ? 'text-gray-500' : good ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}>
             {Math.abs(trend.perWeek) < 1e-6 ? <Minus className="w-4 h-4" /> : trend.perWeek > 0 ? <TrendingUp className="w-4 h-4" /> : <TrendingDown className="w-4 h-4" />}
             {fmt(trend.perWeek)} / week · {fmt(trend.total)} since start
           </span>
