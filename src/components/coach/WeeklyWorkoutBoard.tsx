@@ -54,10 +54,10 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
   };
 
   return (
-    <section aria-label="Weekly workout overview" className="pf-compact-week mb-3">
-      <div className={`flex items-center justify-between gap-2 flex-wrap ${clipboard ? "mb-2" : "sr-only"}`}>
-        <h2 className="text-sm font-bold text-[#111827]">Weekly workout calendar</h2>
-        {clipboard && (
+    <section aria-label="Weekly workout overview" className="pf-compact-week relative w-full min-w-0 max-w-full mb-3">
+      <h2 className="sr-only">Weekly workout calendar</h2>
+      {clipboard && (
+        <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
           <div role="status" className="flex flex-wrap items-center gap-2 text-xs font-semibold rounded-xl bg-[#FFF4CF] px-3 py-2 text-[#92400E]">
             <span>{clipboard.mode === 'copy' ? 'Copy' : 'Move'} {formatDate(clipboard.fromDate, { weekday: true })} → choose Paste here</span>
             <button type="button" onClick={() => setClipboard(null)} aria-label="Cancel workout transfer"
@@ -65,11 +65,11 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
               <X className="w-3.5 h-3.5" /> Cancel
             </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
       <p className="text-[11px] text-gray-500 mb-2 xl:hidden">Swipe for more days.</p>
       <div role="region" tabIndex={0} aria-label="Scroll the full seven-day workout calendar"
-        className="overflow-x-auto overscroll-x-contain pb-2 rounded-2xl">
+        className="pf-week-scroller relative w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain pb-2 rounded-2xl">
         <div className="pf-week-grid grid grid-cols-7 gap-2 min-w-[980px] xl:min-w-0 items-stretch">
           {days.map((date) => {
             const workout = workoutOn(client, date);
@@ -157,7 +157,7 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
                           </div>
                           {block.loadKg > 0 && <div className="text-[10px] text-gray-500">{formatWeight(block.loadKg)}</div>}
                           {block.restSec > 0 && <div className="text-[10px] text-gray-500">Rest {block.restSec}s</div>}
-                          {block.notes && <span className="sr-only">Notes available in day editor</span>}
+                          
                         </div>
                         );
                       })}
