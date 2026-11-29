@@ -1,14 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../cloud/supabase';
-import { todayISO } from '../lib/workouts';
+import { addDays, dayShort, todayISO } from '../lib/workouts';
+import { readCloudRows } from '../cloud/readCloudRows';
+import { Utensils, Fish, Egg, Beef, Wheat, Apple, Carrot, Milk } from 'lucide-react';
 import { analyzeLocalFood, searchLocalFoods, foodDisplayName, type LocalEstimate } from '../lib/localNutrition';
 
 interface Entry { id: string; date: string; description: string; status: string }
-interface Item { entry_id: string; name: string; kcal: number | null; protein: number | null }
+interface Item { id: string; entry_id: string; name: string; kcal: number | null; protein: number | null }
 const nonNegative = (v: unknown): number | null => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
 
 /** Adapter for the existing normalized diary. Legacy nutrition targets stay unchanged. */
-export function FoodDiary({ clientId, readOnly = false }: { clientId: string; readOnly?: boolean }) {
+export function FoodDiary({ clientId, readOnly = false, compact = false, preview = false }: { clientId: string; readOnly?: boolean; compact?: boolean; preview?: boolean }) {
+  const [showHistory,setShowHistory] = useState(false);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [items, setItems] = useState<Item[]>([]);
   const [description, setDescription] = useState('');
@@ -36,6 +39,18 @@ export function FoodDiary({ clientId, readOnly = false }: { clientId: string; re
   const [error, setError] = useState<string | null>(null);
   const key = React.useRef<string | null>(null);
   const load = async () => {
+    if(readOnly&&compact){
+      const sb=supabase!;
+      const entries=await readCloudRows<Entry>((after,size,count)=>{
+        const q=sb.from('food_entries').select('id,date,description,status',count?{count:'exact'}:{}).eq('client_id',clientId).order('id').limit(size);
+        return after===null?q:q.gt('id',after);
+      });
+      const items=await readCloudRows<Item>((after,size,count)=>{
+        const q=sb.from('food_items').select('id,entry_id,name,kcal,protein',count?{count:'exact'}:{}).eq('client_id',clientId).order('id').limit(size);
+        return after===null?q:q.gt('id',after);
+      });
+      return {entries:entries.sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id)),items};
+    }
     const [a, b] = await Promise.all([
       supabase!.from('food_entries').select('id,date,description,status').eq('client_id', clientId).order('date', { ascending: false }),
       supabase!.from('food_items').select('entry_id,name,kcal,protein').eq('client_id', clientId)
@@ -46,7 +61,7 @@ export function FoodDiary({ clientId, readOnly = false }: { clientId: string; re
   useEffect(() => {
     let active = true;
     scope.current++;
-    setReady(false); setEntries([]); setItems([]); setError(null);
+    setShowHistory(false); setReady(false); setEntries([]); setItems([]); setError(null);
     setCatalogQuery(''); setCatalogId(''); setCatalogGrams('100'); setCatalogOpen(false); setShowMore(false); setSelectedFoods([]); setManualOpen(false);
     setDescription(''); setDate(todayISO()); setKcal(''); setProtein('');
     setBusy(false); clearAnalysis(); key.current = null;
@@ -70,6 +85,7 @@ export function FoodDiary({ clientId, readOnly = false }: { clientId: string; re
     } : item) ?? null);
   };
   if (!supabase) return null;
+  if(readOnly&&compact)return <CompactFoodLog entries={entries} items={items} ready={ready} error={error} preview={preview} showHistory={showHistory} onToggle={()=>setShowHistory(v=>!v)} />;
   return <section className="bg-white border border-gray-100 rounded-[28px] p-4 sm:p-6 my-4 min-w-0">
     <h2 className="text-sm font-bold mb-3">Food diary</h2>
     {error && <p role="alert" className="text-sm text-red-700 mb-3">{error}</p>}
@@ -148,4 +164,31 @@ export function FoodDiary({ clientId, readOnly = false }: { clientId: string; re
       {items.filter((item) => item.entry_id === entry.id).map((item, i) => <p key={i} className="text-gray-600">{item.name} · {item.kcal ?? 'Unknown'} kcal · {item.protein ?? 'Unknown'} g protein</p>)}
     </li>)}</ul>
   </section>;
+}
+
+/** Decorative category illustrations never identify a meal or modify its logged data. */
+function FoodIllustration({name}:{name:string}){
+ const n=name.toLowerCase();
+ const Icon=/\b(salmon|fish|tuna|cod|trout)\b/.test(n)?Fish:/\b(egg|eggs)\b/.test(n)?Egg:/\b(chicken|beef|steak|turkey|pork)\b/.test(n)?Beef:/\b(rice|oat|bread|wheat)\b/.test(n)?Wheat:/\b(apple|banana|fruit|berry|berries)\b/.test(n)?Apple:/\b(carrot|vegetable|broccoli|salad)\b/.test(n)?Carrot:/\b(milk|yogurt|cheese)\b/.test(n)?Milk:Utensils;
+ return <span aria-hidden="true" className="w-9 h-9 shrink-0 rounded-xl bg-[#FFF4CF] flex items-center justify-center"><Icon className="w-5 h-5 text-[#925B00]"/></span>;
+}
+function CompactFoodLog({entries,items,ready,error,preview,showHistory,onToggle}:{entries:Entry[];items:Item[];ready:boolean;error:string|null;preview:boolean;showHistory:boolean;onToggle:()=>void}){
+ const byEntry=new Map<string,Item[]>();
+ for(const item of items){const group=byEntry.get(item.entry_id)??[];group.push(item);byEntry.set(item.entry_id,group);}
+ const days=Array.from({length:7},(_,i)=>addDays(todayISO(),i-6));
+ const daily=days.map(date=>{
+   const meals=entries.filter(e=>e.date===date);
+   const foods=meals.flatMap(e=>byEntry.get(e.id)??[]);
+   const complete=meals.length>0&&meals.every(e=>(byEntry.get(e.id)??[]).length>0)&&foods.every(i=>nonNegative(i.kcal)!==null);
+   return {date,kcal:complete?foods.reduce((n,i)=>n+i.kcal!,0):null,logged:meals.length>0};
+ });
+ const valid=daily.filter(d=>d.kcal!==null);
+ const max=Math.max(1,...valid.map(d=>d.kcal!));
+ const rows=showHistory?entries:entries.slice(0,3);
+ return <section className="pf-surface p-3 sm:p-4 min-w-0" aria-label="Recent food log">
+   <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-bold">Recent food log</h3>{entries.length>3&&<button type="button" onClick={onToggle} aria-expanded={showHistory} className="min-h-[44px] text-xs font-semibold">{showHistory?'Show less':'View all ('+entries.length+')'}</button>}</div>
+   {error?<p role="alert" className="text-xs text-red-700">{error}</p>:!ready?<p role="status" className="text-xs text-gray-600">Loading diary…</p>:!entries.length?<p className="text-xs text-gray-600 py-2">No meals recorded yet.</p>:<>
+   {!preview&&<div className="rounded-xl bg-gray-50 p-2 my-2"><p className="text-xs font-semibold">Food diary · last 7 days</p><div className="grid grid-cols-7 gap-1 items-end h-20">{daily.map(d=><div key={d.date} className="min-w-0 flex flex-col items-center h-full justify-end"><span className="text-[10px] tabular-nums">{d.kcal===null?'—':Math.round(d.kcal)}</span><div className="flex-1 w-full flex items-end bg-gray-100 mt-1 rounded-t overflow-hidden"><div className="w-full bg-gradient-to-t from-[#A16207] to-[#FFC809]" style={{height:d.kcal===null?'0%':d.kcal/max*100+'%'}}/></div><span className="text-[10px] text-gray-600">{dayShort(d.date)}</span></div>)}</div><p className="text-[11px] mt-2 text-gray-600">{valid.length?Math.round(valid.reduce((n,d)=>n+d.kcal!,0)/valid.length)+' kcal average on '+valid.length+' days with known meal values':'No days with complete calorie values'} · logged meals only</p></div>}
+   <ul className="divide-y divide-gray-100">{rows.map(entry=><li key={entry.id} className="flex gap-2 items-start py-2 min-w-0"><FoodIllustration name={(byEntry.get(entry.id)??[]).map(i=>i.name).join(' ')||entry.description}/><div className="min-w-0 flex-1"><p className="text-xs font-semibold break-words">{entry.description}</p><p className="text-[11px] text-gray-600">{entry.date}</p>{(byEntry.get(entry.id)??[]).map(i=><p key={i.id} className="text-[11px] text-gray-600 break-words">{i.name} · {i.kcal??'Unknown'} kcal · {i.protein??'Unknown'} g protein</p>)}</div></li>)}</ul></>}
+ </section>;
 }
