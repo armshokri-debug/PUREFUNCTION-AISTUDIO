@@ -3,9 +3,9 @@ import type { ClientProfile } from '../types';
 import { formatWeight } from '../lib/units';
 
 /** Preserve old week-only records without treating them as verified assessments. */
-export function LegacyProgressArchive({client}:{client:ClientProfile}) {
+export function LegacyProgressArchive({client,coachOnly=false}:{client:ClientProfile;coachOnly?:boolean}) {
   const history=[...(client.progressHistory??[])].sort((a,b)=>a.week-b.week);
-  const reports=Object.values(client.monthlyReports??{}).filter(r=>r.coachSummary?.trim()||r.nextPhaseFocus?.length);
+  const reports=coachOnly?Object.values(client.monthlyReports??{}).filter(r=>r.coachSummary?.trim()||r.nextPhaseFocus?.length):[];
   if(!history.length&&!reports.length)return null;
   const weight=(n:number)=>Number.isFinite(n)&&n>0?formatWeight(n):'—';
   const percent=(n:number)=>Number.isFinite(n)&&n>=0&&n<=100?n+'%':'—';
