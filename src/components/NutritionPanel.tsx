@@ -1,9 +1,9 @@
 import React from 'react';
 import { FoodDiary } from './FoodDiary';
+import { formatWeight } from '../lib/units';
 import { ClientProfile, NutritionLogDay, NutritionPlan } from '../types';
 import { addDays, dayShort, formatDate, todayISO } from '../lib/workouts';
 
-const card = 'bg-white rounded-[28px] border border-gray-100 shadow-[0_2px_14px_rgba(0,0,0,0.04)] p-4 sm:p-6';
 const TARGETS: { key: keyof NutritionPlan; label: string; unit: string; step?: number }[] = [
   { key: 'calories', label: 'Calories', unit: 'kcal' },
   { key: 'protein', label: 'Protein', unit: 'g' },
@@ -27,82 +27,39 @@ export const NutritionPanel: React.FC<{ client: ClientProfile; onUpdateClient: (
   const days = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6));
   const logOf = (d: string) => plan.log?.find((x) => x.date === d);
 
+  const positive = (v: unknown): v is number => typeof v==='number' && Number.isFinite(v) && v>0;
+  const macros=[['Protein',plan.protein],['Carbs',plan.carbs],['Fat',plan.fat]] as const;
+  const total=macros.reduce((a,[,v])=>a+(positive(v)?v:0),0);
+  const values=days.map(d=>({date:d,value:logOf(d)?.calories}));
+  const logged=values.filter(v=>typeof v.value==='number'&&Number.isFinite(v.value)&&v.value>=0);
+  const max=Math.max(1,positive(plan.calories)?plan.calories:0,...logged.map(v=>v.value!));
+  const body=client.inBody;
   return (
-    <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-      <div className="min-w-0 lg:col-span-2"><FoodDiary clientId={client.id} readOnly /></div>
-      <section className={card}>
-        <h3 className="text-sm font-bold text-[#111827] mb-3">Daily targets</h3>
-        <div className="grid grid-cols-2 gap-3">
-          {TARGETS.map((t) => (
-            <label key={t.key} className="block">
-              <span className="text-xs text-gray-500">{t.label}</span>
-              <div className="flex items-center border border-gray-200 rounded-full px-4 py-2 mt-1 bg-white">
-                <input
-                  type="number"
-                  step={t.step ?? 1}
-                  inputMode="decimal"
-                  value={(plan[t.key] as number | undefined) ?? ''}
-                  onChange={(e) => set({ [t.key]: num(e.target.value) } as Partial<NutritionPlan>)}
-                  className="w-full text-sm font-semibold focus:outline-none bg-transparent"
-                />
-                <span className="text-xs text-gray-400">{t.unit}</span>
-              </div>
-            </label>
-          ))}
+    <div className="pf-nutrition-grid grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 min-w-0">
+      <section className="pf-surface p-4 min-w-0">
+        <h3 className="text-base font-bold mb-3">Nutrition targets</h3>
+        <div className="flex items-center gap-3">
+          <div className="w-24 h-24 rounded-full border-[8px] border-[#FFC809] bg-[#FFFDF5] shrink-0 flex flex-col items-center justify-center">
+            <span className="text-lg font-bold tabular-nums">{positive(plan.calories)?plan.calories:'—'}</span><span className="text-xs text-gray-600">kcal target</span>
+          </div>
+          <div className="flex-1 min-w-0 space-y-2">{macros.map(([label,v])=><div key={label}><div className="flex justify-between gap-1 text-xs"><span>{label}</span><strong>{positive(v)?v+' g':'—'}</strong></div><div className="h-1.5 bg-gray-100 rounded-full mt-1"><div className="h-full bg-[#FFC809] rounded-full" style={{width:positive(v)&&total?v/total*100+'%':'0%'}}/></div></div>)}</div>
         </div>
+        <p className="text-[11px] text-gray-600 mt-2">Prescribed targets · relative macro grams</p>
+        <div className="grid grid-cols-3 gap-1 bg-gray-50 rounded-xl p-2 mt-3 text-center text-xs"><div>Weight<strong className="block mt-1">{positive(body?.weight)?formatWeight(body.weight):'—'}</strong></div><div>Body fat<strong className="block mt-1">{positive(body?.bodyFatPercent)?body.bodyFatPercent+'%':'—'}</strong></div><div>Muscle<strong className="block mt-1">{positive(body?.skeletalMuscleMass)?formatWeight(body.skeletalMuscleMass):'—'}</strong></div></div>
       </section>
-
-      <section className={card}>
-        <h3 className="text-sm font-bold text-[#111827] mb-3">Last 7 days · logged by client</h3>
-        <div className="divide-y divide-gray-100">
-          {days.map((d) => {
-            const l = logOf(d);
-            const lowP = plan.protein && l?.protein != null && l.protein < plan.protein * 0.8;
-            const lowW = plan.waterL && l?.waterL != null && l.waterL < plan.waterL * 0.8;
-            return (
-              <div key={d} className="py-2.5 flex items-center justify-between gap-3 text-sm">
-                <span className="w-24 text-gray-500">
-                  {dayShort(d)} · {formatDate(d)}
-                </span>
-                {l ? (
-                  <span className="flex items-center gap-2 flex-wrap justify-end">
-                    {l.protein != null && <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${lowP ? 'bg-amber-50 text-amber-800' : 'bg-green-50 text-green-700'}`}>Protein {l.protein} g</span>}
-                    {l.waterL != null && <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${lowW ? 'bg-amber-50 text-amber-800' : 'bg-green-50 text-green-700'}`}>Water {l.waterL} L</span>}
-                    {l.note && <span className="text-xs text-gray-500 truncate max-w-[160px]">“{l.note}”</span>}
-                  </span>
-                ) : (
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-500">Not logged</span>
-                )}
-              </div>
-            );
-          })}
-        </div>
+      <section className="pf-surface p-4 min-w-0">
+        <h3 className="text-base font-bold mb-3">Daily targets</h3>
+        <div className="grid grid-cols-2 gap-2">{TARGETS.map(t=><label key={t.key} className="min-w-0 rounded-xl border border-gray-200 bg-[#F7F8FA] p-2"><span className="text-xs text-gray-600">{t.label}</span><div className="flex items-center gap-1"><input aria-label={t.label+' target'} type="number" min="0" step={t.step??1} inputMode="decimal" value={(plan[t.key] as number|undefined)??''} onChange={e=>{const value=num(e.target.value);if(value===undefined||(Number.isFinite(value)&&value>=0))set({[t.key]:value} as Partial<NutritionPlan>);}} className="min-w-0 w-full min-h-[44px] text-sm font-semibold bg-transparent"/><span className="text-xs text-gray-500">{t.unit}</span></div></label>)}</div>
       </section>
-
-      <section className={`${card} lg:col-span-2`}>
-        <div className="grid gap-4 md:grid-cols-2">
-          <label className="block">
-            <span className="text-sm font-bold text-[#111827]">Meal plan</span>
-            <textarea
-              value={plan.mealPlan ?? ''}
-              onChange={(e) => set({ mealPlan: e.target.value })}
-              rows={6}
-              placeholder="Meal plan"
-              className="mt-2 w-full border border-gray-200 rounded-[20px] px-4 py-3 text-sm focus:outline-none focus:border-[#111827] resize-none"
-            />
-          </label>
-          <label className="block">
-            <span className="text-sm font-bold text-[#111827]">Coach note</span>
-            <textarea
-              value={plan.coachNote ?? ''}
-              onChange={(e) => set({ coachNote: e.target.value })}
-              rows={6}
-              placeholder="Coach note"
-              className="mt-2 w-full border border-gray-200 rounded-[20px] px-4 py-3 text-sm focus:outline-none focus:border-[#111827] resize-none"
-            />
-          </label>
-        </div>
+      <section className="pf-surface p-4 min-w-0">
+        <h3 className="text-base font-bold">Last 7 days</h3><p className="text-xs text-gray-600 mb-3">Daily check-in calories · separate from food diary</p>
+        <div className="grid grid-cols-7 gap-1.5 items-end h-24">{values.map(({date,value})=><div className="min-w-0 flex flex-col items-center justify-end h-full" key={date}><div className="text-[10px] tabular-nums">{typeof value==='number'&&Number.isFinite(value)&&value>=0?value:'—'}</div><div className="w-full flex-1 flex items-end bg-gray-100 rounded-t-md overflow-hidden mt-1"><div className="w-full rounded-t-md bg-gradient-to-t from-[#A16207] to-[#FFC809]" style={{height:typeof value==='number'&&Number.isFinite(value)&&value>=0?value/max*100+'%':'0%'}}/></div><span className="text-[10px] text-gray-600 mt-1">{dayShort(date)}</span></div>)}</div>
+        <p className="text-xs text-gray-600 mt-2">{logged.length?Math.round(logged.reduce((a,v)=>a+v.value!,0)/logged.length)+' kcal average · '+logged.length+' logged days':'No calorie check-ins recorded'}</p>
+        <details className="mt-2 text-xs"><summary className="min-h-[44px] flex items-center font-semibold cursor-pointer">Protein, water &amp; daily notes</summary><div className="divide-y divide-gray-100">{days.map(d=>{const l=logOf(d);return <div key={d} className="py-2 break-words"><strong>{dayShort(d)} · {formatDate(d)}</strong><p className="text-gray-600">{l?[l.protein!=null?'Protein '+l.protein+' g':null,l.waterL!=null?'Water '+l.waterL+' L':null,l.note].filter(Boolean).join(' · ')||'No protein or water recorded':'Not logged'}</p></div>})}</div></details>
       </section>
+      <div className="min-w-0"><FoodDiary key={client.id} clientId={client.id} readOnly compact /></div>
+      <section className="pf-surface p-4 min-w-0"><label className="block"><span className="text-base font-bold">Meal plan</span><textarea value={plan.mealPlan??''} onChange={e=>set({mealPlan:e.target.value})} rows={4} placeholder="Meal plan" className="mt-3 w-full border border-gray-200 rounded-xl px-3 py-2 text-sm resize-y"/></label></section>
+      <section className="pf-surface p-4 min-w-0"><label className="block"><span className="text-base font-bold">Coach note</span><textarea value={plan.coachNote??''} onChange={e=>set({coachNote:e.target.value})} rows={4} placeholder="Coach note" className="mt-3 w-full border border-[#F0DF9D] bg-[#FFFDF5] rounded-xl px-3 py-2 text-sm resize-y"/></label></section>
     </div>
   );
 };
