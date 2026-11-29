@@ -77,8 +77,8 @@ export const ReferView: React.FC<{ firstName?: string; wide?: boolean }> = ({ fi
   };
 
   return (
-    <div data-client-refer-layout className={`mx-auto w-full min-w-0 grid grid-cols-1 gap-3 pb-4 items-start [&>*]:min-w-0 ${wide ? 'max-w-lg md:max-w-none lg:grid-cols-2 lg:gap-4' : 'max-w-lg'}`}>
-      <div className={wide ? 'lg:col-span-2' : undefined}>
+    <div data-client-refer-layout className={`mx-auto w-full min-w-0 grid grid-cols-1 gap-3 pb-4 items-start [&>*]:min-w-0 ${wide ? 'max-w-lg md:max-w-none xl:grid-cols-2 lg:gap-4' : 'max-w-lg'}`}>
+      <div className={wide ? 'xl:col-span-2' : undefined}>
         <h1 className="text-2xl font-bold tracking-tight text-[#111827] mt-0.5">Refer</h1>
       </div>
 

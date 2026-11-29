@@ -87,6 +87,9 @@ async function measure(p) {
     };
     const click = async (loc) => { try { await loc.first().click({ timeout: 2500 }); return true; } catch { return false; } };
     await report('home');
+    if (await p.getByRole('region',{name:'Clients summary',exact:true}).count()) { failures++; console.log('XX roster metrics occupy space'); }
+    const details = p.getByText('Profile details',{exact:true});
+    if(await details.isVisible()) { const closed=await details.evaluate(el=>!el.closest('details').open); if(!closed)failures++; await details.click(); await report('profile-details-expanded'); await details.click(); }
     const alerts = p.getByRole('region',{name:'Needs attention',exact:true});
     if(await alerts.isVisible()){
       const toggle = alerts.getByRole('button',{name:'Toggle needs attention'});
@@ -219,15 +222,18 @@ async function measure(p) {
         if (!pass) failures++;
         console.log(`${pass ? 'ok' : 'XX'} [${vn}] client layout: ${name}`);
       };
-      await assertClient('navigation changes from bottom to desktop top',
-        clientNav.evaluate(el=>getComputedStyle(el).position === (window.innerWidth < 768 ? 'fixed' : 'static')));
-      await assertClient('premium navigation active gold',clientNav.evaluate(el=>getComputedStyle(el).backgroundImage.includes('gradient') && getComputedStyle(el.querySelector('[aria-current="page"]')).backgroundColor==='rgb(255, 200, 9)'));
+      await assertClient('navigation changes from bottom to desktop sidebar',
+        clientNav.evaluate(el=>getComputedStyle(el).position === (window.innerWidth < 768 ? 'fixed' : 'sticky')));
+      await assertClient('premium navigation active gold',clientNav.evaluate(el=>getComputedStyle(el).backgroundImage.includes('gradient') && getComputedStyle(el.querySelector('[aria-current="page"]')).backgroundColor===(window.innerWidth<768?'rgb(255, 200, 9)':'rgb(41, 38, 30)')));
+      if(vp.width>=768) await assertClient('sidebar sits left of content',clientNav.evaluate(el=>{const n=el.getBoundingClientRect(),m=document.querySelector('[data-client-workspace]').getBoundingClientRect();return n.left===0&&n.right<=m.left+1&&n.height>=window.innerHeight-1;}));
+      const photoInputs=p.locator('input[type=file][accept^="image"]');
+      await assertClient('single profile photo editor',photoInputs.count().then(n=>n===1));
       const todayLayout = p.locator('[data-client-today-layout]');
       await assertClient('Today uses two columns only at desktop widths',
         todayLayout.evaluate(el=>{
           const main = el.querySelector('[data-client-today-workout]').getBoundingClientRect();
           const side = el.querySelector('[data-client-today-support]').getBoundingClientRect();
-          return window.innerWidth >= 1024 ? main.right < side.left + 1 && main.width > side.width && el.clientWidth > 850 : Math.abs(main.left-side.left)<2 && main.top < side.top;
+          return window.innerWidth >= 1280 ? main.right < side.left + 1 && main.width > side.width && el.clientWidth > 850 : Math.abs(main.left-side.left)<2 && main.top < side.top;
         }));
       for (const t of ['Progress', 'Chat', 'Refer', 'Today']) {
         if (!(await click(clientNav.getByRole('button', { name:t, exact:true })))) { unvisited++; continue; }
@@ -236,17 +242,19 @@ async function measure(p) {
           const layout = p.locator(t === 'Progress' ? '[data-client-progress-layout]' : '[data-client-refer-layout]');
           await assertClient(t+' has adaptive columns',layout.evaluate(el=>{
             const cols = getComputedStyle(el).gridTemplateColumns.split(' ').length;
-            return cols === (window.innerWidth>=1024 ? 2 : 1) && (window.innerWidth<1024 || el.clientWidth>850);
+            return cols === (window.innerWidth>=1280 ? 2 : 1) && (window.innerWidth<1280 || el.clientWidth>850);
           }));
         }
         if(t==='Chat') await assertClient('Chat is wider on desktop',
-          p.locator('[data-client-chat-layout]').evaluate(el=>window.innerWidth<1024||el.clientWidth>800));
+          p.locator('[data-client-chat-layout]').evaluate(el=>window.innerWidth<1280||el.clientWidth>800));
       }
       if (vp.width >= 768) {
         const preview=p.getByRole('button',{name:'Phone frame',exact:true});
         await preview.click();
+        await assertClient('single profile photo editor in phone preview',photoInputs.count().then(n=>n===1));
         await assertClient('explicit phone preview stays narrow',todayLayout.evaluate(el=>el.clientWidth<450 && getComputedStyle(el).gridTemplateColumns.split(' ').length===1));
         await p.getByRole('button',{name:'Full width',exact:true}).click();
+        await assertClient('single photo editor after restoring full width',photoInputs.count().then(n=>n===1));
         await report('clientapp-full-width');
       }
     } else { console.log(`?? [${vn}] no client switch`); unvisited++; }

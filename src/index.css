@@ -308,3 +308,15 @@
   .pf-client-main .pf-client-support > * {margin-top:0;margin-bottom:0;}
 }
 @media (prefers-reduced-motion:reduce) {.pf-client-shell * {transition-duration:0s!important;}}
+
+/* Same desktop sidebar system for both roles; mobile retains the bottom bar. */
+@media screen {
+  .pf-client-nav-selected { background:#ffc809; color:#111827; background-image:linear-gradient(180deg,#ffe477,rgba(255,255,255,.08) 40%,rgba(194,134,0,.08)); box-shadow:inset 0 1px 0 rgba(255,255,255,.6); }
+  @media (min-width:768px) {
+    .pf-client-nav.pf-client-desktop-nav {isolation:isolate; overflow-x:hidden; overflow-y:auto; background-color:#111318; background-image:radial-gradient(ellipse at 115% 74%,rgba(255,196,0,.22),transparent 37%),linear-gradient(151deg,#15181d 0%,#0c0e12 62%,#18191d 100%);}
+    .pf-client-desktop-nav::before {content:''; position:absolute; pointer-events:none; z-index:-1; left:-60%; width:210%; height:38%; bottom:8%; transform:rotate(-30deg); border-radius:50%; background:linear-gradient(0deg,transparent 22%,rgba(255,195,0,.10) 40%,rgba(255,205,28,.55) 49%,rgba(255,205,28,.10) 51%,transparent 70%);box-shadow:0 8px 32px rgba(255,198,0,.08);}
+    .pf-client-desktop-nav .pf-client-nav-selected {background-color:#29261e; color:#fff; background-image:linear-gradient(110deg,rgba(255,205,32,.19),rgba(255,255,255,.035) 60%,rgba(255,205,32,.09));box-shadow:inset 0 0 0 1px rgba(255,202,20,.58),0 3px 16px rgba(255,194,0,.12);}
+    .pf-client-desktop-nav .pf-client-nav-selected svg {color:#ffc809;}
+  }
+  .pf-client-detail-panel details[open] > summary {background:#fff4cf;}
+}

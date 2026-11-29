@@ -282,9 +282,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         </button></div>
       </div>
 
-      <div className={mobileDetailOpen ? 'hidden md:block' : ''}>
-        <CoachDashboard clients={clients} joinedIds={joinedIds} cloudMode={cloudMode} onSelect={onSelectClient} onAccess={onUpdateClient ? id=>setModalState({clientId:id,mode:'invite'}) : undefined}/>
-      </div>
+
 
       {/* Empty Workspace State (brand-new coach with zero clients) */}
       {clients.length === 0 ? (
@@ -383,7 +381,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
               </div>
 
               {/* Compact Client Rows */}
-              <div className="divide-y divide-gray-100 md:max-h-[min(45dvh,480px)] md:overflow-y-auto">
+              <div className="divide-y divide-gray-100 md:max-h-[min(55dvh,560px)] md:overflow-y-auto">
                 {filteredClients.length === 0 ? (
                   <div className="py-10 px-4 text-center">
                     <p className="text-sm text-gray-500 mb-3">
@@ -516,12 +514,12 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                   )}
 
                   {/* Identity + Clean Action Group */}
-                  <div className="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-3 pb-3 border-b border-gray-100">
+                  <div className="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-2 pb-2 border-b border-gray-100">
                     <div className="flex items-start gap-3.5 min-w-0">
                       <ClientAvatar
                         name={activeSelection.name}
                         photoUrl={activeSelection.photoUrl}
-                        size="lg"
+                        size="md"
                       />
                       <div className="min-w-0 pt-0.5">
                         <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
@@ -609,8 +607,16 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Clean Profile Summary Row (Real Data Only, Zero Nested Cards) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 py-3 border-b border-gray-100">
+                  {/* Direct Workspace Navigation (Single Action Per Section) */}
+                  <div className="pt-2">
+                    <ClientWorkspaceNavigation
+                      variant="tiles"
+                      onSelect={(section) => onSelectClient(activeSelection.id, section)}
+                    />
+                  </div>
+                  <details key={activeSelection.id+'-summary'} className="mt-2">
+                    <summary className="w-fit min-h-[44px] sm:min-h-[36px] px-3 flex items-center gap-2 rounded-full border border-gray-200 bg-white cursor-pointer text-xs font-semibold text-gray-700"><span>Profile details</span><span aria-hidden="true" className="text-[#925B00]">⌄</span></summary>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 bg-[#F7F8FA] rounded-xl">
                     <div className="min-w-0">
                       <div className="flex items-center justify-between gap-2 mb-2">
                         <span className="text-xs font-medium text-gray-500">Weekly workouts</span>
@@ -686,14 +692,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                       </div>
                     </div>
                   </div>
-
-                  {/* Direct Workspace Navigation (Single Action Per Section) */}
-                  <div className="pt-3">
-                    <ClientWorkspaceNavigation
-                      variant="tiles"
-                      onSelect={(section) => onSelectClient(activeSelection.id, section)}
-                    />
-                  </div>
+                  </details>
                   <ClientOverview key={activeSelection.id} client={activeSelection} onSelect={section=>onSelectClient(activeSelection.id,section)} />
                 </div>
               )}
