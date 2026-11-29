@@ -696,13 +696,9 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
                     joinedIds={joinedIds}
                     cloudMode={Boolean(supabase && profile)}
                     managementActions={supabase ? <CoachAccounts compact /> : undefined}
+                    secondaryActions={supabase ? <ReferralsPanel clients={clients} /> : undefined}
                   />
-                  {(supabase) && (
-                    <div className="max-w-6xl mx-auto">
-                      <ReferralsPanel clients={clients} />
 
-                    </div>
-                  )}
                 </>
               )
             )}
