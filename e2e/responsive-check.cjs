@@ -87,6 +87,18 @@ async function measure(p) {
     };
     const click = async (loc) => { try { await loc.first().click({ timeout: 2500 }); return true; } catch { return false; } };
     await report('home');
+    const alerts = p.getByRole('region',{name:'Needs attention',exact:true});
+    if(await alerts.isVisible()){
+      const toggle = alerts.getByRole('button',{name:'Toggle needs attention'});
+      const collapsed = await toggle.getAttribute('aria-expanded') === 'false';
+      if(!collapsed) failures++;
+      await toggle.click();
+      if(await toggle.getAttribute('aria-expanded')!=='true') failures++;
+      await report('needs-attention-expanded');
+      await toggle.click();
+      if(await toggle.getAttribute('aria-expanded')!=='false') failures++;
+      console.log(`${collapsed?'ok':'XX'} [${vn}] compact attention opens and closes`);
+    }
     // Verify the approved premium theme without weakening existing layout checks.
     if (vp.width >= 768) {
       const sidebar = p.locator('[data-pf-premium-sidebar]');

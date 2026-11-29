@@ -24,7 +24,7 @@ export const ClientWorkspaceNavigation: React.FC<{
       data-client-workspace-navigation={variant}
       className={isDetail
         ? 'grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2 min-w-0 w-full'
-        : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5'}
+        : 'grid grid-cols-2 sm:grid-cols-3 2xl:grid-cols-6 gap-1.5'}
     >
       {CLIENT_WORKSPACE_SECTIONS.map(({ id, label, icon: Icon }) => {
         const active = isDetail && activeSection === id;
@@ -39,13 +39,13 @@ export const ClientWorkspaceNavigation: React.FC<{
             onClick={() => onSelect(id)}
             className={`pf-glass-button min-w-0 rounded-xl border flex items-center transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B45309] ${isDetail
               ? 'min-h-[48px] px-2 py-2.5 gap-2 justify-center text-center'
-              : 'min-h-[58px] px-3.5 py-2.5 gap-3 text-left'} ${active
+              : 'min-h-[44px] px-2 py-2 gap-1.5 justify-center text-center'} ${active
               ? 'bg-[#FFC809] border-[#FFC809] text-[#111827] shadow-sm'
               : 'bg-[#111827] border-[#111827] text-white hover:bg-[#293241] hover:border-[#293241] active:bg-[#0B1220]'}`}
           >
             <Icon aria-hidden="true" className={`w-4 h-4 shrink-0 ${active ? 'text-[#111827]' : 'text-[#FFC809]'}`} />
             <div className="min-w-0">
-              <div className={`font-semibold ${isDetail ? 'text-[13px] sm:text-sm leading-tight break-words' : 'text-sm truncate'} ${active ? 'text-[#111827]' : 'text-white'}`}>
+              <div className={`font-semibold ${isDetail ? 'text-[13px] sm:text-sm leading-tight break-words' : 'text-xs break-words'} ${active ? 'text-[#111827]' : 'text-white'}`}>
                 {label}
               </div>
             </div>

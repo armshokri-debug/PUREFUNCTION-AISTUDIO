@@ -58,7 +58,7 @@ export const ClientDetail: React.FC<{
 
   return (
     <div className="max-w-[1500px] mx-auto w-full min-w-0">
-      <div className="flex items-center gap-3 mb-5 no-print">
+      <div className="flex items-center gap-3 mb-3 no-print">
         <button onClick={onBack} aria-label="All clients" className="w-11 h-11 rounded-full bg-white border border-gray-200 flex items-center justify-center hover:bg-gray-50 cursor-pointer shrink-0">
           <ArrowLeft className="w-4 h-4" />
         </button>
@@ -72,7 +72,7 @@ export const ClientDetail: React.FC<{
         </div>
       </div>
 
-      <div className="min-w-0 mb-5 no-print">
+      <div className="min-w-0 mb-3 no-print">
         <ClientWorkspaceNavigation variant="detail" activeSection={section} onSelect={onSection} />
       </div>
 

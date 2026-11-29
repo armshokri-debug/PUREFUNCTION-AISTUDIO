@@ -52,6 +52,7 @@ interface ClientsViewProps {
   /** client ids that have an account (cloud only; undefined in demo mode) */
   joinedIds?: Set<string>;
   cloudMode?: boolean;
+  managementActions?: React.ReactNode;
 }
 
 type ClientStatusKind = 'active' | 'invited' | 'pending' | 'archived' | 'demo';
@@ -92,7 +93,8 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   onDeleteClient,
   onDeleteTestClient,
   joinedIds,
-  cloudMode=false
+  cloudMode=false,
+  managementActions
 }) => {
   const [modalState, setModalState] = useState<{
     clientId: string;
@@ -263,21 +265,21 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
       : 'Invite Link';
 
   return (
-    <div className="max-w-[1500px] mx-auto w-full min-w-0 space-y-4 sm:space-y-5">
+    <div className="max-w-[1500px] mx-auto w-full min-w-0 space-y-3 sm:space-y-4">
       {/* 1. Header Row — Page Title + Single Primary Action */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl sm:text-[32px] font-bold tracking-tight text-[#111827] leading-tight">
           Clients
         </h1>
 
-        <button
+        <div className="flex flex-wrap gap-2 items-center">{managementActions}<button
           type="button"
           onClick={() => setIsAddModalOpen(true)}
           className="pf-gold-action pf-glass-button min-h-[44px] inline-flex items-center justify-center gap-2 bg-[#111827] hover:bg-[#1F2937] text-white text-sm font-semibold px-4 py-2 rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
           <span>Add client</span>
-        </button>
+        </button></div>
       </div>
 
       <div className={mobileDetailOpen ? 'hidden md:block' : ''}>
@@ -313,7 +315,8 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
       ) : (
         <>
           {/* 3. Main Content Area — Compact Client List (Left) + Selected Client Details (Right) */}
-          <div className="grid grid-cols-1 md:grid-cols-[260px_minmax(0,1fr)] lg:grid-cols-[296px_minmax(0,1fr)] xl:grid-cols-[336px_minmax(0,1fr)] gap-4 lg:gap-6 items-start">
+          <div className="grid grid-cols-1 md:grid-cols-[260px_minmax(0,1fr)] lg:grid-cols-[296px_minmax(0,1fr)] xl:grid-cols-[286px_minmax(0,1fr)] gap-3 lg:gap-4 items-start">
+            <div className={`min-w-0 space-y-3 ${mobileDetailOpen ? 'hidden md:block' : ''}`}>
             {/* LEFT PANEL — COMPACT CLIENT LIST */}
             <section
               aria-label="Client list"
@@ -380,7 +383,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
               </div>
 
               {/* Compact Client Rows */}
-              <div className="divide-y divide-gray-100 md:max-h-[calc(100dvh-260px)] md:overflow-y-auto">
+              <div className="divide-y divide-gray-100 md:max-h-[min(45dvh,480px)] md:overflow-y-auto">
                 {filteredClients.length === 0 ? (
                   <div className="py-10 px-4 text-center">
                     <p className="text-sm text-gray-500 mb-3">
@@ -411,7 +414,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                         onClick={() => handleRowClick(client)}
                         onDoubleClick={() => onSelectClient(client.id, 'exercises')}
                         aria-current={isSelected ? 'true' : undefined}
-                        className={`w-full min-h-[68px] text-left px-3.5 py-3 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                        className={`w-full min-h-[54px] text-left px-3 py-2 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                           isSelected
                             ? 'pf-selected-client bg-[#FFF4CF]'
                             : 'bg-white hover:bg-[#F7F8FA]'
@@ -451,10 +454,12 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
               </div>
             </section>
 
+            <CoachDashboard part="attention" clients={clients} joinedIds={joinedIds} cloudMode={cloudMode} onSelect={onSelectClient} onAccess={onUpdateClient ? id=>setModalState({clientId:id,mode:'invite'}) : undefined}/>
+            </div>
             {/* RIGHT PANEL — SELECTED CLIENT DETAILS */}
             <section
               aria-label="Selected client details"
-              className={`min-w-0 flex-col bg-white rounded-2xl border border-gray-200/80 ${
+              className={`pf-client-detail-panel pf-surface min-w-0 flex-col bg-white rounded-2xl border border-gray-200/80 ${
                 mobileDetailOpen ? 'flex' : 'hidden md:flex'
               }`}
             >
@@ -467,7 +472,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                   </p>
                 </div>
               ) : (
-                <div className="p-4 sm:p-6 min-w-0">
+                <div className="p-3 sm:p-4 min-w-0">
                   {/* Mobile Back Navigation */}
                   <div className="md:hidden pb-3 mb-4 border-b border-gray-100 flex items-center justify-between">
                     <button
@@ -511,7 +516,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                   )}
 
                   {/* Identity + Clean Action Group */}
-                  <div className="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-4 pb-6 border-b border-gray-100">
+                  <div className="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-3 pb-3 border-b border-gray-100">
                     <div className="flex items-start gap-3.5 min-w-0">
                       <ClientAvatar
                         name={activeSelection.name}
@@ -605,7 +610,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                   </div>
 
                   {/* Clean Profile Summary Row (Real Data Only, Zero Nested Cards) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 py-5 border-b border-gray-100">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 py-3 border-b border-gray-100">
                     <div className="min-w-0">
                       <div className="flex items-center justify-between gap-2 mb-2">
                         <span className="text-xs font-medium text-gray-500">Weekly workouts</span>
@@ -683,7 +688,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                   </div>
 
                   {/* Direct Workspace Navigation (Single Action Per Section) */}
-                  <div className="pt-5">
+                  <div className="pt-3">
                     <ClientWorkspaceNavigation
                       variant="tiles"
                       onSelect={(section) => onSelectClient(activeSelection.id, section)}

@@ -636,7 +636,7 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
          ===================================================================== */}
       {role === 'coach' ? (
         <main className="pf-coach-main flex-1 min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-12">
-          <div className="px-4 sm:px-8 lg:px-12 py-6 sm:py-10">
+          <div className="px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
             {signOutWarning && (
               <div role="alert" className="mb-4 rounded-2xl border border-red-200 bg-red-50 p-4 flex flex-wrap items-center justify-between gap-3 text-sm text-red-800">
                 <span>Changes have not finished saving to the cloud. Signing out now could lose recent edits.</span>
@@ -680,11 +680,12 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
                     onEnsureSaved={profile ? store.flush : undefined}
                     joinedIds={joinedIds}
                     cloudMode={Boolean(supabase && profile)}
+                    managementActions={supabase ? <CoachAccounts compact /> : undefined}
                   />
                   {(supabase) && (
                     <div className="max-w-6xl mx-auto">
                       <ReferralsPanel clients={clients} />
-                      <CoachAccounts />
+
                     </div>
                   )}
                 </>

@@ -92,11 +92,14 @@ const today = iso(new Date());
   await C.waitForTimeout(800);
   // Dashboard uses the same authorized roster; pending account links open the invite sheet.
   const attention = C.getByRole('region', { name: 'Needs attention', exact: true });
+  ok(await attention.getByRole('button',{name:'Toggle needs attention'}).getAttribute('aria-expanded')==='false','attention starts collapsed and does not displace client workspace');
+  await attention.getByRole('button',{name:'Toggle needs attention'}).click();
   await attention.getByRole('button', { name: 'Ryan Lee: Account not activated', exact: true }).waitFor();
   ok(await attention.getByRole('button', { name: 'Ryan Lee: Initial assessment needed', exact: true }).isVisible(), 'coach dashboard shows initial assessment and activation needs');
   await attention.getByRole('button', { name: 'Ryan Lee: Account not activated', exact: true }).click();
   ok(await C.getByText('Not joined yet — send them a secure invitation below.').isVisible(), 'dashboard activation action opens the existing invitation sheet');
   await C.getByRole('button', { name: 'Close', exact: true }).last().click();
+  if(!await attention.getByRole('button', { name: 'Ryan Lee: Initial assessment needed', exact: true }).isVisible()) await attention.getByRole('button',{name:'Toggle needs attention'}).click();
   await attention.getByRole('button', { name: 'Ryan Lee: Initial assessment needed', exact: true }).click();
   ok(await C.locator('[data-client-section-tab="assessment"][aria-current="page"]').isVisible(), 'dashboard assessment action opens the selected client assessment');
   await C.getByRole('button', { name: 'All clients' }).click();
