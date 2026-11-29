@@ -61,16 +61,16 @@ export const ReferralsPanel: React.FC<{ clients: ClientProfile[] }> = ({ clients
   const referrers = Array.from(new Set(referrals.map((r) => r.referrerClientId)));
 
   return (
-    <section className="mt-6 bg-white rounded-2xl border border-gray-100 shadow-[0_2px_14px_rgba(0,0,0,0.04)]">
-      <button onClick={() => setOpen(!open)} className="w-full flex items-center justify-between p-4 sm:p-5 cursor-pointer">
+    <section className="pf-surface pf-reference-referrals bg-white rounded-2xl border border-gray-100 min-w-0">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="w-full min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 cursor-pointer">
         <span className="flex items-center gap-2 text-sm font-bold text-[#111827]">
-          <Gift className="w-4 h-4" /> Referrals
+          <Gift className="w-4 h-4 text-[#A16207] shrink-0" /> Referrals
           {fresh > 0 && <span className="bg-[#FFC809] text-[#111827] text-[11px] px-2 py-0.5 rounded-full">{fresh} new</span>}
         </span>
         <ChevronDown className={`w-4 h-4 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        <div className="px-4 sm:px-5 pb-5 space-y-4">
+        <div className="px-3 pb-3 space-y-2 break-words">
           {error && <p className="text-sm text-gray-500">{error}</p>}
           {!error && referrals.length === 0 && <p className="text-sm text-gray-500">No referrals yet.</p>}
           <p className="text-xs text-gray-500">
@@ -79,7 +79,7 @@ export const ReferralsPanel: React.FC<{ clients: ClientProfile[] }> = ({ clients
           </p>
           <ul className="divide-y divide-gray-100">
             {referrals.map((r) => (
-              <li key={r.id} className="py-3 flex flex-col sm:flex-row sm:items-center gap-2 sm:justify-between">
+              <li key={r.id} className="py-2 flex flex-col gap-1">
                 <div className="min-w-0 text-sm">
                   <div className="font-semibold text-[#111827]">
                     {r.name} <span className="font-normal text-gray-500">· {r.email}</span>
@@ -94,7 +94,7 @@ export const ReferralsPanel: React.FC<{ clients: ClientProfile[] }> = ({ clients
                   value={r.status}
                   onChange={(e) => change(r.id, e.target.value as ReferralStatus)}
                   aria-label={`Status for ${r.name}`}
-                  className="border border-gray-200 rounded-lg px-2.5 py-2 bg-white text-sm shrink-0"
+                  className="border border-gray-200 rounded-lg px-2.5 py-2 bg-white text-xs min-w-0 w-full"
                 >
                   {(Object.keys(STATUS_LABEL) as ReferralStatus[]).map((s) => (
                     <option key={s} value={s}>
@@ -114,7 +114,7 @@ export const ReferralsPanel: React.FC<{ clients: ClientProfile[] }> = ({ clients
                   redemptions.filter((r) => r.clientId === id)
                 );
                 return (
-                  <div key={id} className="flex items-center justify-between py-1.5 text-sm">
+                  <div key={id} className="flex flex-wrap items-center justify-between gap-1 py-1.5 text-xs break-words">
                     <span>{nameOf(id)}</span>
                     <span className="flex items-center gap-3 tabular-nums">
                       {formatMoney(avail)}
