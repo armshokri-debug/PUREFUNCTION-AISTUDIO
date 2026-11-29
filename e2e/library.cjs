@@ -7,6 +7,7 @@ const path = require('path');
 
 const root = process.argv[2];
 const shots = process.argv[3];
+if (shots) fs.mkdirSync(shots, { recursive: true });
 const PORT = 4194;
 const srv = http
   .createServer((q, r) => {
@@ -45,11 +46,25 @@ const ok = (c, m) => {
     await p.waitForTimeout(800); // catalog loads in the background
   };
   const names = (p) => p.locator('main h3').allTextContents();
+  const auditWorkspace = async (p, page, selector) => {
+    for (const [width,height] of [[1440,900],[1024,768],[768,1024],[390,844]]) {
+      await p.setViewportSize({width,height});
+      await p.waitForTimeout(150);
+      const metrics = await p.locator(selector).evaluateAll(nodes => {
+        const rects = nodes.map(n=>n.getBoundingClientRect()).filter(r=>r.width>0 && r.height>0);
+        return {count:rects.length, overflow:document.documentElement.scrollWidth-innerWidth, cardsWithinViewport:rects.every(r=>r.left>=-1 && r.right<=innerWidth+1), minWidth:Math.min(...rects.map(r=>r.width))};
+      });
+      ok(metrics.count>0 && metrics.overflow===0 && metrics.cardsWithinViewport && metrics.minWidth>100, page+' '+width+'px: cards within viewport, no page overflow ('+JSON.stringify(metrics)+')');
+      if (shots) await p.screenshot({path:path.join(shots,page+'-'+width+'.png'),animations:'disabled'});
+    }
+    await p.setViewportSize({width:1280,height:900});
+  };
 
   await run('desktop', { width: 1280, height: 900 }, async (p) => {
     await openLibrary(p);
     ok(await p.locator('.pf-library-hero img').evaluate(el => el.complete && el.naturalWidth >= 672), 'high-resolution local hero loaded');
     ok(await p.locator('.pf-exercise-card').count() > 0, 'visual exercise cards rendered');
+    await auditWorkspace(p,'library','.pf-exercise-card');
     const search = p.getByRole('searchbox', { name: 'Search exercises' });
     await search.fill('hip airplane');
     await p.waitForTimeout(200);
@@ -147,6 +162,7 @@ const ok = (c, m) => {
     await p.getByRole('button', { name: 'Programs' }).first().click();
     await p.getByRole('button', { name: 'Select template Independent template test' }).waitFor();
     ok(await p.getByRole('button', { name: 'Select template Independent template test' }).isVisible(), 'standalone template persists after reload');
+    await auditWorkspace(p,'programs','.pf-template-card');
   });
 
   await run('phone', { width: 390, height: 844 }, async (p) => {
