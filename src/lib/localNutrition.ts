@@ -130,12 +130,30 @@ export function analyzeLocalFood(description:string):{items:LocalEstimate[];ques
 export function searchLocalFoods(query:string):FoodRow[] {
   const q=normalize(query);
   if(q.length<2)return [];
-  const tokens=q.split(/\s+/).filter(Boolean);
+  const words=(s:string)=>normalize(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const tokens=words(q);
+  if(!tokens.length)return [];
   const alias=Object.prototype.hasOwnProperty.call(aliases,q)?aliases[q]:null;
-  return FOOD_CATALOG.map(row=>{
-    const n=normalize(row[1]), d=normalize(row[3]), slug=normalize(row[0]);
+  const candidates=FOOD_CATALOG.map(row=>{
+    const n=normalize(row[1]), slug=normalize(row[0]);
+    const nameWords=words(row[1]), allWords=words(row[1]+' '+row[3]);
+    const full=tokens.every(t=>allWords.includes(t));
+    const partial=tokens.every(t=>allWords.some(w=>w.startsWith(t)));
+    const nameMatch=tokens.every(t=>nameWords.includes(t));
     const riceVariant=q==='rice'&&['white-rice','white-rice-raw','brown-rice','brown-rice-raw'].includes(row[0]);
-    const score=row[0]===alias?100:n===q||slug===q?90:riceVariant?80:n.startsWith(q)?70:n.includes(q)?50:tokens.every(t=>d.includes(t))?30:0;
-    return {row,score};
-  }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||a.row[1].localeCompare(b.row[1])).slice(0,12).map(x=>x.row);
+    const score=row[0]===alias?120:n===q||slug===q?110:riceVariant?100:nameMatch?80:full?50:partial?10:0;
+    return {row,score:score>0?score+(row[0].startsWith('fdc-')?0:10):0,full:full||row[0]===alias};
+  });
+  const exact=candidates.some(x=>x.full);
+  return candidates.filter(x=>x.score>0&&(!exact||x.full)).sort((a,b)=>b.score-a.score||a.row[1].localeCompare(b.row[1])).slice(0,12).map(x=>x.row);
+}
+
+/** Short labels retain raw/cooked distinctions; exact description stays available in details. */
+export function foodDisplayName(row:FoodRow):string {
+  if(row[0]==='salmon')return 'Salmon (Raw)';
+  if(row[0]==='brown-rice')return 'Brown Rice (Cooked)';
+  const name=row[1];
+  const state=stateOf(row);
+  if(state==='unknown'||/\b(raw|cooked|dry|roasted|boiled|baked|fried|grilled|steamed|braised|broiled|simmered)\b/i.test(name))return name;
+  return name+' ('+(state==='raw'?'Raw / dry':'Cooked')+')';
 }
