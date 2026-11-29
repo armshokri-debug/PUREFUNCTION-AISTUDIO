@@ -615,7 +615,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                     />
                   </div>
                   <details key={activeSelection.id+'-summary'} className="mt-2">
-                    <summary className="w-fit min-h-[36px] px-3 flex items-center gap-2 rounded-full border border-gray-200 bg-white cursor-pointer text-xs font-semibold text-gray-700"><span>Profile details</span><span aria-hidden="true" className="text-[#925B00]">⌄</span></summary>
+                    <summary className="w-fit min-h-[44px] sm:min-h-[36px] px-3 flex items-center gap-2 rounded-full border border-gray-200 bg-white cursor-pointer text-xs font-semibold text-gray-700"><span>Profile details</span><span aria-hidden="true" className="text-[#925B00]">⌄</span></summary>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 bg-[#F7F8FA] rounded-xl">
                     <div className="min-w-0">
                       <div className="flex items-center justify-between gap-2 mb-2">
