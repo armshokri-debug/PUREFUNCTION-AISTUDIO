@@ -354,7 +354,7 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       if (!row) { row = { id: crypto.randomUUID(), client_id: x.p_client_id, idempotency_key: x.p_key }; db.food_entries.push(row); }
       Object.assign(row, { date: x.p_date, description: x.p_description, status: x.p_status });
       db.food_items = db.food_items.filter(i => i.entry_id !== row.id);
-      db.food_items.push(...x.p_items.map(i => ({ ...i, entry_id: row.id, client_id: row.client_id })));
+      db.food_items.push(...x.p_items.map(i => ({ ...i, id:crypto.randomUUID(), entry_id: row.id, client_id: row.client_id })));
       return json(route, 200, row.id);
     }
     // ---------------- REST ----------------
@@ -370,7 +370,7 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       if (method === 'GET') {
         let out = rows.filter((r) => canRead(prof, table, r) && matches(r, url.searchParams));
         // Emulate keyset pagination and the real PostgREST count/row cap on roster reads.
-        if (['clients','workouts'].includes(table) && url.searchParams.get('order')==='id.asc') {
+        if (['clients','workouts','food_entries','food_items'].includes(table) && url.searchParams.get('order')==='id.asc') {
           out = out.filter(r => !url.searchParams.get('id')?.startsWith('gt.') ||
             String(r.id) > url.searchParams.get('id').slice(3));
           out.sort((a,b) => String(a.id)<String(b.id)?-1:String(a.id)>String(b.id)?1:0);
