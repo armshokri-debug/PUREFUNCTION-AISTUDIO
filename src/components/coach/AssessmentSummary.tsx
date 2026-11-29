@@ -2,6 +2,8 @@ import React, { useMemo } from 'react';
 import { ClientProfile } from '../../types';
 import { SEVERITY_COLOR, Severity } from '../../lib/bodyModel';
 import { formatWeight } from '../../lib/units';
+import { assessmentReview } from '../../lib/coachDashboard';
+import { formatDate } from '../../lib/workouts';
 import {
   ClientFinding,
   clientFindings,
@@ -24,6 +26,7 @@ export const AssessmentSummary: React.FC<{ client: ClientProfile }> = ({ client 
   const latestDate = latestSnap?.date ?? client.posture?.measuredOn ?? 'Current baseline';
   const latestWeek = latestSnap?.week ?? client.currentWeek;
   const inBody = latestSnap?.inBody ?? client.inBody;
+  const review = assessmentReview(client);
 
   const findings = useMemo(() => clientFindings(client), [client]);
   const topFindings = useMemo(
@@ -51,8 +54,7 @@ export const AssessmentSummary: React.FC<{ client: ClientProfile }> = ({ client 
           <h2 className="text-lg font-bold text-[#111827]">Assessment summary</h2>
           <p className="text-xs text-gray-500">
             Latest: <span className="font-semibold text-[#111827]">{latestDate}</span> · Week{' '}
-            {latestWeek} · Next re-check in{' '}
-            <span className="font-semibold text-[#111827]">{client.nextAssessmentDays} days</span>
+            {latestWeek} · <span className="font-semibold text-[#111827]">{review.label}{review.date ? ' · '+formatDate(review.date) : ''}</span>
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">

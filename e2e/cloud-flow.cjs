@@ -90,6 +90,17 @@ const today = iso(new Date());
   ok(await C.getByText('Not joined yet — send them a secure invitation below.').isVisible(), 'after adding a client the invite sheet opens (no jump to Assessment)');
   await C.getByRole('button', { name: 'Close', exact: true }).last().click();
   await C.waitForTimeout(800);
+  // Dashboard uses the same authorized roster; pending account links open the invite sheet.
+  const attention = C.getByRole('region', { name: 'Needs attention', exact: true });
+  await attention.getByRole('button', { name: 'Ryan Lee: Account not activated', exact: true }).waitFor();
+  ok(await attention.getByRole('button', { name: 'Ryan Lee: Initial assessment needed', exact: true }).isVisible(), 'coach dashboard shows initial assessment and activation needs');
+  await attention.getByRole('button', { name: 'Ryan Lee: Account not activated', exact: true }).click();
+  ok(await C.getByText('Not joined yet — send them a secure invitation below.').isVisible(), 'dashboard activation action opens the existing invitation sheet');
+  await C.getByRole('button', { name: 'Close', exact: true }).last().click();
+  await attention.getByRole('button', { name: 'Ryan Lee: Initial assessment needed', exact: true }).click();
+  ok(await C.locator('[data-client-section-tab="assessment"][aria-current="page"]').isVisible(), 'dashboard assessment action opens the selected client assessment');
+  await C.getByRole('button', { name: 'All clients' }).click();
+  await C.getByRole('region', { name: 'Needs attention', exact: true }).waitFor();
   // Edit Client and Send Invite are clearly separated actions
   ok(await C.getByRole('button', { name: 'Send Invite', exact: true }).isVisible(), 'unjoined never-invited client shows Send Invite');
   await C.getByRole('button', { name: 'Edit Client', exact: true }).click();
@@ -116,7 +127,7 @@ const today = iso(new Date());
   ok(mock.db.clients.find((c) => c.id === ryanRow.id).data.emailReminders === false, 'coach can turn off morning emails for a client');
 
   // build a workout for today
-  await C.locator('main').getByText('Ryan Lee', { exact: true }).first().click();
+  await C.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
   await C.getByRole('heading', { name: 'Workout Builder' }).waitFor({ timeout: 5000 }).catch(() => {});
   ok(await C.getByRole('heading', { name: 'Workout Builder' }).isVisible(), 'clicking a client opens their workouts');
   await C.getByRole('button', { name: 'Create workout' }).click();
@@ -184,7 +195,7 @@ const today = iso(new Date());
   // Regression: returning to the client's program preserves the selected week.
   await C.getByRole('button', { name: 'Next week', exact: true }).click();
   await C.getByRole('button', { name: 'All clients' }).click();
-  await C.locator('main').getByText('Ryan Lee', { exact: true }).first().click();
+  await C.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
   ok(await C.getByRole('button', { name: 'This week' }).isVisible(), 'workout calendar retains selected future week when reopening client');
   await C.getByRole('button', { name: 'This week' }).click();
 
@@ -399,7 +410,7 @@ const today = iso(new Date());
 
   /* ---------------- private assessment video for Ryan ---------------- */
   await C.getByRole('button', { name: 'Clients' }).first().click();
-  await C.locator('main').getByText('Ryan Lee', { exact: true }).first().click();
+  await C.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Assessment', exact: true }).click();
   await C.getByRole('button', { name: /^(Start assessment|New assessment)$/ }).click();
   await C.getByRole('button', { name: 'Confirm & next' }).click();
@@ -600,7 +611,7 @@ const today = iso(new Date());
   const caseyRow = mock.db.clients.find((c) => c.email === 'casey.pri@example.invalid');
   ok(!!caseyRow, 'pri: created second synthetic client for isolation check');
 
-  await C.locator('main').getByText('Casey Pri', { exact: true }).first().click();
+  await C.locator('section[aria-label="Client list"]').getByText('Casey Pri', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Assessment', exact: true }).click();
   await C.getByRole('button', { name: /^(Start assessment|New assessment)$/ }).click();
   await C.getByRole('button', { name: /2\. PRI Tests/ }).click();
@@ -661,7 +672,7 @@ const today = iso(new Date());
 
   await C.reload();
   await goToClientsList();
-  await C.locator('main').getByText('Ryan Lee', { exact: true }).first().click();
+  await C.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Assessment', exact: true }).click();
   await C.getByRole('button', { name: /^(Start assessment|New assessment)$/ }).click();
   await C.getByRole('button', { name: /2\. PRI Tests/ }).click();
@@ -674,14 +685,14 @@ const today = iso(new Date());
 
   // Client switching isolation
   await goToClientsList();
-  await C.locator('main').getByText('Casey Pri', { exact: true }).first().click();
+  await C.locator('section[aria-label="Client list"]').getByText('Casey Pri', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Assessment', exact: true }).click();
   await C.getByRole('button', { name: /^(Start assessment|New assessment)$/ }).click();
   await C.getByRole('button', { name: /2\. PRI Tests/ }).click();
   ok((await C.getByLabel('Adduction Drop Test (ADT) Assessment notes').inputValue()) === 'Casey baseline note\nLine two', 'pri: switching clients shows Casey own notes without Ryan notes');
 
   await goToClientsList();
-  await C.locator('main').getByText('Ryan Lee', { exact: true }).first().click();
+  await C.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Assessment', exact: true }).click();
   await C.getByRole('button', { name: /^(Start assessment|New assessment)$/ }).click();
   await C.getByRole('button', { name: /2\. PRI Tests/ }).click();
@@ -723,7 +734,7 @@ const today = iso(new Date());
   // Reload and confirm multiline notes persist
   await C.reload();
   await goToClientsList();
-  await C.locator('main').getByText('Ryan Lee', { exact: true }).first().click();
+  await C.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Assessment', exact: true }).click();
   await C.getByRole('button', { name: /^(Start assessment|New assessment)$/ }).click();
   await C.getByRole('button', { name: /2\. PRI Tests/ }).click();
@@ -738,7 +749,7 @@ const today = iso(new Date());
   await C.waitForTimeout(1200);
   await C.reload();
   await goToClientsList();
-  await C.locator('main').getByText('Ryan Lee', { exact: true }).first().click();
+  await C.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Assessment', exact: true }).click();
   await C.getByRole('button', { name: /^(Start assessment|New assessment)$/ }).click();
   await C.getByRole('button', { name: /2\. PRI Tests/ }).click();
@@ -858,7 +869,7 @@ const today = iso(new Date());
 
   // A stale coach editor must fail closed instead of replacing newer results.
   await goToClientsList();
-  await C.locator('main').getByText('Ryan Lee', { exact: true }).first().click();
+  await C.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Exercises', exact: true }).click();
   const serverWorkout = mock.db.workouts.find(x => x.id === w.id);
   const protectedReps = serverWorkout.data.blocks[0].reps;

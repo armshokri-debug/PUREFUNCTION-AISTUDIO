@@ -20,7 +20,7 @@ async function check(label, p) {
 async function openBuilder(page) {
   const heading = page.getByRole('heading', { name: 'Workout Builder' });
   if (await heading.isVisible()) return; // persisted client workspace after Refresh
-  await page.locator('main').getByText('Alex Carter', { exact: true }).first().click();
+  await page.locator('section[aria-label="Client list"]').getByText('Alex Carter', { exact: true }).first().click();
   if (!(await heading.isVisible())) {
     // At mobile widths the roster opens a client detail sheet first.
     await page.locator('section[aria-label="Selected client details"]')

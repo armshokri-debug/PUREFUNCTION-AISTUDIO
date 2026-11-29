@@ -15,6 +15,8 @@ import { ClientWorkspaceNavigation } from './ClientWorkspaceNavigation';
 import { ClientDeleteModal, type DeleteClientOutcome } from './ClientDeleteModal';
 import { ClientProfile, ClientSection } from '../../types';
 import { ClientAvatar } from '../VisualAssets';
+import { CoachDashboard } from './CoachDashboard';
+import { assessmentReview } from '../../lib/coachDashboard';
 import {
   duplicateClientEmailMessage,
   findDuplicateClientByEmail,
@@ -48,6 +50,7 @@ interface ClientsViewProps {
   ) => Promise<DeleteClientOutcome | string | null | void> | DeleteClientOutcome | string | null | void;
   /** client ids that have an account (cloud only; undefined in demo mode) */
   joinedIds?: Set<string>;
+  cloudMode?: boolean;
 }
 
 type ClientStatusKind = 'active' | 'invited' | 'pending' | 'archived' | 'demo';
@@ -87,7 +90,8 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   onCreateTestClient,
   onDeleteClient,
   onDeleteTestClient,
-  joinedIds
+  joinedIds,
+  cloudMode=false
 }) => {
   const [modalState, setModalState] = useState<{
     clientId: string;
@@ -236,12 +240,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
     return { ok: true };
   };
 
-  // Real metrics across active clients
-  const activeCount = activeClients.length;
-  const assessmentsDueCount = activeClients.filter((c) => c.nextAssessmentDays <= 5).length;
-  const weekDone = activeClients.reduce((a, c) => a + c.adherenceCompleted, 0);
-  const weekTotal = activeClients.reduce((a, c) => a + c.adherenceTotal, 0);
-
+  const selectedReview = activeSelection ? assessmentReview(activeSelection) : null;
   const selectedStatus = activeSelection ? getClientStatus(activeSelection, joinedIds) : null;
   const selectedSnapshot = useMemo(
     () => (activeSelection ? getClientSnapshotStats(activeSelection) : null),
@@ -280,37 +279,9 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         </button>
       </div>
 
-      {/* 2. Light Summary Row — 3 Core Metrics */}
-      <section
-        aria-label="Clients summary"
-        className={`grid grid-cols-3 gap-2.5 sm:gap-4 ${
-          mobileDetailOpen ? 'hidden md:grid' : 'grid'
-        }`}
-      >
-        <div className="bg-white rounded-2xl px-3.5 py-3.5 sm:px-5 sm:py-4 border border-gray-200/80 min-w-0 flex flex-col justify-between">
-          <div className="text-xs font-medium text-gray-500 mb-1.5 truncate">Active clients</div>
-          <div className="text-2xl sm:text-[30px] font-bold text-[#F5B800] leading-none tabular-nums">
-            {activeCount}
-          </div>
-        </div>
-
-        <div className="bg-white rounded-2xl px-3.5 py-3.5 sm:px-5 sm:py-4 border border-gray-200/80 min-w-0 flex flex-col justify-between">
-          <div className="text-xs font-medium text-gray-500 mb-1.5 truncate">Assessments due</div>
-          <div className="text-2xl sm:text-[30px] font-bold text-[#111827] leading-none tabular-nums">
-            {assessmentsDueCount}
-          </div>
-        </div>
-
-        <div className="bg-white rounded-2xl px-3.5 py-3.5 sm:px-5 sm:py-4 border border-gray-200/80 min-w-0 flex flex-col justify-between">
-          <div className="text-xs font-medium text-gray-500 mb-1.5 truncate">
-            Workouts this week
-          </div>
-          <div className="text-2xl sm:text-[30px] font-bold text-[#111827] leading-none tabular-nums">
-            {weekDone}
-            <span className="text-sm sm:text-base text-gray-400 font-semibold">/{weekTotal}</span>
-          </div>
-        </div>
-      </section>
+      <div className={mobileDetailOpen ? 'hidden md:block' : ''}>
+        <CoachDashboard clients={clients} joinedIds={joinedIds} cloudMode={cloudMode} onSelect={onSelectClient} onAccess={onUpdateClient ? id=>setModalState({clientId:id,mode:'invite'}) : undefined}/>
+      </div>
 
       {/* Empty Workspace State (brand-new coach with zero clients) */}
       {clients.length === 0 ? (
@@ -668,18 +639,16 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                     </div>
 
                     <div className="min-w-0">
-                      <span className="text-xs font-medium text-gray-500">Next assessment</span>
+                      <span className="text-xs font-medium text-gray-500">Suggested assessment</span>
                       <div className="text-sm font-semibold text-[#111827] mt-1.5 tabular-nums">
                         <span
                           className={
-                            activeSelection.nextAssessmentDays <= 5
+                            selectedReview?.due
                               ? 'text-[#B45309]'
                               : 'text-[#111827]'
                           }
                         >
-                          {activeSelection.nextAssessmentDays <= 0
-                            ? 'Due now'
-                            : `In ${activeSelection.nextAssessmentDays} days`}
+                          {selectedReview?.label}{selectedReview?.date ? ` · ${formatDate(selectedReview.date)}` : ''}
                         </span>
                       </div>
                       <div className="text-xs text-gray-500 mt-1 truncate tabular-nums">

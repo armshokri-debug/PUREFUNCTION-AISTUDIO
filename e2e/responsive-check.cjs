@@ -153,7 +153,7 @@ async function measure(p) {
       await p.getByRole('button',{name:'All clients',exact:true}).click();
     }
     // open first client
-    const row = p.locator('main').getByText('Alex Carter', { exact: true });
+    const row = p.locator('section[aria-label="Client list"]').getByText('Alex Carter', { exact: true });
     if (!(await click(row))) { console.log(`?? [${vn}] no client row`); unvisited++; }
     await report('client');
     if (vp.width < 768) {
