@@ -611,7 +611,7 @@ const today = iso(new Date());
   const caseyRow = mock.db.clients.find((c) => c.email === 'casey.pri@example.invalid');
   ok(!!caseyRow, 'pri: created second synthetic client for isolation check');
 
-  await C.locator('main').getByText('Casey Pri', { exact: true }).first().click();
+  await C.locator('section[aria-label="Client list"]').getByText('Casey Pri', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Assessment', exact: true }).click();
   await C.getByRole('button', { name: /^(Start assessment|New assessment)$/ }).click();
   await C.getByRole('button', { name: /2\. PRI Tests/ }).click();
@@ -685,7 +685,7 @@ const today = iso(new Date());
 
   // Client switching isolation
   await goToClientsList();
-  await C.locator('main').getByText('Casey Pri', { exact: true }).first().click();
+  await C.locator('section[aria-label="Client list"]').getByText('Casey Pri', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Assessment', exact: true }).click();
   await C.getByRole('button', { name: /^(Start assessment|New assessment)$/ }).click();
   await C.getByRole('button', { name: /2\. PRI Tests/ }).click();
