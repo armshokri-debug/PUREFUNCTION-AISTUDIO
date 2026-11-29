@@ -1,81 +1,57 @@
 import React, { useMemo } from 'react';
-import { ArrowUpRight, CalendarDays, ClipboardCheck, Dumbbell, TrendingUp, Utensils } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import type { ClientProfile, ClientSection } from '../../types';
-import { loggedExercises, strengthSeries, linearTrend } from '../../lib/trends';
+import { CLIENT_WORKSPACE_SECTIONS } from './ClientWorkspaceNavigation';
+import { loggedExercises, strengthSeries } from '../../lib/trends';
 import { addDays, startOfWeek, todayISO, formatDate, parseISODate } from '../../lib/workouts';
-import { roundLb, formatWeight } from '../../lib/units';
+import { formatWeight } from '../../lib/units';
 import { assessmentReview } from '../../lib/coachDashboard';
-import { LineChart } from '../LineChart';
-import { FoodDiary } from '../FoodDiary';
+import { useSecureNotes } from '../../cloud/secureNotes';
 
-/** Read-only client overview. All values derive from the current client's records.
- * No generated health scores, trends, media, or assumed nutritional consumption.
- */
+/** Compact read-only previews. Keep each existing section's action and permission
+ * boundary. Private notes are read only from the existing coach-scoped hook. */
 export function ClientOverview({client,onSelect}:{client:ClientProfile;onSelect:(s:ClientSection)=>void}){
   const today=todayISO();
   const start=startOfWeek(today);
   const history=useMemo(()=>({...client,workouts:(client.workouts??[]).filter(w=>w.date<=today)}),[client,today]);
-  const lifts=useMemo(()=>loggedExercises(history).slice(0,3).map(l=>({...l,points:strengthSeries(history,l.id).e1rm.filter(p=>Number.isFinite(p.value)&&p.value>0)})).filter(l=>l.points.length).sort((a,b)=>b.points.at(-1)!.date.localeCompare(a.points.at(-1)!.date)||b.points.length-a.points.length),[history]);
-  const lift=lifts[0];
-  const points=(lift?.points??[]).map(p=>({...p,value:roundLb(p.value)}));
-  const latest=points.at(-1);
-  const trend=linearTrend(points);
-  const change=trend&&points[0].value>0?trend.total/points[0].value*100:null;
-  const assessments=[...(client.assessments??[])].filter(a=>a.date<=today).sort((a,b)=>a.date.localeCompare(b.date));
-  const assessment=assessments.at(-1);
+  const lift=useMemo(()=>{
+    for(const exercise of loggedExercises(history).slice(0,3)){
+      const latest=strengthSeries(history,exercise.id).e1rm.filter(p=>Number.isFinite(p.value)&&p.value>0).at(-1);
+      if(latest)return {name:exercise.name,value:latest.value,date:latest.date};
+    }
+    return null;
+  },[history]);
+  const assessments=(client.assessments??[]).filter(a=>a.date<=today);
   const review=assessmentReview(client,today);
-  const n=client.nutrition;
-  const target=typeof n?.calories==='number'&&n.calories>0&&Number.isFinite(n.calories)?n.calories:null;
-  const macros=[['Protein',n?.protein],['Carbs',n?.carbs],['Fat',n?.fat]] as const;
-  const macroTotal=macros.reduce((total,[,v])=>total+(typeof v==='number'&&v>0&&Number.isFinite(v)?v:0),0);
-  const days=Array.from({length:7},(_,i)=>addDays(start,i));
-  const week=days.map(date=>({date,workout:(client.workouts??[]).find(w=>w.date===date)}));
-  const open=(section:ClientSection,label:string)=><button type="button" aria-label={label} onClick={()=>onSelect(section)} className="min-h-[44px] inline-flex shrink-0 items-center gap-1 rounded-full px-3 text-xs font-semibold cursor-pointer bg-gray-100 text-[#111827] hover:bg-[#FFF4CF]">View <ArrowUpRight className="w-3.5 h-3.5"/></button>;
-  return <div className="pf-overview-grid grid grid-cols-1 gap-2.5 mt-3 min-w-0" data-pf-client-overview>
-    <section aria-label="Client performance preview" className="pf-surface pf-strength-preview p-3 sm:p-4 min-w-0">
-      <div className="flex items-center justify-between gap-2 mb-2">
-        <div className="flex items-center gap-2 min-w-0"><TrendingUp className="w-4 h-4 text-[#FFC809] shrink-0"/><h3 className="text-xs uppercase tracking-[.12em] font-semibold text-[#111827]">Performance trend</h3></div>
-        {open('progression','View client progression')}
-      </div>
-      <div className="grid grid-cols-1 gap-2 items-center">
-        <div className="min-w-0">
-          <p className="text-xl sm:text-2xl font-bold break-words">{lift?.name??'Strength'}</p>
-          <p className="text-gray-600 text-xs mt-1">Estimated 1RM · recorded sets</p>
-          {latest?<><p className="text-[#925B00] text-2xl sm:text-3xl font-bold tabular-nums mt-2">{latest.value} <span className="text-lg">lb</span></p>
-          <p className="text-gray-600 text-xs mt-1">{change===null?'One recorded measurement':`${change>=0?'+':''}${change.toFixed(1)}% since first measurement`}</p></>:<p className="text-gray-600 text-sm py-1">No logged strength measurements yet.</p>}
-        </div>
-        {points.length>1?<LineChart points={points} unit="lb" label={lift!.name+' overview'} theme="light" color="#B77900"/>:<div className="rounded-xl border border-gray-100 py-2 px-3 text-center text-gray-600 text-xs">{latest?'Trend appears after the next measured session.':'Log weighted sets to see your trend.'}</div>}
-      </div>
-      {lifts.length>1&&<div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3 border-t border-gray-100 pt-3">{lifts.slice(1,3).map(l=><div key={l.id} className="flex justify-between items-center gap-2 text-xs min-w-0"><span className="text-gray-600 truncate">{l.name}</span><span className="font-semibold text-[#111827] shrink-0">{formatWeight(l.points.at(-1)!.value)}</span></div>)}</div>}
-    </section>
-    <section className="pf-surface p-3 sm:p-4 min-w-0" aria-label="Client weekly workout preview">
-      <div className="flex items-center justify-between gap-2 mb-2"><h3 className="font-semibold text-sm flex items-center gap-2"><CalendarDays className="w-4 h-4 text-[#9A6500]"/>Workout plan</h3>{open('exercises','View client workout plan')}</div>
-      <div className="pf-preview-week grid grid-cols-4 gap-1.5">
-        {week.map(({date,workout})=><div key={date} className={`min-w-0 rounded-xl border px-1.5 py-2 text-center ${date===today?'bg-[#FFF4CF] border-[#E8B400]':'bg-[#F7F8FA] border-gray-100'}`}>
-          <div className="text-[11px] font-semibold">{parseISODate(date).toLocaleDateString('en-US',{weekday:'short'})} {parseISODate(date).getDate()}</div>
-          <div className="flex justify-center my-1"><Dumbbell className={`w-4 h-4 ${workout?'text-[#9A6500]':'text-gray-400'}`}/></div>
-          <p className="text-[11px] break-words font-medium leading-tight line-clamp-2">{workout?(workout.title||'Workout'):'Rest'}</p>
-          {workout&&<p className="text-[10px] mt-1 text-gray-600">{workout.blocks.length} exercises</p>}
-          {date===today&&<p className="text-[10px] font-semibold mt-1 text-[#854D0E]">Today</p>}
-        </div>)}
-      </div>
-    </section>
-    <div className="contents">
-      <section className="pf-surface p-3 sm:p-4 min-w-0" aria-label="Client assessment preview">
-        <div className="flex items-center justify-between gap-1"><h3 className="font-semibold text-sm flex items-center gap-2"><ClipboardCheck className="w-4 h-4 text-[#9A6500]"/>Assessment snapshot</h3>{open('assessment','View client assessment')}</div>
-        <p className="text-2xl font-bold mt-2 tabular-nums">{assessments.length}<span className="text-xs font-medium text-gray-600 ml-1"> completed</span></p>
-        <p className="text-xs text-gray-600 mt-1">{assessment?'Latest · '+formatDate(assessment.date):'No completed assessment'}</p>
-        <p className="text-xs mt-2 font-semibold text-[#92400E]">{review.label}{review.date?' · '+formatDate(review.date):''}</p>
-      </section>
-      <section className="pf-surface p-3 sm:p-4 min-w-0" aria-label="Client nutrition targets preview">
-        <div className="flex items-center justify-between gap-1"><h3 className="font-semibold text-sm flex items-center gap-2"><Utensils className="w-4 h-4 text-[#9A6500]"/>Nutrition targets</h3>{open('nutrition','View client nutrition')}</div>
-        <div className="mt-2 flex items-center gap-3 min-w-0">
-          <div className="w-[82px] h-[82px] rounded-full border-[6px] border-[#F3D475] bg-[#FFFDF4] flex flex-col items-center justify-center shrink-0"><span className="text-lg font-bold tabular-nums">{target??'—'}</span><span className="text-[10px] text-gray-600">kcal target</span></div>
-          <div className="flex-1 min-w-0 space-y-2">{macros.map(([label,v])=><div key={label}><div className="flex justify-between gap-1 text-xs"><span>{label}</span><span className="font-semibold">{typeof v==='number'&&Number.isFinite(v)&&v>0?v+' g':'—'}</span></div><div className="h-1 rounded-full bg-gray-100 mt-1"><div className="h-full rounded-full bg-[#FFC809]" style={{width:`${typeof v==='number'&&v>0&&Number.isFinite(v)&&macroTotal>0?v/macroTotal*100:0}%`}}/></div></div>)}</div>
-        </div>
-        <p className="text-[11px] text-gray-600 mt-2">Prescribed daily targets · bars show relative target grams, not consumption.</p>
-      </section>
-    </div>
-    <div className="pf-overview-food min-w-0"><FoodDiary key={client.id} clientId={client.id} readOnly compact preview /></div>
+  const {notes,ready,error}=useSecureNotes(client);
+  const latestNote=[...notes].sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||b.date.localeCompare(a.date))[0];
+  const goals=client.goals??[];
+  const target=client.nutrition;
+  const valid=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>0;
+  const days=Array.from({length:7},(_,i)=>{
+    const date=addDays(start,i);
+    const workout=(client.workouts??[]).find(w=>w.date===date);
+    return {date,workout};
+  });
+  const done=days.filter(d=>d.workout?.status==='completed').length;
+  const scheduled=days.filter(d=>d.workout).length;
+  const order:ClientSection[]=['exercises','goals','assessment','notes','progression','nutrition'];
+  const descriptions:Record<ClientSection,React.ReactNode>={
+    exercises:<><p className="pf-card-stat">{done}/{scheduled} <span>this week</span></p><div className="pf-mini-week" aria-label="Weekly workout schedule">{days.map(({date,workout})=><span key={date} data-today={date===today} data-planned={!!workout} data-done={workout?.status==='completed'} title={formatDate(date)+' · '+(workout?(workout.status==='completed'?'Completed':workout.title||'Workout'):'Rest day')}><span>{parseISODate(date).toLocaleDateString('en-US',{weekday:'narrow'})}</span><i aria-hidden="true"/></span>)}</div></>,
+    goals:<><p className="pf-card-stat">{goals.length} <span>{goals.length===1?'goal':'goals'}</span></p><p className="pf-card-detail">{goals[0]?.label??'No goals set'}</p></>,
+    assessment:<><p className="pf-card-stat">{assessments.length} <span>completed</span></p><p className="pf-card-detail">{review.label}{review.date?' · '+formatDate(review.date):''}</p></>,
+    notes:<>{error?<p className="pf-card-detail">Notes unavailable</p>:!ready?<p className="pf-card-detail">Loading notes…</p>:latestNote?<><p className="pf-card-detail">{latestNote.text}</p><p className="pf-card-meta">{formatDate(latestNote.date)} · {latestNote.shared?'Shared':'Private'}</p></>:<p className="pf-card-detail">No notes yet</p>}</>,
+    progression:<>{lift?<><p className="pf-card-stat">{formatWeight(lift.value)} <span>est. 1RM</span></p><p className="pf-card-detail">{lift.name}</p></>:<p className="pf-card-detail">No strength measurements</p>}</>,
+    nutrition:<><p className="pf-card-stat">{valid(target?.calories)?target.calories:'—'} <span>kcal target</span></p><p className="pf-card-detail">P {valid(target?.protein)?target.protein+'g':'—'} · C {valid(target?.carbs)?target.carbs+'g':'—'} · F {valid(target?.fat)?target.fat+'g':'—'}</p></>
+  };
+  return <div className="pf-six-cards mt-2 min-w-0" data-pf-client-overview>
+    {order.map(id=>{
+      const section=CLIENT_WORKSPACE_SECTIONS.find(s=>s.id===id)!;
+      const Icon=section.icon;
+      return <button key={id} type="button" data-pf-preview-section={id} aria-label={'Open '+section.label+' preview'} onClick={()=>onSelect(id)} className="pf-section-preview min-w-0 text-left cursor-pointer">
+        <span className="pf-preview-heading"><Icon className="w-4 h-4 shrink-0" aria-hidden="true"/><span className="min-w-0">{section.label}</span><ArrowUpRight className="w-3.5 h-3.5 ml-auto shrink-0" aria-hidden="true"/></span>
+        <span className="pf-preview-body">{descriptions[id]}</span>
+      </button>;
+    })}
   </div>;
 }
