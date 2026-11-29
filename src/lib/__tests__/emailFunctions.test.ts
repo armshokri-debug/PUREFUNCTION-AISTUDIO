@@ -133,7 +133,8 @@ describe('Shared email-core (_shared/email-core.ts)', () => {
     expect(netErr).toEqual({
       ok: false,
       status: 502,
-      error: 'Email service could not be reached. Try again.'
+      deliveryUnknown: true,
+      error: 'Email delivery could not be confirmed. Check your inbox before requesting another email.'
     });
   });
 });
@@ -245,6 +246,15 @@ describe('Route 1: send-invite (client invitation)', () => {
       deps
     );
     expect(retryAfterCooldown.status).toBe(200);
+  });
+  it('preserves a new invitation account when provider acceptance is unknown', async () => {
+    const deps = baseDeps();
+    deps.sendEmail.mockResolvedValueOnce({ok:false,status:502,deliveryUnknown:true,error:'Unknown delivery'});
+    const res=await handleSendInvite(postJson('https://fn.local/send-invite',{clientId:'client-1'},{Authorization:'Bearer coach-jwt'}),deps);
+    expect(res.status).toBe(502);
+    expect(deps.deleteNewUser).not.toHaveBeenCalled();
+    const retry=await handleSendInvite(postJson('https://fn.local/send-invite',{clientId:'client-1'},{Authorization:'Bearer coach-jwt'}),deps);
+    expect(retry.status).toBe(429);
   });
   it('resends to an unconfirmed account using magiclink and never creates or deletes another user', async () => {
     const deps = baseDeps();
@@ -392,6 +402,14 @@ describe('Route 2: sign-up (registration & email verification)', () => {
     expect(logged).not.toContain('signup-tok-1');
   });
 
+  it('keeps registration intact when delivery outcome is unknown', async () => {
+    const deps=baseDeps();
+    deps.sendEmail.mockResolvedValueOnce({ok:false,status:502,deliveryUnknown:true,error:'Unknown delivery'});
+    const response=await handleSignUp(postJson('https://fn.local/sign-up',{email:'invited@example.invalid',password:'Password123!'}),deps);
+    expect(response.status).toBe(200);
+    expect(deps.deleteUser).not.toHaveBeenCalled();
+    expect(deps.logWarn.mock.calls[0][0]).toContain('delivery_unknown');
+  });
   it('routes existing accounts to resend and enforces fail-closed rate limit via reserve_signup_verification', async () => {
     const deps = baseDeps();
     deps.isExistingSignupAccount.mockResolvedValueOnce({ data: true, error: null });
@@ -598,6 +616,11 @@ describe('Route 4: daily-reminders (cron auth, timezone, dedup, pause gate)', ()
     });
     expect(sendEmail).not.toHaveBeenCalled();
 
+    for(const value of [undefined,'','typo']) {
+      const r=await handleDailyReminders(postJson('https://fn.local/daily-reminders',{}, {'x-cron-secret':'valid-cron-secret'}),{...deps,remindersEnabled:value});
+      expect((await r.json()).paused).toBe(true);
+    }
+    expect(sendEmail).not.toHaveBeenCalled();
     // Dry-run (?dry=1) still previews eligible clients without sending emails
     const dryRes = await handleDailyReminders(
       postJson('https://fn.local/daily-reminders?dry=1', {}, { 'x-cron-secret': 'valid-cron-secret' }),
@@ -631,6 +654,7 @@ describe('Route 4: daily-reminders (cron auth, timezone, dedup, pause gate)', ()
       {
         appUrl: APP_URL,
         coachTimezone: 'Asia/Tehran',
+        remindersEnabled: 'true',
         now: () => new Date('2026-11-20T11:00:00Z'),
         verifyCronSecret: async () => ({ ok: true, error: null }),
         getWorkoutsForDate: async (date) => {
@@ -667,7 +691,7 @@ describe('Route 4: daily-reminders (cron auth, timezone, dedup, pause gate)', ()
       }
     );
 
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(502);
     const body = await res.json();
     expect(body.results).toEqual([
       { client: 'no-acct', status: 'skip: no account' },
@@ -675,9 +699,9 @@ describe('Route 4: daily-reminders (cron auth, timezone, dedup, pause gate)', ()
       { client: 'empty-1', status: 'skip: empty' },
       { client: 'c3', status: 'skip: off' },
       { client: 'c4', status: 'skip: invalid email' },
-      { client: 'c1', status: 'sent' },
+      { client: 'c1', status: 'accepted' },
       { client: 'c1', status: 'skip: duplicate' },
-      { client: 'c2', status: 'error: temporary bounce' }
+      { client: 'c2', status: 'error: provider_rejected' }
     ]);
 
     expect(sendEmail).toHaveBeenCalledTimes(2);

@@ -1,4 +1,4 @@
-import { cors, isValidEmail, json, layout, type SendEmailOptions, type SendResult } from '../_shared/email-core.ts';
+import { classifyMailFailure, cors, isValidEmail, json, layout, type SendEmailOptions, type SendResult } from '../_shared/email-core.ts';
 
 export const DEFAULT_COACH_TIMEZONE = 'America/New_York';
 
@@ -64,7 +64,7 @@ export async function handleDailyReminders(req: Request, deps: DailyRemindersDep
 
   // Optional kill-switch so the owner can pause live daily reminders via secret
   // without editing pg_cron SQL, while keeping ?dry=1 available for previews.
-  const paused = deps.remindersEnabled?.trim().toLowerCase() === 'false';
+  const paused = deps.remindersEnabled?.trim().toLowerCase() !== 'true';
   if (paused && !dry) {
     return json(200, { today, timezone, paused: true, results: [] });
   }
@@ -79,6 +79,7 @@ export async function handleDailyReminders(req: Request, deps: DailyRemindersDep
     (joinedRes.data ?? []).map((p) => p.client_id).filter((id): id is string => Boolean(id))
   );
   const processedClients = new Set<string>();
+  let failures = 0;
   const results: { client: string; status: string }[] = [];
 
   for (const w of workoutsRes.data ?? []) {
@@ -100,8 +101,13 @@ export async function handleDailyReminders(req: Request, deps: DailyRemindersDep
       continue;
     }
 
-    const clientRes = await deps.getClientById(w.client_id);
-    const c = clientRes.error ? null : clientRes.data;
+    const clientRes = await deps.getClientById(w.client_id).catch(() => ({ data: null, error: true }));
+    if (clientRes.error) {
+      failures++;
+      results.push({ client: w.client_id, status: 'error: client_lookup_failed' });
+      continue;
+    }
+    const c = clientRes.data;
     const clientEmail = String(c?.email ?? '').trim().toLowerCase();
     if (!c || c.data?.emailReminders === false || !clientEmail) {
       results.push({ client: w.client_id, status: 'skip: off' });
@@ -130,9 +136,11 @@ export async function handleDailyReminders(req: Request, deps: DailyRemindersDep
       ),
       // 24h provider-side deduplication prevents duplicate reminders if cron retries on the same day.
       { idempotencyKey: `daily-reminder:${today}:${w.client_id}` }
-    );
-    results.push({ client: w.client_id, status: r.ok ? 'sent' : `error: ${r.error}` });
+    ).catch((): SendResult => ({ ok: false, status: 502, deliveryUnknown: true, error: 'Email delivery could not be confirmed.' }));
+    if (!r.ok) failures++;
+    results.push({ client: w.client_id, status: r.ok ? 'accepted' : `error: ${classifyMailFailure(r)}` });
   }
 
-  return json(200, { today, timezone, ...(dry ? { dry: true } : {}), results });
+  if (failures) (deps.logWarn ?? console.warn)(JSON.stringify({ event: 'daily_reminders_partial_failure', failures }));
+  return json(failures ? 502 : 200, { today, timezone, ...(dry ? { dry: true } : {}), results });
 }

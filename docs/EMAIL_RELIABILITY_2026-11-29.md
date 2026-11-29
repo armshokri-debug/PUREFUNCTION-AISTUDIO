@@ -1,0 +1,6 @@
+# Email reliability
+Production read-only observation: daily-reminders cron active, last five cron calls reported succeeded (Nov 25–29); this is database dispatch evidence only, not delivery. All five application email Edge Functions ACTIVE; no email sent in this audit.
+- Definite provider rejection retains current new-account cleanup; timeout/5xx/408/409 preserves account and token because acceptance is ambiguous. Invite cooldown limits immediate retry; existing account resend remains available.
+- Provider errors sanitized; aggregate PII-free acceptance/failure telemetry. Acceptance is not delivery. Daily reminders explicitly require enabled=true, retain dry run, count/scan complete bounded roster before sending and signal partial failures.
+- Resend daily reminder idempotency remains 24h and applies to the same key/payload (https://resend.com/changelog/idempotency-keys). No promise of exactly-once delivery.
+- Still required: verified sender/domain and consented real inbox acceptance; Resend signed delivery/bounce webhook and durable event records; in-app/push notifications and scale-aware queue. No changes to live email settings, cron, Auth users, secrets or database. Separate approval required to deploy Edge Functions.
