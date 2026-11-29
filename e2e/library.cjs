@@ -103,6 +103,20 @@ const ok = (c, m) => {
     await p.locator('main h3').first().click();
     ok(await p.getByRole('complementary', { name: 'Exercise details' }).isVisible(), 'details panel opens');
     if (shots) await p.screenshot({ path: `${shots}/library-desktop.png` });
+    await p.getByRole('button', { name: 'Close details' }).click();
+    await p.getByRole('button', { name: 'Programs' }).first().click();
+    await p.getByRole('button', { name: 'Blank template', exact: true }).click();
+    await p.getByLabel('New template name').fill('Independent template test');
+    await p.getByLabel('Find template exercise').fill('goblet squat');
+    const draft = p.getByRole('form', { name: 'Build independent template' });
+    await draft.getByRole('button', { name: /goblet squat/i }).first().click();
+    await draft.getByRole('button', { name: 'Save new template' }).click();
+    await p.getByRole('button', { name: 'Select template Independent template test' }).waitFor();
+    ok(await p.getByRole('button', { name: 'Select template Independent template test' }).isVisible(), 'standalone saved template appears in gallery');
+    await p.reload();
+    await p.getByRole('button', { name: 'Programs' }).first().click();
+    await p.getByRole('button', { name: 'Select template Independent template test' }).waitFor();
+    ok(await p.getByRole('button', { name: 'Select template Independent template test' }).isVisible(), 'standalone template persists after reload');
   });
 
   await run('phone', { width: 390, height: 844 }, async (p) => {
