@@ -23,7 +23,8 @@ import { searchExercises, useExerciseLibrary } from '../../state/ExerciseLibrary
 import { MUSCLE_GROUPS, equipmentTypeOf, groupOf, suggestQuery, SearchFilters } from '../../lib/exerciseSearch';
 import { useFavorites } from '../../state/favorites';
 import { formatDate, todayISO } from '../../lib/workouts';
-import { ExerciseThumb, ExerciseVideoPlayer } from '../ExerciseMedia';
+import { ExerciseVideoPlayer } from '../ExerciseMedia';
+import { ExerciseCover } from '../ExerciseCover';
 import { ExerciseEditorModal } from './ExerciseEditorModal';
 import { useSession } from '../../cloud/Session';
 import { isCloud } from '../../cloud/supabase';
@@ -368,7 +369,7 @@ export const ExerciseLibraryView: React.FC<ExerciseLibraryViewProps> = ({
                   isSelected ? 'border-[1.5px] border-[#111827]' : 'border border-gray-100 hover:border-gray-300'
                 }`}
               >
-                <button type="button" className="pf-exercise-media" aria-label={`View ${exercise.name}`} onClick={(e) => { e.stopPropagation(); setActiveExercise(exercise); }}><ExerciseThumb exercise={exercise} className="w-full aspect-video" /></button>
+                <button type="button" className="pf-exercise-media" aria-label={`View ${exercise.name}`} onClick={(e) => { e.stopPropagation(); setActiveExercise(exercise); }}><ExerciseCover exercise={exercise} /></button>
                 <div className="pf-exercise-card-info min-w-0">
                   <h3 className="text-sm font-semibold text-[#111827] line-clamp-2 leading-snug" title={exercise.name}>
                     {exercise.name}

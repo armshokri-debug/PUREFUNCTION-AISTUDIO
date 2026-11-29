@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Play, VideoOff, Video } from 'lucide-react';
 import { Exercise, ExerciseVideo } from '../types';
 import { embedUrl, thumbnailUrl, formatDuration } from '../lib/media';
@@ -70,8 +70,11 @@ export const ExerciseVideoPlayer: React.FC<{
   video?: ExerciseVideo;
   title: string;
   className?: string;
-}> = ({ video, title, className = 'w-full aspect-video' }) => {
+  onCoverTime?: (time: number) => void;
+}> = ({ video, title, className = 'w-full aspect-video', onCoverTime }) => {
   const { src, missing } = useVideoSrc(video);
+  const playerRef=useRef<HTMLVideoElement>(null);
+  const [readySrc,setReadySrc]=useState<string|null>(null);
 
   if (!video) return <Placeholder className={className} label="No video yet" />;
   if (missing)
@@ -80,7 +83,11 @@ export const ExerciseVideoPlayer: React.FC<{
 
   if (video.kind === 'file' || video.kind === 'url' || video.kind === 'storage') {
     return (
+      <>
       <video
+        ref={playerRef}
+        onLoadedData={()=>setReadySrc(src)}
+        onError={()=>setReadySrc(null)}
         key={src}
         src={`${src}#t=0.1`}
         controls
@@ -88,6 +95,8 @@ export const ExerciseVideoPlayer: React.FC<{
         preload="metadata"
         className={`${className} rounded-xl bg-black object-contain`}
       />
+      {onCoverTime && <button type="button" disabled={readySrc!==src} className="pf-program-secondary mt-2" onClick={()=>{const el=playerRef.current;if(el && el.readyState>=2 && Number.isFinite(el.currentTime)){el.pause();onCoverTime(el.currentTime);}}}>Use current frame as cover</button>}
+      </>
     );
   }
   return (

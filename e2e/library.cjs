@@ -51,6 +51,12 @@ const ok = (c, m) => {
     ok(await p.locator('.pf-library-hero img').evaluate(el => el.complete && el.naturalWidth >= 672), 'high-resolution local hero loaded');
     ok(await p.locator('.pf-exercise-card').count() > 0, 'visual exercise cards rendered');
     const search = p.getByRole('searchbox', { name: 'Search exercises' });
+    await search.fill('hip airplane');
+    await p.waitForTimeout(200);
+    ok(await p.locator('.pf-group-cover[data-muscle-group="Hips & Adductors"] svg').count()>0, 'muscle group vector cover shown');
+    await search.fill('calf raise');
+    await p.waitForTimeout(200);
+    ok(await p.locator('.pf-group-cover[data-muscle-group="Calves"] svg').count()>0, 'distinct calves vector cover shown');
     await search.fill('db bench');
     await p.waitForTimeout(200);
     const r1 = await names(p);
