@@ -113,9 +113,9 @@ async function measure(p) {
     const overview = p.locator('[data-pf-client-overview]:visible');
     if (await overview.count()) {
       const hero = overview.getByRole('region',{name:'Client performance preview'});
-      const styled = await hero.evaluate(el=>getComputedStyle(el).backgroundImage.includes('gradient'));
+      const styled = await hero.evaluate(el=>getComputedStyle(el).backgroundColor==='rgb(255, 255, 255)');
       if (!styled) failures++;
-      console.log(`${styled?'ok':'XX'} [${vn}] real-data performance hero`);
+      console.log(`${styled?'ok':'XX'} [${vn}] white real-data performance card`);
     }
     // open the nav (mobile may hide it behind a menu button)
     for (const nav of ['Library', 'Programs', 'Messages', 'Clients']) {
@@ -221,12 +221,13 @@ async function measure(p) {
       };
       await assertClient('navigation changes from bottom to desktop top',
         clientNav.evaluate(el=>getComputedStyle(el).position === (window.innerWidth < 768 ? 'fixed' : 'static')));
+      await assertClient('premium navigation active gold',clientNav.evaluate(el=>getComputedStyle(el).backgroundImage.includes('gradient') && getComputedStyle(el.querySelector('[aria-current="page"]')).backgroundColor==='rgb(255, 200, 9)'));
       const todayLayout = p.locator('[data-client-today-layout]');
       await assertClient('Today uses two columns only at desktop widths',
         todayLayout.evaluate(el=>{
           const main = el.querySelector('[data-client-today-workout]').getBoundingClientRect();
           const side = el.querySelector('[data-client-today-support]').getBoundingClientRect();
-          return window.innerWidth >= 1024 ? main.right < side.left + 1 && main.width > side.width && el.clientWidth > 850 : Math.abs(main.left-side.left)<2;
+          return window.innerWidth >= 1024 ? main.right < side.left + 1 && main.width > side.width && el.clientWidth > 850 : Math.abs(main.left-side.left)<2 && main.top < side.top;
         }));
       for (const t of ['Progress', 'Chat', 'Refer', 'Today']) {
         if (!(await click(clientNav.getByRole('button', { name:t, exact:true })))) { unvisited++; continue; }
