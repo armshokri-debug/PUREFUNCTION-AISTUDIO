@@ -190,5 +190,5 @@ function CompactFoodLog({entries,items,ready,error,preview,showHistory,onToggle}
    {error?<p role="alert" className="text-xs text-red-700">{error}</p>:!ready?<p role="status" className="text-xs text-gray-600">Loading diary…</p>:!entries.length?<p className="text-xs text-gray-600 py-2">No meals recorded yet.</p>:<>
 
    <ul className="divide-y divide-gray-100">{rows.map(entry=><li key={entry.id} className="flex gap-2 items-start py-2 min-w-0"><FoodIllustration name={(byEntry.get(entry.id)??[]).map(i=>i.name).join(' ')||entry.description}/><div className="min-w-0 flex-1"><p className="text-xs font-semibold break-words">{entry.description}</p><p className="text-[11px] text-gray-600">{entry.date}</p>{(byEntry.get(entry.id)??[]).map(i=><p key={i.id} className="text-[11px] text-gray-600 break-words">{i.name} · {i.kcal??'Unknown'} kcal · {i.protein??'Unknown'} g protein</p>)}</div></li>)}</ul></>}
- </section>;
+ </section></>;
 }
