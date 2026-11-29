@@ -459,7 +459,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
             {/* RIGHT PANEL — SELECTED CLIENT DETAILS */}
             <section
               aria-label="Selected client details"
-              className={`min-w-0 flex-col bg-white rounded-2xl border border-gray-200/80 ${
+              className={`pf-client-detail-panel pf-surface min-w-0 flex-col bg-white rounded-2xl border border-gray-200/80 ${
                 mobileDetailOpen ? 'flex' : 'hidden md:flex'
               }`}
             >
