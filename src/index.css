@@ -403,3 +403,14 @@
   }
   @container (max-width:260px) {.pf-coach-main [data-client-workspace-navigation="tiles"].pf-photo-menu {grid-template-columns:minmax(0,1fr);}}
 }
+
+@media screen {
+  .pf-coach-main .pf-photo-menu {grid-auto-rows:1fr;}
+  .pf-reference-roster .pf-person-status {white-space:nowrap;}
+  @media (min-width:640px) {
+    .pf-roster-management details > div {left:0;right:auto;width:min(440px,calc(100vw - 120px));}
+  }
+  @container (min-width:500px) and (max-width:779px) {
+    .pf-reference-overview > [aria-label="Client nutrition targets preview"] {grid-column:1/-1;}
+  }
+}
