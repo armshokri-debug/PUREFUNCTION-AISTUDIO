@@ -104,7 +104,7 @@ export function CoachAccounts({compact=false}:{compact?:boolean}) {
     }
   };
 
-  const panel = <section className="bg-white rounded-[28px] border border-gray-100 p-4 sm:p-6 mt-6 min-w-0">
+  const panel = <section className="bg-white rounded-2xl border border-gray-100 p-3 sm:p-4 min-w-0">
     <h2 className="font-bold mb-4">Coaches</h2>
     <form className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] gap-3" onSubmit={(event) => {
       event.preventDefault();
@@ -151,5 +151,5 @@ export function CoachAccounts({compact=false}:{compact?:boolean}) {
       onFocus={(event) => event.currentTarget.select()} className="w-full border rounded-xl p-2 text-base" />}
   </section>;
   if(!compact)return panel;
-  return <details open={open} onToggle={e=>setOpen(e.currentTarget.open)} className="relative"><summary className="list-none min-h-[44px] inline-flex items-center rounded-full border border-gray-200 bg-white px-4 text-sm font-semibold cursor-pointer">Manage coaches</summary>{open&&<div className="absolute right-0 top-full z-40 w-[min(440px,calc(100vw-32px))] max-h-[70dvh] overflow-y-auto rounded-2xl bg-white shadow-xl border border-gray-200"><div className="flex justify-end px-3 pt-2"><button type="button" onClick={()=>setOpen(false)} className="min-h-[44px] px-3 text-sm font-semibold">Close</button></div>{panel}</div>}</details>;
+  return <details open={open} onToggle={e=>setOpen(e.currentTarget.open)} className="relative"><summary className="list-none min-h-[44px] inline-flex items-center rounded-full border border-gray-200 bg-white px-4 text-sm font-semibold cursor-pointer">Manage coaches</summary>{open&&<div className="fixed inset-x-3 top-[12dvh] z-40 max-h-[72dvh] overflow-y-auto rounded-2xl bg-white shadow-xl border border-gray-200 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:w-[440px]"><div className="flex justify-end px-3 pt-2"><button type="button" onClick={()=>setOpen(false)} className="min-h-[44px] px-3 text-sm font-semibold">Close</button></div>{panel}</div>}</details>;
 }
