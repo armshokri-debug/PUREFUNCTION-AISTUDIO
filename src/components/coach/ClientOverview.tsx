@@ -10,7 +10,7 @@ const valid=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>
 /** Small display-only chart: actual recorded samples, no invented progress. */
 function PerformanceSpark({points,label}:{points:Point[];label:string}){
   const id=React.useId();
-  if(points.length<2)return <div className="pf-home-empty">{points.length?'One recorded measurement':'No strength measurements yet'}</div>;
+  if(points.length<2||points[0].date===points.at(-1)?.date)return <div className="pf-home-empty">{points.length?'Measurements on one date':'No strength measurements yet'}</div>;
   const t=(d:string)=>Date.parse(d+'T12:00:00Z');
   const start=t(points[0].date), span=Math.max(1,t(points.at(-1)!.date)-start);
   const low=Math.min(...points.map(p=>p.value)),high=Math.max(...points.map(p=>p.value));
@@ -55,10 +55,10 @@ export function ClientOverview({client,onSelect}:{client:ClientProfile;onSelect:
     </section>
     <section aria-label="Client performance preview" className="pf-surface pf-reference-card">
       <header className="pf-reference-card-header"><h3><TrendingUp aria-hidden="true"/>Performance</h3>{change!==null&&<span className={'pf-reference-tag '+(change>0?'pf-positive':change<0?'pf-negative':'')}>{change>0?'+':''}{change.toFixed(1)}%</span>}</header>
-      <button className="pf-reference-chart-button cursor-pointer" type="button" aria-label="View client progression" onClick={()=>onSelect('progression')}>
+      <div className="pf-reference-chart-button">
         <PerformanceSpark points={points} label={lift?.name??'Strength'}/>
-        <span className="pf-reference-stat"><span className="min-w-0"><strong>{lift?.name??'Strength'}</strong><small>Est. 1RM{change!==null?' · recorded period':''}</small></span><b>{latest?latest.value+' lb':'—'}</b></span>
-      </button>
+        <button type="button" aria-label="View client progression" onClick={()=>onSelect('progression')} className="pf-reference-stat min-h-[44px] cursor-pointer text-left"><span className="min-w-0"><strong>{lift?.name??'Strength'}</strong><small>Est. 1RM{change!==null?' · recorded period':''}</small></span><b>{latest?latest.value+' lb':'—'}</b></button>
+      </div>
     </section>
     <section className="pf-surface pf-reference-card" aria-label="Client nutrition targets preview">
       <header className="pf-reference-card-header"><h3><Utensils aria-hidden="true"/>Nutrition Summary</h3><span className="pf-reference-tag">Daily</span></header>
