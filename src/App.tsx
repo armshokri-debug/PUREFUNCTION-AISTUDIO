@@ -678,6 +678,7 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
                     onUpdateClient={handleUpdateClient}
                     onEnsureSaved={profile ? store.flush : undefined}
                     joinedIds={joinedIds}
+                    cloudMode={Boolean(supabase && profile)}
                   />
                   {(supabase) && (
                     <div className="max-w-6xl mx-auto">
