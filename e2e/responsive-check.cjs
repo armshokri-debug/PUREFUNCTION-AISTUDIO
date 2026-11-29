@@ -226,6 +226,8 @@ async function measure(p) {
         clientNav.evaluate(el=>getComputedStyle(el).position === (window.innerWidth < 768 ? 'fixed' : 'sticky')));
       await assertClient('premium navigation active gold',clientNav.evaluate(el=>getComputedStyle(el).backgroundImage.includes('gradient') && getComputedStyle(el.querySelector('[aria-current="page"]')).backgroundColor===(window.innerWidth<768?'rgb(255, 200, 9)':'rgb(41, 38, 30)')));
       if(vp.width>=768) await assertClient('sidebar sits left of content',clientNav.evaluate(el=>{const n=el.getBoundingClientRect(),m=document.querySelector('[data-client-workspace]').getBoundingClientRect();return n.left===0&&n.right<=m.left+1&&n.height>=window.innerHeight-1;}));
+      const photoInputs=p.locator('input[type=file][accept^="image"]');
+      await assertClient('single profile photo editor',photoInputs.count().then(n=>n===1));
       const todayLayout = p.locator('[data-client-today-layout]');
       await assertClient('Today uses two columns only at desktop widths',
         todayLayout.evaluate(el=>{
@@ -249,8 +251,10 @@ async function measure(p) {
       if (vp.width >= 768) {
         const preview=p.getByRole('button',{name:'Phone frame',exact:true});
         await preview.click();
+        await assertClient('single profile photo editor in phone preview',photoInputs.count().then(n=>n===1));
         await assertClient('explicit phone preview stays narrow',todayLayout.evaluate(el=>el.clientWidth<450 && getComputedStyle(el).gridTemplateColumns.split(' ').length===1));
         await p.getByRole('button',{name:'Full width',exact:true}).click();
+        await assertClient('single photo editor after restoring full width',photoInputs.count().then(n=>n===1));
         await report('clientapp-full-width');
       }
     } else { console.log(`?? [${vn}] no client switch`); unvisited++; }
