@@ -20,7 +20,7 @@ const requireTrue = async (label, promise) => {
 async function openBuilder(p) {
   const heading = p.getByRole('heading', {name:'Workout Builder'});
   if (await heading.isVisible()) return;
-  await p.locator('main').getByText('Alex Carter', {exact:true}).first().click();
+  await p.locator('section[aria-label="Client list"]').getByText('Alex Carter', {exact:true}).first().click();
   if (!(await heading.isVisible())) {
     await p.locator('section[aria-label="Selected client details"]')
       .getByRole('button', {name:'Exercises',exact:true}).click();
