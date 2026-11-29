@@ -27,7 +27,7 @@ import { ExerciseThumb, ExerciseVideoPlayer } from '../ExerciseMedia';
 import { ExerciseEditorModal } from './ExerciseEditorModal';
 import { useSession } from '../../cloud/Session';
 import { isCloud } from '../../cloud/supabase';
-import libraryCover from '../../assets/client-menu/exercises.webp';
+import { libraryCover } from './workspaceCovers';
 
 interface ExerciseLibraryViewProps {
   clients: ClientProfile[];

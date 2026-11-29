@@ -1,5 +1,5 @@
-import React, { useRef } from 'react';
-import { Plus } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Plus, Layers, CalendarDays } from 'lucide-react';
 import { ClientProfile } from '../../types';
 import type { SyncState } from '../../cloud/useClientsStore';
 import { WorkoutBuilderView } from './WorkoutBuilderView';
@@ -18,6 +18,8 @@ export const ProgramsView: React.FC<{
 }> = ({ clients, client, onSelectClientId, onUpdateClient, onApplyTemplate, syncState, onFlush }) => {
   const builderRef = useRef<HTMLDivElement>(null);
   const templateRef = useRef<HTMLDivElement>(null);
+  const [blankRequest, setBlankRequest] = useState(0);
+  const openBlank = () => { setBlankRequest(n => n + 1); templateRef.current?.scrollIntoView({block: 'start', behavior: 'smooth'}); };
   return (
   <div className="pf-program-redesign max-w-[1500px] mx-auto">
     <div className="flex flex-wrap items-end justify-between gap-3 mb-5">
@@ -36,10 +38,10 @@ export const ProgramsView: React.FC<{
             {c.name}
           </option>
         ))}
-      </select><button type="button" className="pf-gold-action pf-glass-button min-h-[44px] rounded-full px-4 inline-flex items-center gap-2 font-semibold text-sm" onClick={() => builderRef.current?.scrollIntoView({block: 'start', behavior: 'smooth'})}><Plus className="w-4 h-4"/> New program</button></div>
+      </select><button type="button" className="pf-gold-action pf-glass-button min-h-[44px] rounded-full px-4 inline-flex items-center gap-2 font-semibold text-sm" onClick={openBlank}><Plus className="w-4 h-4"/> New program</button></div>
     </div>
-    <div className="pf-program-create"><span className="font-bold">Create program</span><button type="button" onClick={() => templateRef.current?.scrollIntoView({block: 'start', behavior: 'smooth'})} className="pf-program-primary">From template</button><button type="button" onClick={() => builderRef.current?.scrollIntoView({block: 'start', behavior: 'smooth'})} className="pf-program-secondary">Build program</button></div>
-    <div ref={templateRef}><ProgramTemplates key={client.id} clients={clients} client={client} onApply={onApplyTemplate} onFlush={onFlush} /></div>
+    <div className="pf-program-create"><span className="font-bold">Create program</span><button type="button" onClick={() => templateRef.current?.scrollIntoView({block: 'start', behavior: 'smooth'})} className="pf-program-primary"><Layers className="w-4 h-4"/> From template</button><button type="button" className="pf-program-secondary" onClick={openBlank}><Plus className="w-4 h-4"/> Blank</button><button type="button" onClick={() => builderRef.current?.scrollIntoView({block: 'start', behavior: 'smooth'})} className="pf-program-secondary"><CalendarDays className="w-4 h-4"/> Client calendar</button></div>
+    <div ref={templateRef}><ProgramTemplates key={client.id} blankRequest={blankRequest} clients={clients} client={client} onApply={onApplyTemplate} onFlush={onFlush} /></div>
     <div ref={builderRef} className="pf-embed pf-programs pf-program-calendar"><div className="pf-program-calendar-title"><h2 className="text-lg font-bold">Program for {client.name.split(' ')[0]}</h2></div>
       <WorkoutBuilderView clients={[client]} client={client} onSelectClientId={() => {}} onUpdateClient={onUpdateClient} syncState={syncState} onFlush={onFlush} />
     </div>

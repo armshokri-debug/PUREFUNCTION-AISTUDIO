@@ -105,7 +105,7 @@ const ok = (c, m) => {
     if (shots) await p.screenshot({ path: `${shots}/library-desktop.png` });
     await p.getByRole('button', { name: 'Close details' }).click();
     await p.getByRole('button', { name: 'Programs' }).first().click();
-    await p.getByRole('button', { name: 'Blank template', exact: true }).click();
+    await p.getByRole('button', { name: 'New program', exact: true }).click();
     await p.getByLabel('New template name').fill('Independent template test');
     await p.getByLabel('Find template exercise').fill('goblet squat');
     const draft = p.getByRole('form', { name: 'Build independent template' });

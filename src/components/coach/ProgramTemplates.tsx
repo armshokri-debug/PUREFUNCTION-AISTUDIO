@@ -1,8 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Layers, Plus, Search } from 'lucide-react';
-import exerciseCover from '../../assets/client-menu/exercises.webp';
-import goalCover from '../../assets/client-menu/goals.webp';
-import assessmentCover from '../../assets/client-menu/assessment.webp';
+import { templateCover } from './workspaceCovers';
 import { ClientProfile, WorkoutBlock } from '../../types';
 import { DESIGNER_UNAVAILABLE_LABEL, useProgramTemplates } from '../../cloud/programTemplates';
 import { ActionDropdown } from './ActionDropdown';
@@ -78,7 +76,8 @@ export const ProgramTemplates: React.FC<{
   client: ClientProfile;
   onApply: (template: ProgramTemplate, ids: string[], start: string) => void;
   onFlush?: () => Promise<boolean>;
-}> = ({ clients, client, onApply, onFlush }) => {
+  blankRequest?: number;
+}> = ({ clients, client, onApply, onFlush, blankRequest = 0 }) => {
   const { templates, designerNames, ready, loading, error, reload, save, update, remove } = useProgramTemplates();
   const [name, setName] = useState('');
   const [templateQuery, setTemplateQuery] = useState('');
@@ -101,6 +100,13 @@ export const ProgramTemplates: React.FC<{
   const [savingDuplicate, setSavingDuplicate] = useState(false);
   const [duplicateError, setDuplicateError] = useState<string | null>(null);
   const savingDuplicateRef = useRef(false);
+  const lastBlankRequest = useRef(blankRequest);
+  useEffect(() => {
+    if (!ready || blankRequest === lastBlankRequest.current) return;
+    lastBlankRequest.current = blankRequest;
+    if (busy || editingSnapshot || duplicatingSource || standaloneOpen) return;
+    setStandaloneOpen(true); setCreateOpen(false); setFeedback('');
+  }, [ready, blankRequest, busy, editingSnapshot, duplicatingSource, standaloneOpen]);
   if (!ready) {
     if (!error) {
       return <p role="status" className="text-sm text-gray-500 mb-4">Loading program templates…</p>;
@@ -239,7 +245,7 @@ export const ProgramTemplates: React.FC<{
       {standaloneOpen && <StandaloneTemplateBuilder onCancel={() => setStandaloneOpen(false)} onSave={async template => { await save(template); setSelectedId(template.id); setStandaloneOpen(false); setShowPreview(true); setFeedback(`Saved ${template.days.length} workouts as ${template.name}.`); }} />}
       <div className="pf-template-cards" aria-label="Saved program templates">
         {templates.filter(t => t.name.toLowerCase().includes(templateQuery.trim().toLowerCase())).map(t => {
-          const cover = /shoulder|pain|rehab|mobility|posture|back/i.test(t.name) ? assessmentCover : /volley|jump|sport|power/i.test(t.name) ? goalCover : exerciseCover;
+          const cover = templateCover(t.name);
           return <button type="button" key={t.id} disabled={operationLocked} aria-pressed={selected?.id === t.id} aria-label={`Select template ${t.name}`} onClick={() => { setSelectedId(t.id); setShowPreview(true); }} className="pf-template-card"><img src={cover} alt="" loading="lazy"/><span>{t.name}</span><span aria-hidden="true" className="pf-template-plus">+</span></button>;
         })}
         {!templates.length && <button type="button" disabled={operationLocked} className="pf-template-empty" onClick={() => setStandaloneOpen(true)}><Plus className="w-6 h-6"/> Create your first template</button>}
