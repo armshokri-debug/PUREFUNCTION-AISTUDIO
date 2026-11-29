@@ -16,6 +16,7 @@ import { ClientDeleteModal, type DeleteClientOutcome } from './ClientDeleteModal
 import { ClientProfile, ClientSection } from '../../types';
 import { ClientAvatar } from '../VisualAssets';
 import { CoachDashboard } from './CoachDashboard';
+import { ClientOverview } from './ClientOverview';
 import { assessmentReview } from '../../lib/coachDashboard';
 import {
   duplicateClientEmailMessage,
@@ -688,6 +689,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                       onSelect={(section) => onSelectClient(activeSelection.id, section)}
                     />
                   </div>
+                  <ClientOverview key={activeSelection.id} client={activeSelection} onSelect={section=>onSelectClient(activeSelection.id,section)} />
                 </div>
               )}
             </section>
