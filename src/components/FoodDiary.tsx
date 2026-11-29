@@ -86,7 +86,7 @@ export function FoodDiary({ clientId, readOnly = false, compact = false, preview
   };
   if (!supabase) return null;
   if(readOnly&&compact)return <CompactFoodLog entries={entries} items={items} ready={ready} error={error} preview={preview} showHistory={showHistory} onToggle={()=>setShowHistory(v=>!v)} />;
-  return <section className="bg-white border border-gray-100 rounded-[28px] p-4 sm:p-6 my-4 min-w-0">
+  return <section className="pf-surface bg-white border border-gray-100 rounded-[28px] p-3 sm:p-4 my-3 min-w-0">
     <h2 className="text-sm font-bold mb-3">Food diary</h2>
     {error && <p role="alert" className="text-sm text-red-700 mb-3">{error}</p>}
     {!readOnly && <form className="grid gap-3 min-w-0" onSubmit={async (event) => {
@@ -115,7 +115,7 @@ export function FoodDiary({ clientId, readOnly = false, compact = false, preview
       <label className="text-sm font-medium">Food and portion<textarea aria-label="Food and portion" required={!selectedFoods.length} disabled={locked} maxLength={2000} rows={2} placeholder="e.g. 150 g cooked chicken" value={description} onChange={(e) => { setDescription(e.target.value); clearAnalysis(); setKcal(''); setProtein(''); if (ready) setError(null); }} className="block w-full mt-1 rounded-xl border border-gray-200 p-3 text-base" /></label>
       {selectedFoods.length>0 && <div className="divide-y divide-gray-100 rounded-xl bg-gray-50 px-3">{selectedFoods.map((food,i)=><div key={i} className="flex items-center gap-2 py-2 text-sm"><span className="flex-1 min-w-0 break-words">{food.name} · {food.grams} g</span><button type="button" disabled={locked} aria-label={'Remove '+food.name} onClick={()=>{setSelectedFoods(prev=>prev.filter((_,j)=>i!==j));clearAnalysis();}} className="min-h-[44px] min-w-[44px] text-gray-500">✕</button></div>)}</div>}
       <div className="grid grid-cols-2 gap-2">
-        <button type="button" disabled={locked || !analysisDescription} onClick={analyze} className="min-h-[44px] rounded-xl bg-[#111827] text-white font-semibold disabled:opacity-40">Analyze food</button>
+        <button type="button" disabled={locked || !analysisDescription} onClick={analyze} className="pf-glass-button min-h-[44px] rounded-xl bg-[#111827] text-white font-semibold disabled:opacity-40">Analyze food</button>
         <button type="button" disabled={locked} aria-expanded={catalogOpen} onClick={()=>setCatalogOpen(v=>!v)} className="min-h-[44px] rounded-xl border border-gray-200 text-sm font-semibold">Search food library</button>
       </div>
       {catalogOpen && <div className="rounded-xl bg-gray-50 p-3 grid gap-2 min-w-0">
@@ -155,14 +155,15 @@ export function FoodDiary({ clientId, readOnly = false, compact = false, preview
       </div>
       <p className="text-xs text-gray-500">Leave unknown values blank.</p></>}
       </>}
-      <button disabled={!ready || locked || !mealDescription || mealDescription.length>2000 || (!estimates && !manualOpen) || Boolean(selectedFoods.length && !estimates) || Boolean(estimates && !reviewed)} className="min-h-[44px] rounded-full bg-[#111827] text-white disabled:opacity-40">{busy ? 'Saving meal…' : 'Save meal'}</button>
+      <button disabled={!ready || locked || !mealDescription || mealDescription.length>2000 || (!estimates && !manualOpen) || Boolean(selectedFoods.length && !estimates) || Boolean(estimates && !reviewed)} className="pf-glass-button min-h-[44px] rounded-full bg-[#111827] text-white disabled:opacity-40">{busy ? 'Saving meal…' : 'Save meal'}</button>
     </form>}
     {!ready && !error && <p role="status" className="text-sm text-gray-500">Loading diary…</p>}
     {ready && entries.length === 0 && <p className="text-sm text-gray-500 mt-3">No meals recorded yet.</p>}
-    <ul className="divide-y mt-3">{entries.map((entry) => <li key={entry.id} className="py-3 text-sm break-words">
-      <p className="font-semibold">{entry.date} · {entry.description}</p>
-      {items.filter((item) => item.entry_id === entry.id).map((item, i) => <p key={i} className="text-gray-600">{item.name} · {item.kcal ?? 'Unknown'} kcal · {item.protein ?? 'Unknown'} g protein</p>)}
+    <ul className="divide-y mt-3">{(showHistory?entries:entries.slice(0,3)).map((entry) => <li key={entry.id} className="flex items-start gap-2 py-2 text-sm break-words">
+      <FoodIllustration name={items.filter(item=>item.entry_id===entry.id).map(item=>item.name).join(" ")||entry.description}/><div className="min-w-0 flex-1"><p className="font-semibold">{entry.date} · {entry.description}</p>
+      {items.filter((item) => item.entry_id === entry.id).map((item, i) => <p key={i} className="text-gray-600">{item.name} · {item.kcal ?? 'Unknown'} kcal · {item.protein ?? 'Unknown'} g protein</p>)}</div>
     </li>)}</ul>
+    {entries.length>3&&<button type="button" onClick={()=>setShowHistory(v=>!v)} aria-expanded={showHistory} className="min-h-[44px] text-xs font-semibold">{showHistory?"Show less":"View all ("+entries.length+")"}</button>}
   </section>;
 }
 
