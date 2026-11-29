@@ -75,6 +75,18 @@ const today = iso(new Date());
   ok(mock.db.profiles.some((p) => p.role === 'coach'), 'coach profile created for the coach email');
   await shot(C, 'cloud-coach-empty');
 
+  // Invite entry must handle a browser with an existing session, without granting any access.
+  await C.goto(`http://localhost:${PORT}/?coach=signup`);
+  await C.getByRole('heading',{name:'Coach invitation',exact:true}).waitFor();
+  await C.getByRole('button',{name:'Continue current account'}).click();
+  await C.getByRole('heading',{name:'Clients',exact:true}).waitFor();
+  ok(!new URL(C.url()).searchParams.has('coach'),'existing session can continue without stale invitation parameter');
+  const I=await open({width:390,height:844});
+  await I.goto(`http://localhost:${PORT}/?coach=signup`);
+  await I.getByRole('heading',{name:'Create coach account',exact:true}).waitFor();
+  ok(await I.getByLabel('Your name').isVisible(),'direct coach invitation opens coach registration');
+  await I.context().close();
+
   // add a client
   await C.getByRole('button', { name: 'Add client' }).click();
   // Regression: starting phase guidance follows the coach's chosen phase.

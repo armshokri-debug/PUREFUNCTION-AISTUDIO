@@ -426,3 +426,17 @@ export const LoadingScreen: React.FC<{ label?: string }> = ({ label = 'Loadingâ€
     </div>
   </div>
 );
+
+/** A signup link must not silently enter a different signed-in account. */
+export const CoachInviteSessionScreen: React.FC<{onContinue: () => void}> = ({onContinue}) => {
+  const { email, signOut } = useSession();
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState(false);
+  return <Shell>
+    <h1 className="text-2xl font-bold mb-2">Coach invitation</h1>
+    <p className="text-sm text-gray-600 mb-4">You are already signed in{email ? <> as <b className="break-all">{email}</b></> : ''}. To register an invited coach, open this link in a private browser window or sign out of the current account.</p>
+    {error && <p role="alert" className="text-sm text-red-700">Could not sign out. Open this link in a private window.</p>}
+    <button type="button" disabled={busy} onClick={async()=>{setBusy(true);try{await signOut();}catch{setError(true);}finally{setBusy(false);}}} className="w-full min-h-[44px] bg-[#111827] text-white rounded-xl font-semibold text-sm">Sign out and create coach account</button>
+    <button type="button" disabled={busy} onClick={onContinue} className="w-full min-h-[44px] text-sm font-semibold text-gray-600">Continue current account</button>
+  </Shell>;
+};

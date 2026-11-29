@@ -16,6 +16,9 @@ if (url !== 'https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/') throw Er
       if (!(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth))) throw Error('Horizontal overflow at '+width);
       await page.getByRole('tab', { name: 'I’m the coach' }).click();
       await page.getByRole('heading', { name: 'Coach sign in', exact: true }).waitFor();
+      await page.goto(url+'?coach=signup', { waitUntil: 'domcontentloaded' });
+      await page.getByRole('heading', { name: 'Create coach account', exact: true }).waitFor();
+      await page.getByLabel('Your name', { exact: true }).waitFor();
       if (errors.length) throw Error(errors.join(' | '));
       console.log('PASS production sign-in and layout at '+width+'px');
       await context.close();

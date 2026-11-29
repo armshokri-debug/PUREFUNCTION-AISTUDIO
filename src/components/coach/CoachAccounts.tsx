@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { supabase } from '../../cloud/supabase';
+import { supabase, supabaseUrl } from '../../cloud/supabase';
 import { sendCoachInvite } from '../../cloud/email';
-import { coachSignupLink } from '../../../supabase/functions/_shared/app-url';
+import { coachInviteUrl } from '../../../supabase/functions/_shared/app-url';
 import { canCancelInvite, coachInviteState, type CoachInviteRow } from '../../lib/coachAccess';
 
 /**
@@ -41,7 +41,7 @@ export function CoachAccounts({compact=false}:{compact?:boolean}) {
   }, []);
 
   if (!supabase || !allowed) return null;
-  const signupUrl = coachSignupLink(new URL(import.meta.env.BASE_URL, window.location.origin).href);
+  const signupUrl = coachInviteUrl(new URL(import.meta.env.BASE_URL, window.location.origin).href, supabaseUrl);
   const normalized = email.trim().toLowerCase();
   const existing = coaches.find((coach) => coach.email === normalized);
   const existingState = existing ? coachInviteState(existing) : null;

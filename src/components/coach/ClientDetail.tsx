@@ -23,7 +23,7 @@ type ExSub = 'program' | 'history';
 type AsSub = 'overview' | 'new' | 'report';
 
 const Sub: React.FC<{ items: { id: string; label: string }[]; value: string; onChange: (v: string) => void }> = ({ items, value, onChange }) => (
-  <div className="pf-subnav flex flex-wrap min-w-0 gap-1 mb-4 no-print">
+  <div className="pf-subnav flex flex-wrap min-w-0 gap-1 mb-2 no-print">
     {items.map((i) => (
       <button
         key={i.id}

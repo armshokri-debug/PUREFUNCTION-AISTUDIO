@@ -22,7 +22,7 @@ export const ProgramsView: React.FC<{
   const openBlank = () => { setBlankRequest(n => n + 1); templateRef.current?.scrollIntoView({block: 'start', behavior: 'smooth'}); };
   return (
   <div className="pf-program-redesign max-w-[1500px] mx-auto">
-    <div className="flex flex-wrap items-end justify-between gap-3 mb-5">
+    <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
       <div>
         <h1 className="text-2xl sm:text-[34px] font-bold tracking-tight text-[#111827]">Programs</h1>
 

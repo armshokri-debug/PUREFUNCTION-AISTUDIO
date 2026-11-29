@@ -19,3 +19,14 @@ export function coachSignupLink(base: string) {
   url.searchParams.set('coach', COACH_SIGNUP_QUERY);
   return url.toString();
 }
+
+// The released Production entry point is independent of stale APP_URL secrets.
+// QA and local deployments retain their own configured URL.
+export function coachInviteUrl(base: string, projectUrl?: string) {
+  let production = false;
+  try { production = new URL(projectUrl ?? '').origin === 'https://rugwzvztweiffprkxfdc.supabase.co'; } catch { /* keep non-production base */ }
+  return coachSignupLink(production ? CURRENT_APP : base);
+}
+export function isCoachSignup(search: string) {
+  return new URLSearchParams(search).get('coach') === COACH_SIGNUP_QUERY;
+}

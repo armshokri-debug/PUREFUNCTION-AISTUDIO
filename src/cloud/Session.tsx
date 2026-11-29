@@ -335,7 +335,13 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       invitePending.current = false;
       clearPendingInvite();
       setNotice(null);
-      return await loadProfile(data.session, portal);
+      const result = await loadProfile(data.session, portal);
+      if (!result && portal === 'coach' && new URLSearchParams(window.location.search).get('coach') === 'signup') {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('coach');
+        window.history.replaceState(null, '', url.toString());
+      }
+      return result;
     } catch { return 'No connection. Check your internet and try again.'; }
     finally { loginPending.current = false; }
   };

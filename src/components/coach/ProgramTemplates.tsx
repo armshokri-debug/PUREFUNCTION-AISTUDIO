@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Layers, Plus, Search } from 'lucide-react';
-import { templateCover } from './workspaceCovers';
+import { Layers, Plus, Search, Dumbbell, Activity, Eye } from 'lucide-react';
 import { ClientProfile, WorkoutBlock } from '../../types';
 import { DESIGNER_UNAVAILABLE_LABEL, useProgramTemplates } from '../../cloud/programTemplates';
 import { ActionDropdown } from './ActionDropdown';
@@ -91,6 +90,7 @@ export const ProgramTemplates: React.FC<{
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
+  const [showAllTargets, setShowAllTargets] = useState(false);
   const [editingSnapshot, setEditingSnapshot] = useState<ProgramTemplate | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
@@ -150,6 +150,7 @@ export const ProgramTemplates: React.FC<{
     finally { setBusy(false); }
   };
   const activeTargets = targets.filter((id) => clients.some((c) => c.id === id));
+  const visibleTargets = showAllTargets ? clients : clients.filter((c,i) => i < 5 || activeTargets.includes(c.id));
   const apply = async () => {
     if (operationLocked) return;
     if (!selected || !activeTargets.length) { setFeedback('Choose a template and at least one client.'); return; }
@@ -237,7 +238,7 @@ export const ProgramTemplates: React.FC<{
     setDuplicateError(null);
   };
   return (
-    <section className="pf-template-gallery bg-white rounded-2xl border border-gray-100 p-4 sm:p-5 space-y-4 mb-5 min-w-0">
+    <section className="pf-template-gallery bg-white rounded-2xl border border-gray-100 p-3 sm:p-4 space-y-3 mb-3 min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-bold text-[#111827] flex items-center gap-2"><Layers className="w-5 h-5"/> Templates</h2>
         <div className="flex flex-wrap items-center gap-2"><label className="pf-template-search"><Search className="w-4 h-4"/><input aria-label="Search templates" placeholder="Search templates" value={templateQuery} onChange={e => setTemplateQuery(e.target.value)} /></label><button type="button" aria-expanded={createOpen} disabled={operationLocked} className="pf-program-secondary" onClick={() => setCreateOpen(v => !v)}><Plus className="w-4 h-4"/> Create template</button><button type="button" disabled={operationLocked} className="pf-program-primary" onClick={() => { setStandaloneOpen(true); setCreateOpen(false); setFeedback(''); }}>Blank template</button></div>
@@ -245,8 +246,12 @@ export const ProgramTemplates: React.FC<{
       {standaloneOpen && <StandaloneTemplateBuilder onCancel={() => setStandaloneOpen(false)} onSave={async template => { await save(template); setSelectedId(template.id); setStandaloneOpen(false); setShowPreview(true); setFeedback(`Saved ${template.days.length} workouts as ${template.name}.`); }} />}
       <div className="pf-template-cards" aria-label="Saved program templates">
         {templates.filter(t => t.name.toLowerCase().includes(templateQuery.trim().toLowerCase())).map(t => {
-          const cover = templateCover(t.name);
-          return <button type="button" key={t.id} disabled={operationLocked} aria-pressed={selected?.id === t.id} aria-label={`Select template ${t.name}`} onClick={() => { setSelectedId(t.id); setShowPreview(true); }} className="pf-template-card"><img src={cover} alt="" loading="lazy"/><span>{t.name}</span><span aria-hidden="true" className="pf-template-plus">+</span></button>;
+          const Icon = /leg|lower|squat|glute|mobility|hip/i.test(t.name) ? Activity : Dumbbell;
+          return <button type="button" key={t.id} disabled={operationLocked} aria-pressed={selected?.id === t.id} aria-label={`Select template ${t.name}`} onClick={() => { setSelectedId(t.id); setShowPreview(true); }} className="pf-template-card">
+            <span className="pf-template-icon"><Icon size={27} aria-hidden="true"/></span>
+            <span className="pf-template-info"><strong>{t.name}</strong><small>{t.scope === 'program' ? '12 weeks' : '1 week'} · {t.days.length} {t.days.length === 1 ? 'workout' : 'workouts'}</small></span>
+            <span aria-hidden="true" className="pf-template-plus">+</span>
+          </button>;
         })}
         {!templates.length && <button type="button" disabled={operationLocked} className="pf-template-empty" onClick={() => setStandaloneOpen(true)}><Plus className="w-6 h-6"/> Create your first template</button>}
         {templates.length > 0 && !templates.some(t => t.name.toLowerCase().includes(templateQuery.trim().toLowerCase())) && <p className="text-sm text-gray-500">No matching templates.</p>}
@@ -264,7 +269,7 @@ export const ProgramTemplates: React.FC<{
         <div className="flex items-end"><button type="button" disabled={operationLocked} onClick={() => void saveNew()} className="w-full min-h-[44px] bg-[#111827] text-white px-4 rounded-xl font-semibold text-sm disabled:opacity-50">Save as template</button></div>
       </div>
       {templates.length > 0 && selected && (
-        <div className="border-t border-gray-100 pt-4 space-y-3 min-w-0">
+        <div className="pf-template-controls border-t border-gray-100 pt-3 space-y-2 min-w-0">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="min-w-0 text-xs font-semibold text-gray-600">Saved template
               <select aria-label="Saved template" disabled={operationLocked} value={selected.id} onChange={(e) => setSelectedId(e.target.value)} className="mt-1 w-full min-h-[44px] border rounded-xl px-3 text-base disabled:opacity-60">{templates.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.days.length} workouts)</option>)}</select>
@@ -274,8 +279,9 @@ export const ProgramTemplates: React.FC<{
             </label>
           </div>
           <fieldset className="min-w-0 pf-template-targets"><legend className="text-xs font-semibold text-gray-600 mb-2">Apply to clients</legend>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-              {clients.map((c) => <label key={c.id} className="flex items-center gap-2 min-h-[44px] min-w-0 text-sm"><input type="checkbox" checked={targets.includes(c.id)} onChange={(e) => setTargets((prev) => e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id))} /><span className="truncate">{c.name}</span></label>)}
+            <div className="pf-template-client-chips">
+              {visibleTargets.map((c) => <label key={c.id} className="pf-template-client-chip flex items-center gap-2 min-w-0 text-sm"><input type="checkbox" checked={targets.includes(c.id)} onChange={(e) => setTargets((prev) => e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id))} /><span className="truncate" title={c.name}>{c.name}</span></label>)}
+              {clients.length > 5 && (showAllTargets || visibleTargets.length < clients.length) && <button type="button" aria-expanded={showAllTargets} onClick={()=>setShowAllTargets(v=>!v)} className="pf-program-secondary">{showAllTargets ? "Show less" : `+ ${clients.length-visibleTargets.length} more`}</button>}
             </div>
           </fieldset>
           <div className="flex flex-wrap gap-3">
@@ -287,7 +293,7 @@ export const ProgramTemplates: React.FC<{
               onClick={() => setShowPreview((prev) => !prev)}
               className="min-h-[44px] border border-gray-200 rounded-xl px-4 text-sm font-medium text-[#111827] hover:bg-gray-50"
             >
-              {showPreview ? 'Hide preview' : 'Show preview'}
+              <Eye className="inline w-4 h-4 mr-1" aria-hidden="true"/> {showPreview ? 'Hide preview' : 'Show preview'}
             </button>
             <ActionDropdown label="Template actions" items={[
               { label: 'Edit template', onSelect: startEditing, disabled: operationLocked },
@@ -411,7 +417,7 @@ export const ProgramTemplates: React.FC<{
               id="program-template-preview"
               role="region"
               aria-label="Template preview"
-              className="border-t border-gray-100 pt-4 space-y-3 min-w-0"
+              className="pf-template-preview border border-gray-100 rounded-xl p-3 space-y-2 min-w-0"
             >
               <div className="flex flex-wrap items-baseline justify-between gap-2 min-w-0">
                 <h3 className="text-sm font-bold text-[#111827] min-w-0 max-w-full [overflow-wrap:anywhere]">

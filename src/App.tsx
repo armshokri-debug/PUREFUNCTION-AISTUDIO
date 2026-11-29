@@ -5,7 +5,8 @@ import { PostureReports } from './components/PostureReports';
 import { supabase } from './cloud/supabase';
 import { ProfilePhotoButton } from './components/client/ProfilePhotoButton';
 import { useSession, Profile } from './cloud/Session';
-import { AuthScreen, LoadingScreen, NewPasswordScreen, ResetCompleteScreen, NoAccessScreen, AcceptInvitationScreen } from './cloud/AuthScreen';
+import { isCoachSignup } from '../supabase/functions/_shared/app-url';
+import { AuthScreen, LoadingScreen, NewPasswordScreen, ResetCompleteScreen, NoAccessScreen, AcceptInvitationScreen, CoachInviteSessionScreen } from './cloud/AuthScreen';
 import { ClientsStore, SyncState, useCloudClientsStore, useLocalClientsStore } from './cloud/useClientsStore';
 import { ExerciseLibraryProvider } from './state/ExerciseLibrary';
 import { ReferView } from './components/client/ReferView';
@@ -85,9 +86,17 @@ const COACH_NAV_ITEMS: {
 
 export default function App() {
   const { status, profile } = useSession();
+  const [coachSignup, setCoachSignup] = useState(() => isCoachSignup(window.location.search));
+  const continueSession = () => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('coach');
+    window.history.replaceState(null, '', url.toString());
+    setCoachSignup(false);
+  };
   if (status === 'local') return <LocalApp />;
   if (status === 'loading') return <LoadingScreen />;
   if (status === 'signed-out') return <SignedOut />;
+  if (coachSignup && isCoachSignup(window.location.search) && (status === 'ready' || status === 'no-access')) return <CoachInviteSessionScreen onContinue={continueSession} />;
   if (status === 'no-access') return <NoAccessScreen />;
   if (status === 'invite') return <AcceptInvitationScreen />;
   if (status === 'reset') return <NewPasswordScreen />;
