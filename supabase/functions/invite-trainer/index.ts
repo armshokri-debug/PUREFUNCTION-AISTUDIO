@@ -1,6 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { APP_URL, cors, json, layout, sendTransactionalEmail } from '../_shared/email.ts';
-import { coachSignupLink } from '../_shared/app-url.ts';
+import { coachInviteUrl } from '../_shared/app-url.ts';
 import { emailCooldownKey } from '../_shared/google-email-alias.ts';
 
 Deno.serve(async req => {
@@ -24,7 +24,8 @@ Deno.serve(async req => {
   const budget = await admin.rpc('pf_reserve_api_budget', { p_scope: 'trainer_invite', p_subject: emailCooldownKey(email) });
   if (budget.error) return json(503, { error: 'Invitation temporarily unavailable.' });
   if (budget.data !== true) return json(429, { error: 'Invitation limit reached. Wait before trying again.' });
+  const signupUrl = coachInviteUrl(APP_URL, Deno.env.get('SUPABASE_URL'));
   const result = await sendTransactionalEmail(email, 'Your Pure Function trainer invitation',
-    layout('Set up your trainer account', ['Your head coach invited you to Pure Function. Register using this email and verify ownership. If you already have an account, sign in instead.'], { text: 'Set up trainer login', url: coachSignupLink(APP_URL) }));
+    layout('Set up your trainer account', ['Your head coach invited you to Pure Function. Register using this email and verify ownership. If you already have an account, sign in instead.', 'If the button does not open, copy this address into your browser: ' + signupUrl], { text: 'Set up trainer login', url: signupUrl }));
   return result.ok ? json(200, { ok: true }) : json(result.status, { error: result.error });
 });

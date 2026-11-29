@@ -499,3 +499,55 @@
   .pf-exercise-media .pf-cover-frame {aspect-ratio:2.55/1;max-height:180px;}
   @media(max-width:640px){.pf-exercise-media .pf-cover-frame{max-height:none;}}
 }
+
+/* Compact coach workspace: reference-led, no changes to exercise data or controls. */
+@media screen {
+ .pf-workout-toolbar {display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;margin:0 0 12px;padding:6px 0 8px;border-bottom:1px solid #e8eaee;min-width:0;}
+ .pf-workout-toolbar > div:first-child {flex:0 1 auto;min-width:0;}
+ .pf-workout-week {display:flex;flex:1 1 340px;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;min-width:0;}
+ .pf-workout-actions {margin-left:auto;}
+ .pf-workout-title {font-size:clamp(18px,1.65vw,24px)!important;line-height:1.25!important;}
+ .pf-workout-toolbar .pf-workout-save {margin-left:auto;}
+ .pf-compact-week .pf-day-card {border-radius:15px;min-height:248px;}
+ .pf-compact-week .pf-workout-empty {min-height:0;}
+ .pf-compact-week .pf-day-card[data-selected=true] {box-shadow:0 0 0 1px #111827,0 2px 7px #1118270c;}
+ .pf-program-redesign .pf-program-create {padding:9px 14px;gap:8px;margin-bottom:12px;}
+ .pf-program-redesign .pf-template-gallery {border-radius:17px;}
+ .pf-template-gallery .pf-template-cards {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;max-height:320px;}
+ .pf-template-gallery .pf-template-card {display:flex;align-items:center;gap:14px;min-height:90px;aspect-ratio:auto;border:1px solid #dce0e6;border-radius:15px;padding:13px 16px;background:linear-gradient(140deg,#fafbfc,#f1f3f6);color:#111827;overflow:visible;}
+ .pf-template-gallery .pf-template-card::after {display:none;}
+ .pf-template-gallery .pf-template-card[aria-pressed=true] {border-color:#e8b000;box-shadow:0 0 0 1px #ffc809;background:linear-gradient(130deg,#fff9e9,#fff3d5);}
+ .pf-template-gallery .pf-template-card > span:not(.pf-template-plus) {position:static;display:block;overflow:visible;right:auto;bottom:auto;left:auto;}
+ .pf-template-gallery .pf-template-card .pf-template-icon {display:grid!important;place-items:center;width:52px;height:52px;flex:none;border-radius:12px;background:#e5e8ed;color:#111827;}
+ .pf-template-gallery .pf-template-card[aria-pressed=true] .pf-template-icon {color:#b98100;background:#ffedb9;}
+ .pf-template-gallery .pf-template-card .pf-template-info {min-width:0;flex:1;font-size:16px;line-height:1.25;overflow-wrap:anywhere;}
+ .pf-template-info strong {display:block;font-size:clamp(14px,1.5vw,18px);}
+ .pf-template-info small {display:block;font-size:12px;font-weight:500;color:#687386;margin-top:5px;}
+ .pf-template-gallery .pf-template-plus {position:static;flex:none;background:#fff;border:1px solid #e4e6ea;width:34px;height:34px;border-radius:50%;}
+ .pf-template-gallery .pf-template-targets > .pf-template-client-chips {display:flex;flex-wrap:wrap;gap:6px;}
+ .pf-template-gallery .pf-template-client-chip {min-height:38px;max-width:100%;padding:5px 10px;border:1px solid #e3e6eb;border-radius:9px;background:#fafbfc;}
+ .pf-template-client-chip:has(input:checked) {background:#fff5d9;border-color:#eacb70;}
+ .pf-template-client-chip input {accent-color:#ffc809;}
+ .pf-template-gallery .pf-template-preview {background:#f9fafb;}
+ .pf-template-preview > div > div {min-width:0;}
+ @media(min-width:1200px) {.pf-workout-toolbar > div:first-child {padding-right:18px;border-right:1px solid #e4e7ec;}.pf-week-grid {min-width:0;}}
+ @media(max-width:640px) {.pf-workout-toolbar {gap:6px;margin-bottom:6px;}.pf-workout-week {order:3;flex-basis:100%;}.pf-workout-actions {margin-left:auto;}.pf-template-gallery .pf-template-cards {grid-template-columns:minmax(0,1fr);max-height:290px;}.pf-template-gallery .pf-template-card {min-height:76px;padding:10px;gap:10px;}.pf-template-gallery .pf-template-card .pf-template-icon {width:44px;height:44px;}.pf-compact-week .pf-day-card {min-height:210px;}}
+}
+
+/* Keep the only horizontal scroller inside the calendar. Absolutely positioned
+   accessible labels must not use the document as their containing block. */
+@media screen {
+ .pf-compact-workout,.pf-compact-week,.pf-week-scroller {width:100%;min-width:0;max-width:100%;}
+ .pf-compact-workout {max-width:80rem;}
+ .pf-week-scroller {position:relative;overflow-x:auto;overscroll-behavior-x:contain;}
+ .pf-workout-week,.pf-workout-save,.pf-workout-save > [role=status] {min-width:0;max-width:100%;}
+ .pf-workout-save > [role=status] {flex-wrap:wrap;}
+ .pf-compact-week .pf-day-card {position:relative;min-width:0;}
+ @media(max-width:900px) {
+  .pf-workout-toolbar {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;}
+  .pf-workout-toolbar > div:first-child {grid-column:1;grid-row:1;}
+  .pf-workout-toolbar > .pf-workout-actions {grid-column:2;grid-row:1;}
+  .pf-workout-toolbar > .pf-workout-week {grid-column:1/-1;grid-row:2;}
+  .pf-workout-save {margin-left:0;}
+ }
+}

@@ -307,11 +307,11 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
   const status = workout ? effectiveStatus(workout, today) : null;
 
   return (
-    <div className="max-w-7xl mx-auto">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-5">
+    <div className="pf-compact-workout max-w-7xl mx-auto min-w-0">
+      {/* Compact header and week navigation */}
+      <div className="pf-workout-toolbar">
         <div className="min-w-0">
-          <h1 className="text-2xl sm:text-[34px] font-bold tracking-tight text-[#111827] leading-tight">
+          <h1 className="pf-workout-title text-xl sm:text-2xl font-bold tracking-tight text-[#111827] leading-tight">
             Workout Builder
           </h1>
           {clients.length > 1 && (
@@ -339,19 +339,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
           )}
         </div>
 
-        <div className="self-start sm:self-auto">
-          <ActionDropdown label="Workout actions" items={[
-            { label: 'Copy week to next week', onSelect: handleCopyWeek },
-            ...(workout ? [
-              { label: 'Copy workout to date', onSelect: () => setCopyTo(addDays(selectedDate, 7)) },
-              { label: 'Delete workout', onSelect: () => setConfirmDelete(true), destructive: true }
-            ] : [])
-          ]} />
-        </div>
-      </div>
-
-      {/* Week navigation */}
-      <div className="flex items-center justify-between gap-3 mb-3">
+      <div className="pf-workout-week">
         <div className="flex items-center gap-1">
           <button onClick={() => goWeek(-1)} aria-label="Previous week" className="p-2 rounded-lg hover:bg-gray-100 cursor-pointer">
             <ChevronLeft className="w-5 h-5" />
@@ -363,7 +351,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
             <ChevronRight className="w-5 h-5" />
           </button>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="pf-workout-save flex flex-wrap items-center gap-2">
           {onFlush && syncState ? (
             <div className="flex items-center gap-2" role="status" aria-live="polite">
               <span className={`text-xs ${syncState === 'error' ? 'text-red-600' : 'text-gray-500'}`}>
@@ -383,6 +371,16 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
               This week
             </button>
           )}
+        </div>
+      </div>
+      <div className="pf-workout-actions">
+          <ActionDropdown label="Workout actions" items={[
+            { label: 'Copy week to next week', onSelect: handleCopyWeek },
+            ...(workout ? [
+              { label: 'Copy workout to date', onSelect: () => setCopyTo(addDays(selectedDate, 7)) },
+              { label: 'Delete workout', onSelect: () => setConfirmDelete(true), destructive: true }
+            ] : [])
+          ]} />
         </div>
       </div>
 

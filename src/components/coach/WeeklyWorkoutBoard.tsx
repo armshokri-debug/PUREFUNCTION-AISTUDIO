@@ -54,12 +54,10 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
   };
 
   return (
-    <section aria-label="Weekly workout overview" className="mb-5">
-      <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
-        <div>
-          <h2 className="text-sm font-bold text-[#111827]">Weekly workout calendar</h2>
-        </div>
-        {clipboard && (
+    <section aria-label="Weekly workout overview" className="pf-compact-week relative w-full min-w-0 max-w-full mb-3">
+      <h2 className="sr-only">Weekly workout calendar</h2>
+      {clipboard && (
+        <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
           <div role="status" className="flex flex-wrap items-center gap-2 text-xs font-semibold rounded-xl bg-[#FFF4CF] px-3 py-2 text-[#92400E]">
             <span>{clipboard.mode === 'copy' ? 'Copy' : 'Move'} {formatDate(clipboard.fromDate, { weekday: true })} → choose Paste here</span>
             <button type="button" onClick={() => setClipboard(null)} aria-label="Cancel workout transfer"
@@ -67,12 +65,12 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
               <X className="w-3.5 h-3.5" /> Cancel
             </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
       <p className="text-[11px] text-gray-500 mb-2 xl:hidden">Swipe for more days.</p>
       <div role="region" tabIndex={0} aria-label="Scroll the full seven-day workout calendar"
-        className="overflow-x-auto overscroll-x-contain pb-3 rounded-2xl">
-        <div className="grid grid-cols-7 gap-2 min-w-[980px] xl:min-w-0 items-stretch">
+        className="pf-week-scroller relative w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain pb-2 rounded-2xl">
+        <div className="pf-week-grid grid grid-cols-7 gap-2 min-w-[980px] xl:min-w-0 items-stretch">
           {days.map((date) => {
             const workout = workoutOn(client, date);
             const groups = workout ? workoutExerciseGroups(workout.blocks) : [];
@@ -140,7 +138,7 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
                 {workout ? (
                   <>
                     <div className="text-xs font-bold text-[#111827] leading-snug break-words mb-1">{workout.title || 'Workout'}</div>
-                    {workout.focus && <div className="text-[11px] text-gray-500 mb-2 break-words">{workout.focus}</div>}
+                    
                     <div className="space-y-1.5 flex-1">
                       {workout.blocks.map((block, i) => {
                         const group = groups[i];
@@ -159,14 +157,14 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
                           </div>
                           {block.loadKg > 0 && <div className="text-[10px] text-gray-500">{formatWeight(block.loadKg)}</div>}
                           {block.restSec > 0 && <div className="text-[10px] text-gray-500">Rest {block.restSec}s</div>}
-                          {block.notes && <p className="text-[10px] text-gray-600 mt-0.5 break-words">{block.notes}</p>}
+                          
                         </div>
                         );
                       })}
                       {workout.blocks.length === 0 && <p className="text-xs text-gray-400">No exercises yet</p>}
                     </div>
                   </>
-                ) : <p className="pf-workout-empty flex-1 text-xs text-gray-500 pt-2 pb-3">No workout planned</p>}
+                ) : <p className="pf-workout-empty flex-1 text-xs text-gray-500 pt-1 pb-2">No workout planned</p>}
                 {(workout || (clipboard && clipboard.fromDate !== date)) && (
                 <div className="mt-3 pt-2 border-t border-gray-100 space-y-1.5">
                   {workout && (

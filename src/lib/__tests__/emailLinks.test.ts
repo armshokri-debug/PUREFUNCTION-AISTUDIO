@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveAppUrl } from '../../../supabase/functions/_shared/app-url';
+import { resolveAppUrl, coachInviteUrl, isCoachSignup } from '../../../supabase/functions/_shared/app-url';
 
 describe('recovered email links', () => {
   it('points missing and retired production settings at the recovered app', () => {
@@ -14,5 +14,17 @@ describe('recovered email links', () => {
     const url = new URL(resolveAppUrl()); url.searchParams.set('verify', 'test-token');
     expect(url.pathname).toBe('/PUREFUNCTION-AISTUDIO/');
     expect(url.searchParams.get('verify')).toBe('test-token');
+  });
+});
+
+describe('coach invite release URL',()=>{
+  it('uses verified production path even when APP_URL is stale or points to another site',()=>{
+    const url=coachInviteUrl('https://old.example.invalid/broken?join=x#old','https://rugwzvztweiffprkxfdc.supabase.co');
+    expect(url).toBe('https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/?coach=signup');
+    expect(isCoachSignup(new URL(url).search)).toBe(true);
+  });
+  it('preserves staging and does not recognize lookalike project hosts',()=>{
+    expect(coachInviteUrl('https://staging.example.com/','https://rugwzvztweiffprkxfdc.supabase.co.example.invalid')).toBe('https://staging.example.com/?coach=signup');
+    expect(isCoachSignup('?coach=other')).toBe(false);
   });
 });
