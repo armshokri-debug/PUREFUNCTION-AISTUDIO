@@ -14,7 +14,7 @@ export function ClientOverview({client,onSelect}:{client:ClientProfile;onSelect:
   const today=todayISO();
   const start=startOfWeek(today);
   const history=useMemo(()=>({...client,workouts:(client.workouts??[]).filter(w=>w.date<=today)}),[client,today]);
-  const lifts=useMemo(()=>loggedExercises(history).map(l=>({...l,points:strengthSeries(history,l.id).e1rm.filter(p=>Number.isFinite(p.value)&&p.value>0)})).filter(l=>l.points.length).sort((a,b)=>b.points.at(-1)!.date.localeCompare(a.points.at(-1)!.date)||b.points.length-a.points.length),[history]);
+  const lifts=useMemo(()=>loggedExercises(history).slice(0,3).map(l=>({...l,points:strengthSeries(history,l.id).e1rm.filter(p=>Number.isFinite(p.value)&&p.value>0)})).filter(l=>l.points.length).sort((a,b)=>b.points.at(-1)!.date.localeCompare(a.points.at(-1)!.date)||b.points.length-a.points.length),[history]);
   const lift=lifts[0];
   const points=(lift?.points??[]).map(p=>({...p,value:roundLb(p.value)}));
   const latest=points.at(-1);
@@ -72,7 +72,7 @@ export function ClientOverview({client,onSelect}:{client:ClientProfile;onSelect:
           <div className="w-[82px] h-[82px] rounded-full border-[6px] border-[#F3D475] bg-[#FFFDF4] flex flex-col items-center justify-center shrink-0"><span className="text-lg font-bold tabular-nums">{target??'—'}</span><span className="text-[10px] text-gray-600">kcal target</span></div>
           <div className="flex-1 min-w-0 space-y-2">{macros.map(([label,v])=><div key={label}><div className="flex justify-between gap-1 text-xs"><span>{label}</span><span className="font-semibold">{typeof v==='number'&&Number.isFinite(v)&&v>0?v+' g':'—'}</span></div><div className="h-1 rounded-full bg-gray-100 mt-1"><div className="h-full rounded-full bg-[#FFC809]" style={{width:`${typeof v==='number'&&v>0&&Number.isFinite(v)&&macroTotal>0?v/macroTotal*100:0}%`}}/></div></div>)}</div>
         </div>
-        <p className="text-[11px] text-gray-600 mt-2">Prescribed daily targets, not consumption.</p>
+        <p className="text-[11px] text-gray-600 mt-2">Prescribed daily targets · bars show relative target grams, not consumption.</p>
       </section>
     </div>
   </div>;
