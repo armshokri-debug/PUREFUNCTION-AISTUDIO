@@ -4,7 +4,7 @@ import { weeklyProgress } from '../progressIntegrity';
 import { compareAssessments, saveAssessment } from '../assessments';
 import type { Workout } from '../../types';
 const profile=()=>createClientProfile({name:'QA',email:'qa@example.invalid',phaseNumber:1,phaseName:'Reposition'});
-const workout=(date:string,status:Workout['status'])=>({date,status,blocks:[]} as Workout);
+const workout=(date:string,status:Workout['status']):Workout=>({id:'qa-'+date,title:'QA workout',focus:'',date,status,blocks:[]});
 
 describe('progress data integrity',()=>{
   it('does not invent workouts or a completion rate without scheduled sessions',()=>{
