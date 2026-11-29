@@ -350,6 +350,14 @@ const today = iso(new Date());
   await C.getByRole('button', { name: 'New exercise' }).click();
   await C.locator('input[type=file][accept^="video"]').setInputFiles(path.join(__dirname, 'fixtures', 'demo.webm'));
   await C.getByText(/checked, plays fine/).waitFor({ timeout: 15000 });
+  const coverTime = await C.locator('video[controls]').evaluate(async el=>{
+    if(el.readyState<2) await new Promise(resolve=>el.addEventListener('loadeddata',resolve,{once:true}));
+    const target=Math.min(0.3,el.duration/2);
+    if(Math.abs(el.currentTime-target)>0.01) await new Promise(resolve=>{el.addEventListener('seeked',resolve,{once:true});el.currentTime=target;});
+    return el.currentTime;
+  });
+  await C.getByRole('button',{name:'Use current frame as cover',exact:true}).click();
+  await C.getByText(/^Cover: /).waitFor();
   await C.getByRole('textbox', { name: 'Exercise name', exact: true }).fill('Ryan Wall Drill');
   await C.getByRole('button', { name: 'Save' }).click();
   await C.waitForTimeout(2000);
@@ -357,6 +365,7 @@ const today = iso(new Date());
   ok(files.length === 1, 'video uploaded to cloud storage (' + files.join(',') + ')');
   const exRow = mock.db.exercises.find((e) => e.data.name === 'Ryan Wall Drill');
   ok(exRow && exRow.data.video.kind === 'storage', 'exercise with cloud video saved to the database');
+  ok(typeof exRow?.data.video.coverTimeSec==='number' && Math.abs(exRow.data.video.coverTimeSec-coverTime)<0.15,'chosen cover frame persists in exercise JSON without a separate storage object');
 
   // Exercise/media ownership: one coach can view shared training content, but
   // must not edit/delete another coach's exercise or upload/delete their media.
