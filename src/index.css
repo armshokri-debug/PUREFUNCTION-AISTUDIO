@@ -263,3 +263,5 @@
   .pf-coach-main .pf-progress-chart-surface { background:linear-gradient(180deg,#fffdf5,#fff);border:1px solid #f0ead7; }
   .pf-coach-main [data-pf-client-overview] h3 { letter-spacing:-.015em; }
 }
+
+@media screen { .pf-coach-main .pf-library-row {box-shadow:0 2px 8px rgba(17,24,39,.045);} }
