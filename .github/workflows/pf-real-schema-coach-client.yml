@@ -8,6 +8,7 @@ on:
       - 'scripts/migration/scoped-load-benchmark.mjs'
       - 'src/cloud/readCloudRows.ts'
       - 'supabase/proposals/postgrest_pt409_stale_conflicts.sql'
+      - 'supabase/proposals/p0_result_integrity_20261129.sql'
 
 permissions:
   contents: read
@@ -19,7 +20,8 @@ jobs:
       (github.event.pull_request.head.ref == 'qa/coach-client-isolation-20261122' ||
        github.event.pull_request.head.ref == 'qa/workout-logging-integration-20261124' ||
        github.event.pull_request.head.ref == 'safety/postgrest-stale-conflict-20261124' ||
-       github.event.pull_request.head.ref == 'perf/bounded-workout-load-20261129')
+       github.event.pull_request.head.ref == 'perf/bounded-workout-load-20261129' ||
+       github.event.pull_request.head.ref == 'safety/p0-infrastructure-20261129')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -133,7 +135,7 @@ jobs:
           echo 'PASS: cross-schema auth.users profile trigger reattached in isolated Docker'
 
       - name: Apply reviewed non-retryable conflict codes in disposable local DB
-        if: github.event.pull_request.head.ref != 'perf/bounded-workout-load-20261129'
+        if: github.event.pull_request.head.ref != 'perf/bounded-workout-load-20261129' && github.event.pull_request.head.ref != 'safety/p0-infrastructure-20261129'
         shell: bash
         run: |
           set -euo pipefail
@@ -144,10 +146,20 @@ jobs:
           psql "$local_db" -X -tA -c "select pg_get_functiondef('public.pf_update_program_template(text,jsonb,jsonb)'::regprocedure) like '%PT409%'" | grep -qx t
           echo "PASS: local synthetic RPCs use non-retryable PT409 with security intact"
 
+      - name: Apply P0 integrity proposal to disposable local database only
+        if: github.event.pull_request.head.ref == 'safety/p0-infrastructure-20261129'
+        shell: bash
+        run: |
+          set -euo pipefail
+          local_db="$(node -e "let s=require(process.env.RUNNER_TEMP+'/pf-local-status.json'); console.log(s.DB_URL||s.db_url||'')")"
+          node -e "const u=new URL(process.argv[1]); if(!['localhost','127.0.0.1'].includes(u.hostname))process.exit(1)" "$local_db"
+          psql "$local_db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/p0_result_integrity_20261129.sql >/dev/null
+
       - name: Check synthetic coach/client ownership, RLS and persistence
         shell: bash
         env:
           PF_PERFORMANCE_TEST: ${{ github.event.pull_request.head.ref == 'perf/bounded-workout-load-20261129' && '1' || '0' }}
+          PF_P0_TEST: ${{ github.event.pull_request.head.ref == 'safety/p0-infrastructure-20261129' && '1' || '0' }}
         run: node --import tsx scripts/migration/coach-client-isolation.mjs "$RUNNER_TEMP/pf-local-status.json"
 
       - name: Destroy isolated database and confidential temporary schema

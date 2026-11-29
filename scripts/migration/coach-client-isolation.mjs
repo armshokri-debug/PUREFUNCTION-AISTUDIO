@@ -149,6 +149,16 @@ try {
       rpe:7,pain:false,clientNote:'Synthetic result'
     }]
   };
+  if(process.env.PF_P0_TEST==='1'){
+    const invalid=await member.user.rpc('save_workout_results_secure',{
+      p_workout_id:workout,p_client_id:cid,p_expected_version:baseline.updated_at,p_results:{...results,status:null}
+    });
+    assert.equal(invalid.error?.code,'22023','Null status must be rejected');
+    const unchanged=await ok(member.user.from('workouts').select('data,updated_at').eq('id',workout).single());
+    assert.equal(unchanged.updated_at,baseline.updated_at);
+    assert.deepEqual(unchanged.data,baseline.data);
+    console.log('PASS: null status rejected without mutation');
+  }
   const response=await ok(member.user.rpc('save_workout_results_secure',{
     p_workout_id:workout,p_client_id:cid,
     p_expected_version:baseline.updated_at,p_results:results
