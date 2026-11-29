@@ -141,7 +141,8 @@ export function searchLocalFoods(query:string):FoodRow[] {
     const partial=tokens.every(t=>allWords.some(w=>w.startsWith(t)));
     const nameMatch=tokens.every(t=>nameWords.includes(t));
     const riceVariant=q==='rice'&&['white-rice','white-rice-raw','brown-rice','brown-rice-raw'].includes(row[0]);
-    const score=row[0]===alias?120:n===q||slug===q?110:riceVariant?100:nameMatch?80:full?50:partial?10:0;
+    const salmonVariant=q==='salmon'&&row[2]==='175168';
+    const score=row[0]===alias?120:n===q||slug===q?110:riceVariant||salmonVariant?100:nameMatch?80:full?50:partial?10:0;
     return {row,score:score>0?score+(row[0].startsWith('fdc-')?0:10):0,full:full||row[0]===alias};
   });
   const exact=candidates.some(x=>x.full);
