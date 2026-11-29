@@ -68,7 +68,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             />
             <AssessmentHistory key={client.id} assessments={client.assessments} client={client} onUpdateClient={onUpdateClient} />
           </>
-      ) : <p className="text-sm text-gray-500 mb-4">No completed assessment yet.</p>}
+      ) : <p className="text-sm text-gray-500 mb-4">No assessments for {client.name} yet</p>}
       <ProgressCharts key={`charts-${client.id}`} client={client} onUpdateClient={onUpdateClient} />
         <BeforeAfter key={`ba-${client.id}`} client={client} />
         <PatternSpectrum client={client} />
@@ -139,7 +139,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
       </div>
 
       <WeeklyProgress client={client} />
-      <LegacyProgressArchive client={client} />
+      <LegacyProgressArchive client={client} coachOnly />
     </div>
   );
 };
