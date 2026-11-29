@@ -75,7 +75,7 @@ export function FoodDiary({ clientId, readOnly = false }: { clientId: string; re
     {error && <p role="alert" className="text-sm text-red-700 mb-3">{error}</p>}
     {!readOnly && <form className="grid gap-3 min-w-0" onSubmit={async (event) => {
       event.preventDefault();
-      if (!ready || locked || !mealDescription || mealDescription.length>2000 || (estimates && !reviewed) || (selectedFoods.length>0 && !estimates)) return;
+      if (!ready || locked || !mealDescription || mealDescription.length>2000 || (estimates && !reviewed) || (!estimates && !manualOpen) || (selectedFoods.length>0 && !estimates)) return;
       const requestScope = scope.current;
       setBusy(true); setError(null);
       key.current ??= crypto.randomUUID();
