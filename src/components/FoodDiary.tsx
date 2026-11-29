@@ -41,14 +41,14 @@ export function FoodDiary({ clientId, readOnly = false, compact = false, preview
   const load = async () => {
     if(readOnly&&compact){
       const sb=supabase!;
-      const entries=await readCloudRows<Entry>((after,size,count)=>{
+      const requestScope=scope.current;
+      const [entries,items]=await Promise.all([readCloudRows<Entry>((after,size,count)=>{
         const q=sb.from('food_entries').select('id,date,description,status',count?{count:'exact'}:{}).eq('client_id',clientId).order('id').limit(size);
         return after===null?q:q.gt('id',after);
-      });
-      const items=await readCloudRows<Item>((after,size,count)=>{
+      },()=>scope.current!==requestScope),readCloudRows<Item>((after,size,count)=>{
         const q=sb.from('food_items').select('id,entry_id,name,kcal,protein',count?{count:'exact'}:{}).eq('client_id',clientId).order('id').limit(size);
         return after===null?q:q.gt('id',after);
-      });
+      },()=>scope.current!==requestScope)]);
       return {entries:entries.sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id)),items};
     }
     const [a, b] = await Promise.all([
@@ -163,7 +163,7 @@ export function FoodDiary({ clientId, readOnly = false, compact = false, preview
       <p className="font-semibold">{entry.date} · {entry.description}</p>
       {items.filter((item) => item.entry_id === entry.id).map((item, i) => <p key={i} className="text-gray-600">{item.name} · {item.kcal ?? 'Unknown'} kcal · {item.protein ?? 'Unknown'} g protein</p>)}
     </li>)}</ul>
-  </section>;
+  </section></>;
 }
 
 /** Decorative category illustrations never identify a meal or modify its logged data. */
@@ -185,10 +185,10 @@ function CompactFoodLog({entries,items,ready,error,preview,showHistory,onToggle}
  const valid=daily.filter(d=>d.kcal!==null);
  const max=Math.max(1,...valid.map(d=>d.kcal!));
  const rows=showHistory?entries:entries.slice(0,3);
- return <section className="pf-surface p-3 sm:p-4 min-w-0" aria-label="Recent food log">
-   <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-bold">Recent food log</h3>{entries.length>3&&<button type="button" onClick={onToggle} aria-expanded={showHistory} className="min-h-[44px] text-xs font-semibold">{showHistory?'Show less':'View all ('+entries.length+')'}</button>}</div>
+ return <>{!preview&&<section className="pf-surface p-4 min-w-0 pf-diary-chart" aria-label="Food diary last 7 days"><h3 className="text-base font-bold">Last 7 days</h3><p className="text-xs text-gray-600 mb-2">Logged food diary calories</p><div className="grid grid-cols-7 gap-1 items-end h-28">{daily.map(d=><div key={d.date} className="min-w-0 flex flex-col items-center h-full justify-end"><span className="text-[10px] tabular-nums">{d.kcal===null?'—':Math.round(d.kcal)}</span><div className="flex-1 w-full flex items-end bg-gray-100 mt-1 rounded-t overflow-hidden"><div className="w-full bg-gradient-to-t from-[#A16207] to-[#FFC809]" style={{height:d.kcal===null?'0%':d.kcal/max*100+'%'}}/></div><span className="text-[10px] text-gray-600">{dayShort(d.date)}</span></div>)}</div><p className="text-[11px] mt-2 text-gray-600">{error?'Food diary unavailable':!ready?'Loading diary…':valid.length?Math.round(valid.reduce((n,d)=>n+d.kcal!,0)/valid.length)+' kcal average on '+valid.length+' days with known meal values':'No days with complete calorie values'} · logged meals only</p></section>}<section className="pf-surface p-3 sm:p-4 min-w-0 pf-diary-list" aria-label="Recent food log">
+   <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-bold">Recent food log</h3>{!preview&&entries.length>3&&<button type="button" onClick={onToggle} aria-expanded={showHistory} className="min-h-[44px] text-xs font-semibold">{showHistory?'Show less':'View all ('+entries.length+')'}</button>}</div>
    {error?<p role="alert" className="text-xs text-red-700">{error}</p>:!ready?<p role="status" className="text-xs text-gray-600">Loading diary…</p>:!entries.length?<p className="text-xs text-gray-600 py-2">No meals recorded yet.</p>:<>
-   {!preview&&<div className="rounded-xl bg-gray-50 p-2 my-2"><p className="text-xs font-semibold">Food diary · last 7 days</p><div className="grid grid-cols-7 gap-1 items-end h-20">{daily.map(d=><div key={d.date} className="min-w-0 flex flex-col items-center h-full justify-end"><span className="text-[10px] tabular-nums">{d.kcal===null?'—':Math.round(d.kcal)}</span><div className="flex-1 w-full flex items-end bg-gray-100 mt-1 rounded-t overflow-hidden"><div className="w-full bg-gradient-to-t from-[#A16207] to-[#FFC809]" style={{height:d.kcal===null?'0%':d.kcal/max*100+'%'}}/></div><span className="text-[10px] text-gray-600">{dayShort(d.date)}</span></div>)}</div><p className="text-[11px] mt-2 text-gray-600">{valid.length?Math.round(valid.reduce((n,d)=>n+d.kcal!,0)/valid.length)+' kcal average on '+valid.length+' days with known meal values':'No days with complete calorie values'} · logged meals only</p></div>}
+
    <ul className="divide-y divide-gray-100">{rows.map(entry=><li key={entry.id} className="flex gap-2 items-start py-2 min-w-0"><FoodIllustration name={(byEntry.get(entry.id)??[]).map(i=>i.name).join(' ')||entry.description}/><div className="min-w-0 flex-1"><p className="text-xs font-semibold break-words">{entry.description}</p><p className="text-[11px] text-gray-600">{entry.date}</p>{(byEntry.get(entry.id)??[]).map(i=><p key={i.id} className="text-[11px] text-gray-600 break-words">{i.name} · {i.kcal??'Unknown'} kcal · {i.protein??'Unknown'} g protein</p>)}</div></li>)}</ul></>}
  </section>;
 }
