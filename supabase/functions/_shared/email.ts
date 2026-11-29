@@ -22,8 +22,8 @@ export { classifyMailFailure, CooldownTracker, cors, DEFAULT_FROM, isValidEmail,
 export type { SendEmailOptions, SendResult };
 
 function emailSender(senderSecret?: 'TRANSACTIONAL_EMAIL_FROM') {
-  return (to: string, subject: string, html: string, options?: SendEmailOptions): Promise<SendResult> =>
-    sendEmailWith(
+  return async (to: string, subject: string, html: string, options?: SendEmailOptions): Promise<SendResult> => {
+    const result = await sendEmailWith(
       {
         apiKey: Deno.env.get('RESEND_API_KEY'),
         from: (senderSecret ? Deno.env.get(senderSecret) : undefined)
@@ -34,6 +34,11 @@ function emailSender(senderSecret?: 'TRANSACTIONAL_EMAIL_FROM') {
       html,
       options
     );
+    // Provider acceptance is not recipient delivery; never log addresses, bodies or tokens.
+    if (result.ok) console.info(JSON.stringify({ event: 'email_provider_accepted' }));
+    else console.warn(JSON.stringify({ event: 'email_provider_failure', reason: classifyMailFailure(result), status: result.status }));
+    return result;
+  };
 }
 
 export const sendEmail = emailSender();

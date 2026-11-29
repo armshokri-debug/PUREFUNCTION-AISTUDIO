@@ -48,7 +48,7 @@ export function layout(heading: string, paragraphs: string[], button?: { text: s
   </div></body></html>`;
 }
 
-export type SendResult = { ok: true } | { ok: false; error: string; status: number };
+export type SendResult = { ok: true } | { ok: false; error: string; status: number; deliveryUnknown?: true };
 
 export interface SendEmailOptions {
   /** Optional Resend Idempotency-Key (max 256 chars, deduplicates for 24 hours). */
@@ -95,10 +95,13 @@ export async function sendEmailWith(
       signal: AbortSignal.timeout(config.timeoutMs ?? 15000)
     });
   } catch {
-    return { ok: false, status: 502, error: 'Email service could not be reached. Try again.' };
+    return { ok: false, status: 502, deliveryUnknown: true, error: 'Email delivery could not be confirmed. Check your inbox before requesting another email.' };
   }
 
   if (res.ok) return { ok: true };
+  if (res.status >= 500 || res.status === 408 || res.status === 409) {
+    return { ok: false, status: 502, deliveryUnknown: true, error: 'Email delivery could not be confirmed. Check your inbox before requesting another email.' };
+  }
   const body = await res.json().catch(() => ({}));
   const msg = String((body as { message?: string }).message ?? res.statusText ?? '').trim();
   if (/testing emails|verify a domain|own email address|domain is not verified/i.test(msg)) {
@@ -115,11 +118,12 @@ export async function sendEmailWith(
       error: 'Too many emails sent right now. Wait a moment and try again.'
     };
   }
-  return { ok: false, status: 502, error: `Email service error: ${msg || `HTTP ${res.status}`}` };
+  return { ok: false, status: 502, error: 'Email service rejected the request. Please contact support if this persists.' };
 }
 
 /** Classifies a SendResult failure into a fixed PII-free operational reason code. */
 export function classifyMailFailure(result: Extract<SendResult, { ok: false }>): string {
+  if (result.deliveryUnknown) return 'delivery_unknown';
   if (/only to your own address|verify.*domain/i.test(result.error)) return 'test_sender_restricted';
   if (/RESEND_API_KEY missing/.test(result.error)) return 'mail_not_configured';
   if (result.status === 429) return 'rate_limited';

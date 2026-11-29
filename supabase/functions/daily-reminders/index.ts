@@ -5,6 +5,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { APP_URL, sendEmail } from '../_shared/email.ts';
 import { handleDailyReminders } from './handler.ts';
+import { readReminderRows } from './read-rows.ts';
 
 Deno.serve(async (req) => {
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
@@ -22,12 +23,16 @@ Deno.serve(async (req) => {
       return { ok: data === true, error };
     },
     getWorkoutsForDate: async (date) => {
-      const { data, error } = await admin.from('workouts').select('client_id, data').eq('date', date);
-      return { data, error };
+      return readReminderRows<{id:string;client_id:string;data:any}>((after,limit,count)=>{
+        const q=admin.from('workouts').select('id,client_id,data',count?{count:'exact'}:{}).eq('date',date).order('id').limit(limit);
+        return after===null?q:q.gt('id',after);
+      });
     },
     getJoinedClientIds: async () => {
-      const { data, error } = await admin.from('profiles').select('client_id').eq('role', 'client');
-      return { data, error };
+      return readReminderRows<{id:string;client_id:string|null}>((after,limit,count)=>{
+        const q=admin.from('profiles').select('id,client_id',count?{count:'exact'}:{}).eq('role','client').order('id').limit(limit);
+        return after===null?q:q.gt('id',after);
+      });
     },
     getClientById: async (clientId) => {
       const { data, error } = await admin.from('clients').select('email, data').eq('id', clientId).maybeSingle();

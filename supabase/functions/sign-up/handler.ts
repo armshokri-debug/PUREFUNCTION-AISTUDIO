@@ -139,7 +139,10 @@ export async function handleSignUp(req: Request, deps: SignUpDeps): Promise<Resp
   const sent = await sendLink(registrationEmail, hashedToken, 'signup');
   if (!sent.ok) {
     report('signup_verification_failed', classifyMailFailure(sent), sent.status);
-    // Roll back this unconfirmed registration so the person can retry cleanly.
+    // Unknown delivery is not proof of rejection. Preserve the account and
+    // its verification token; a subsequent request uses the existing-account path.
+    if (sent.deliveryUnknown) return generic();
+    // Roll back only after a definite rejection.
     try {
       await deps.deleteUser(userId);
     } catch {

@@ -129,11 +129,14 @@ export async function handleSendInvite(req: Request, deps: SendInviteDeps): Prom
 
   if (!sent.ok) {
     // Roll back ONLY an account created by this invocation, never an existing user.
-    if (!existing.data && 'userId' in generated && typeof generated.userId === 'string') {
+    // A timeout/5xx can occur after the provider accepted the email. Preserve
+    // its account and token; the existing-account resend path remains available.
+    if (!sent.deliveryUnknown && !existing.data && 'userId' in generated && typeof generated.userId === 'string') {
       try { await deps.deleteNewUser(generated.userId); } catch {
         console.warn(JSON.stringify({ event: 'invite_cleanup_failed' }));
       }
     }
+    if (sent.deliveryUnknown) deps.cooldown?.mark(cooldownKey, INVITE_COOLDOWN_MS, now);
     return json(sent.status, { error: sent.error });
   }
 
