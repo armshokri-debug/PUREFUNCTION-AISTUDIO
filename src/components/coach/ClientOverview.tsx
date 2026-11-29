@@ -31,7 +31,7 @@ export function ClientOverview({client,onSelect}:{client:ClientProfile;onSelect:
   const days=Array.from({length:7},(_,i)=>addDays(start,i));
   const week=days.map(date=>({date,workout:(client.workouts??[]).find(w=>w.date===date)}));
   const open=(section:ClientSection,label:string,dark=false)=><button type="button" aria-label={label} onClick={()=>onSelect(section)} className={`min-h-[44px] inline-flex shrink-0 items-center gap-1 rounded-full px-3 text-xs font-semibold cursor-pointer ${dark?'bg-white/10 text-white hover:bg-white/20':'bg-gray-100 text-[#111827] hover:bg-[#FFF4CF]'}`}>View <ArrowUpRight className="w-3.5 h-3.5"/></button>;
-  return <div className="pf-overview-grid grid grid-cols-1 gap-3 mt-3 min-w-0" data-pf-client-overview>
+  return <div className="pf-overview-grid grid grid-cols-1 gap-2.5 mt-3 min-w-0" data-pf-client-overview>
     <section aria-label="Client performance preview" className="pf-hero p-3 sm:p-4 min-w-0">
       <div className="flex items-center justify-between gap-2 mb-3">
         <div className="flex items-center gap-2 min-w-0"><TrendingUp className="w-4 h-4 text-[#FFC809] shrink-0"/><h3 className="text-xs uppercase tracking-[.12em] font-semibold text-white">Performance trend</h3></div>
@@ -48,7 +48,7 @@ export function ClientOverview({client,onSelect}:{client:ClientProfile;onSelect:
       </div>
       {lifts.length>1&&<div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3 border-t border-white/10 pt-3">{lifts.slice(1,3).map(l=><div key={l.id} className="flex justify-between items-center gap-2 text-xs min-w-0"><span className="pf-muted truncate">{l.name}</span><span className="font-semibold text-white shrink-0">{formatWeight(l.points.at(-1)!.value)}</span></div>)}</div>}
     </section>
-    <section className="pf-surface p-3 sm:p-4" aria-label="Client weekly workout preview">
+    <section className="pf-surface p-3 sm:p-4 min-w-0" aria-label="Client weekly workout preview">
       <div className="flex items-center justify-between gap-2 mb-2"><h3 className="font-semibold text-sm flex items-center gap-2"><CalendarDays className="w-4 h-4 text-[#9A6500]"/>Workout plan</h3>{open('exercises','View client workout plan')}</div>
       <div className="pf-preview-week grid grid-cols-4 gap-1.5">
         {week.map(({date,workout})=><div key={date} className={`min-w-0 rounded-xl border px-1.5 py-2 text-center ${date===today?'bg-[#FFF4CF] border-[#E8B400]':'bg-[#F7F8FA] border-gray-100'}`}>
