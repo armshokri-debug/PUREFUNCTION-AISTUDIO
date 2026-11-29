@@ -194,6 +194,12 @@ try {
     'moving ownership to another coach');
   console.log('PASS: workout persistence and rejected cross-tenant create/delete/ownership reassignment');
 
+  // Optional performance benchmark; only local, synthetic, authenticated requests.
+  if (process.env.PF_PERFORMANCE_TEST === '1') {
+    const { benchmarkScopedLoad } = await import('./scoped-load-benchmark.mjs');
+    await benchmarkScopedLoad({api, db, coach:coachA.user, member:member.user, foreign:coachB.user, coachId:coachA.uid, clientId:cid, prefix:t});
+  }
+
   // Disaster rollback rehearsal: only fake rows in the loopback Docker instance.
   // This verifies scoped PostgreSQL data recovery, NOT a full Supabase service failover.
   const snapshot = (process.env.RUNNER_TEMP || '/tmp') + '/pf-fake-rollback-' + t + '.dump';

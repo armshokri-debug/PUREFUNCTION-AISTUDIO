@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/pf-real-schema-coach-client.yml'
       - 'scripts/migration/coach-client-isolation.mjs'
+      - 'scripts/migration/scoped-load-benchmark.mjs'
+      - 'src/cloud/readCloudRows.ts'
       - 'supabase/proposals/postgrest_pt409_stale_conflicts.sql'
 
 permissions:
@@ -16,7 +18,8 @@ jobs:
       github.event.pull_request.head.repo.full_name == 'armshokri-debug/PUREFUNCTION-AISTUDIO' &&
       (github.event.pull_request.head.ref == 'qa/coach-client-isolation-20261122' ||
        github.event.pull_request.head.ref == 'qa/workout-logging-integration-20261124' ||
-       github.event.pull_request.head.ref == 'safety/postgrest-stale-conflict-20261124')
+       github.event.pull_request.head.ref == 'safety/postgrest-stale-conflict-20261124' ||
+       github.event.pull_request.head.ref == 'perf/bounded-workout-load-20261129')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -130,6 +133,7 @@ jobs:
           echo 'PASS: cross-schema auth.users profile trigger reattached in isolated Docker'
 
       - name: Apply reviewed non-retryable conflict codes in disposable local DB
+        if: github.event.pull_request.head.ref != 'perf/bounded-workout-load-20261129'
         shell: bash
         run: |
           set -euo pipefail
@@ -142,7 +146,9 @@ jobs:
 
       - name: Check synthetic coach/client ownership, RLS and persistence
         shell: bash
-        run: node scripts/migration/coach-client-isolation.mjs "$RUNNER_TEMP/pf-local-status.json"
+        env:
+          PF_PERFORMANCE_TEST: ${{ github.event.pull_request.head.ref == 'perf/bounded-workout-load-20261129' && '1' || '0' }}
+        run: node --import tsx scripts/migration/coach-client-isolation.mjs "$RUNNER_TEMP/pf-local-status.json"
 
       - name: Destroy isolated database and confidential temporary schema
         if: always()

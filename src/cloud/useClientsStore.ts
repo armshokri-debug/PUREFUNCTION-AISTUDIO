@@ -9,6 +9,7 @@ import type { Profile } from './Session';
 import { workoutResults } from './workoutResults';
 import { isVersionConflictCode } from './versionConflict';
 import { syncRetryDelay } from './syncRetry';
+import { readCloudRows } from './readCloudRows';
 
 export type SyncState = 'saved' | 'saving' | 'error' | 'offline';
 
@@ -139,28 +140,43 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     let cancelled = false;
     (async () => {
       if (loadedFor.current !== profile.id) setLoaded(false); // first load only: later refreshes stay silent
-      const [c, w] = await Promise.all([
-        supabase.from('clients').select('id, email, data, updated_at'),
-        supabase.from('workouts').select('id, client_id, date, data, updated_at')
-      ]);
-      if (cancelled) return;
-      if (c.error || w.error) {
-        setLoadError((c.error ?? w.error)!.message);
+      blocked.current = true;
+      let clientRows: ClientRow[];
+      let workoutRows: WorkoutRow[];
+      try {
+        const sb = supabase!;
+        [clientRows, workoutRows] = await Promise.all([
+          readCloudRows<ClientRow>((after, size, count) => {
+            const query = sb.from('clients').select('id, email, data, updated_at', count ? {count:'exact'} : {}).order('id').limit(size);
+            return after === null ? query : query.gt('id', after);
+          }, () => cancelled),
+          readCloudRows<WorkoutRow>((after, size, count) => {
+            const query = sb.from('workouts').select('id, client_id, date, data, updated_at', count ? {count:'exact'} : {}).order('id').limit(size);
+            return after === null ? query : query.gt('id', after);
+          }, () => cancelled)
+        ]);
+      } catch (e) {
+        if (cancelled) return;
+        setLoadError(e instanceof Error ? e.message : 'Unable to load complete records. Please reload.');
+        setSync('error');
         setLoaded(true);
         return;
       }
+      if (cancelled) return;
       const byClient = new Map<string, Workout[]>();
       pushedWorkouts.current.clear();
       workoutVersions.current.clear();
-      for (const r of (w.data ?? []) as WorkoutRow[]) {
+      for (const r of workoutRows) {
         if (r.updated_at) workoutVersions.current.set(r.id, r.updated_at);
         const wo = { ...r.data, id: r.id, date: r.date };
         pushedWorkouts.current.set(r.id, stableStringify(workoutRow(r.client_id, wo)));
-        byClient.set(r.client_id, [...(byClient.get(r.client_id) ?? []), wo]);
+        const group = byClient.get(r.client_id);
+        if (group) group.push(wo);
+        else byClient.set(r.client_id, [wo]);
       }
       pushedClients.current.clear();
       clientVersions.current.clear();
-      const list = ((c.data ?? []) as ClientRow[])
+      const list = clientRows
         .map((r) => {
           if (r.updated_at) clientVersions.current.set(r.id, r.updated_at);
           const profileDoc = { ...r.data, id: r.id, email: r.email } as ClientProfile;
