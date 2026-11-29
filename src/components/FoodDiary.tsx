@@ -53,7 +53,7 @@ export function FoodDiary({ clientId, readOnly = false, compact = false, preview
     }
     const [a, b] = await Promise.all([
       supabase!.from('food_entries').select('id,date,description,status').eq('client_id', clientId).order('date', { ascending: false }),
-      supabase!.from('food_items').select('entry_id,name,kcal,protein').eq('client_id', clientId)
+      supabase!.from('food_items').select('id,entry_id,name,kcal,protein').eq('client_id', clientId)
     ]);
     if (a.error || b.error) throw a.error ?? b.error;
     return { entries: a.data as Entry[], items: b.data as Item[] };
@@ -163,7 +163,7 @@ export function FoodDiary({ clientId, readOnly = false, compact = false, preview
       <p className="font-semibold">{entry.date} · {entry.description}</p>
       {items.filter((item) => item.entry_id === entry.id).map((item, i) => <p key={i} className="text-gray-600">{item.name} · {item.kcal ?? 'Unknown'} kcal · {item.protein ?? 'Unknown'} g protein</p>)}
     </li>)}</ul>
-  </section></>;
+  </section>;
 }
 
 /** Decorative category illustrations never identify a meal or modify its logged data. */
@@ -184,7 +184,7 @@ function CompactFoodLog({entries,items,ready,error,preview,showHistory,onToggle}
  });
  const valid=daily.filter(d=>d.kcal!==null);
  const max=Math.max(1,...valid.map(d=>d.kcal!));
- const rows=showHistory?entries:entries.slice(0,3);
+ const rows=showHistory&&!preview?entries:entries.slice(0,3);
  return <>{!preview&&<section className="pf-surface p-4 min-w-0 pf-diary-chart" aria-label="Food diary last 7 days"><h3 className="text-base font-bold">Last 7 days</h3><p className="text-xs text-gray-600 mb-2">Logged food diary calories</p><div className="grid grid-cols-7 gap-1 items-end h-28">{daily.map(d=><div key={d.date} className="min-w-0 flex flex-col items-center h-full justify-end"><span className="text-[10px] tabular-nums">{d.kcal===null?'—':Math.round(d.kcal)}</span><div className="flex-1 w-full flex items-end bg-gray-100 mt-1 rounded-t overflow-hidden"><div className="w-full bg-gradient-to-t from-[#A16207] to-[#FFC809]" style={{height:d.kcal===null?'0%':d.kcal/max*100+'%'}}/></div><span className="text-[10px] text-gray-600">{dayShort(d.date)}</span></div>)}</div><p className="text-[11px] mt-2 text-gray-600">{error?'Food diary unavailable':!ready?'Loading diary…':valid.length?Math.round(valid.reduce((n,d)=>n+d.kcal!,0)/valid.length)+' kcal average on '+valid.length+' days with known meal values':'No days with complete calorie values'} · logged meals only</p></section>}<section className="pf-surface p-3 sm:p-4 min-w-0 pf-diary-list" aria-label="Recent food log">
    <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-bold">Recent food log</h3>{!preview&&entries.length>3&&<button type="button" onClick={onToggle} aria-expanded={showHistory} className="min-h-[44px] text-xs font-semibold">{showHistory?'Show less':'View all ('+entries.length+')'}</button>}</div>
    {error?<p role="alert" className="text-xs text-red-700">{error}</p>:!ready?<p role="status" className="text-xs text-gray-600">Loading diary…</p>:!entries.length?<p className="text-xs text-gray-600 py-2">No meals recorded yet.</p>:<>
