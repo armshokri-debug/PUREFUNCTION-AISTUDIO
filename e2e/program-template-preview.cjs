@@ -829,6 +829,7 @@ async function measureOverflow(page) {
   await page.reload();
   await page.getByRole('button', { name: 'Programs' }).first().click();
   await page.getByLabel('Program for client').selectOption('client-syn-1');
+  await page.getByRole('button', { name: 'Create template', exact: true }).click();
   await page.getByLabel('Template name').fill('Lifecycle Week Template');
   await page.getByLabel('Template length').selectOption('week');
   await page.getByLabel('Source week').fill(sourceMon);

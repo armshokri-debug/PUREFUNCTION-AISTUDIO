@@ -48,6 +48,8 @@ const ok = (c, m) => {
 
   await run('desktop', { width: 1280, height: 900 }, async (p) => {
     await openLibrary(p);
+    ok(await p.locator('.pf-library-hero img').evaluate(el => el.complete && el.naturalWidth >= 672), 'high-resolution local hero loaded');
+    ok(await p.locator('.pf-exercise-card').count() > 0, 'visual exercise cards rendered');
     const search = p.getByRole('searchbox', { name: 'Search exercises' });
     await search.fill('db bench');
     await p.waitForTimeout(200);
