@@ -22,7 +22,7 @@ function useVideoSrc(video?: ExerciseVideo): { src: string | null; missing: bool
       setState({ src: null, missing: false });
       videoUrl(video.src, video.bucket ?? 'exercise-videos').then((url) => {
         if (!cancelled) setState({ src: url, missing: !url });
-      });
+      }).catch(() => { if (!cancelled) setState({ src: null, missing: true }); });
       return () => {
         cancelled = true;
       };
@@ -47,7 +47,7 @@ function useVideoSrc(video?: ExerciseVideo): { src: string | null; missing: bool
       cancelled = true;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [video?.kind, video?.src]);
+  }, [video?.kind, video?.src, video?.bucket]);
 
   return state;
 }
