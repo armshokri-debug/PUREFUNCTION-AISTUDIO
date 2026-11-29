@@ -6,6 +6,7 @@ import { addDays, startOfWeek, todayISO, formatDate, parseISODate } from '../../
 import { roundLb, formatWeight } from '../../lib/units';
 import { assessmentReview } from '../../lib/coachDashboard';
 import { LineChart } from '../LineChart';
+import { FoodDiary } from '../FoodDiary';
 
 /** Read-only client overview. All values derive from the current client's records.
  * No generated health scores, trends, media, or assumed nutritional consumption.
@@ -30,7 +31,7 @@ export function ClientOverview({client,onSelect}:{client:ClientProfile;onSelect:
   const days=Array.from({length:7},(_,i)=>addDays(start,i));
   const week=days.map(date=>({date,workout:(client.workouts??[]).find(w=>w.date===date)}));
   const open=(section:ClientSection,label:string,dark=false)=><button type="button" aria-label={label} onClick={()=>onSelect(section)} className={`min-h-[44px] inline-flex shrink-0 items-center gap-1 rounded-full px-3 text-xs font-semibold cursor-pointer ${dark?'bg-white/10 text-white hover:bg-white/20':'bg-gray-100 text-[#111827] hover:bg-[#FFF4CF]'}`}>View <ArrowUpRight className="w-3.5 h-3.5"/></button>;
-  return <div className="grid grid-cols-1 gap-3 mt-3 min-w-0 2xl:grid-cols-2" data-pf-client-overview>
+  return <div className="pf-overview-grid grid grid-cols-1 gap-3 mt-3 min-w-0" data-pf-client-overview>
     <section aria-label="Client performance preview" className="pf-hero p-3 sm:p-4 min-w-0">
       <div className="flex items-center justify-between gap-2 mb-3">
         <div className="flex items-center gap-2 min-w-0"><TrendingUp className="w-4 h-4 text-[#FFC809] shrink-0"/><h3 className="text-xs uppercase tracking-[.12em] font-semibold text-white">Performance trend</h3></div>
@@ -49,17 +50,17 @@ export function ClientOverview({client,onSelect}:{client:ClientProfile;onSelect:
     </section>
     <section className="pf-surface p-3 sm:p-4" aria-label="Client weekly workout preview">
       <div className="flex items-center justify-between gap-2 mb-2"><h3 className="font-semibold text-sm flex items-center gap-2"><CalendarDays className="w-4 h-4 text-[#9A6500]"/>Workout plan</h3>{open('exercises','View client workout plan')}</div>
-      <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
+      <div className="pf-preview-week grid grid-cols-4 gap-1.5">
         {week.map(({date,workout})=><div key={date} className={`min-w-0 rounded-xl border px-1.5 py-2 text-center ${date===today?'bg-[#FFF4CF] border-[#E8B400]':'bg-[#F7F8FA] border-gray-100'}`}>
           <div className="text-[11px] font-semibold">{parseISODate(date).toLocaleDateString('en-US',{weekday:'short'})} {parseISODate(date).getDate()}</div>
           <div className="flex justify-center my-1"><Dumbbell className={`w-4 h-4 ${workout?'text-[#9A6500]':'text-gray-400'}`}/></div>
-          <p className="text-[11px] break-words font-medium leading-tight">{workout?(workout.title||'Workout'):'Rest'}</p>
+          <p className="text-[11px] break-words font-medium leading-tight line-clamp-2">{workout?(workout.title||'Workout'):'Rest'}</p>
           {workout&&<p className="text-[10px] mt-1 text-gray-600">{workout.blocks.length} exercises</p>}
           {date===today&&<p className="text-[10px] font-semibold mt-1 text-[#854D0E]">Today</p>}
         </div>)}
       </div>
     </section>
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 2xl:col-span-2">
+    <div className="contents">
       <section className="pf-surface p-3 sm:p-4 min-w-0" aria-label="Client assessment preview">
         <div className="flex items-center justify-between gap-1"><h3 className="font-semibold text-sm flex items-center gap-2"><ClipboardCheck className="w-4 h-4 text-[#9A6500]"/>Assessment snapshot</h3>{open('assessment','View client assessment')}</div>
         <p className="text-2xl font-bold mt-2 tabular-nums">{assessments.length}<span className="text-xs font-medium text-gray-600 ml-1"> completed</span></p>
@@ -75,5 +76,6 @@ export function ClientOverview({client,onSelect}:{client:ClientProfile;onSelect:
         <p className="text-[11px] text-gray-600 mt-2">Prescribed daily targets · bars show relative target grams, not consumption.</p>
       </section>
     </div>
+    <div className="pf-overview-food min-w-0"><FoodDiary key={client.id} clientId={client.id} readOnly compact preview /></div>
   </div>;
 }
