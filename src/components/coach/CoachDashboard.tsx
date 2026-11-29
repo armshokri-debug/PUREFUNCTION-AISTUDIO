@@ -4,13 +4,13 @@ import type { ClientProfile, ClientSection } from '../../types';
 import { coachDashboard } from '../../lib/coachDashboard';
 import { ClientAvatar } from '../VisualAssets';
 
-export function CoachDashboard({clients,joinedIds,onSelect}:{clients:ClientProfile[];joinedIds?:Set<string>;onSelect:(id:string,section:ClientSection)=>void}) {
-  const data=coachDashboard(clients,undefined,joinedIds);
+export function CoachDashboard({clients,joinedIds,cloudMode=false,onSelect,onAccess}:{clients:ClientProfile[];joinedIds?:Set<string>;cloudMode?:boolean;onSelect:(id:string,section:ClientSection)=>void;onAccess?:(id:string)=>void}) {
+  const data=coachDashboard(clients,undefined,joinedIds,cloudMode);
   const [showAll,setShowAll]=useState(false);
   const rows=showAll?data.attention:data.attention.slice(0,4);
   const metrics=[
-    {label:'Active roster',value:String(data.activeCount),note:joinedIds&&data.pending?data.pending+' awaiting activation':undefined},
-    {label:'Workouts this week',value:data.adherence===null?'—':data.adherence+'%',note:data.scheduled?data.completed+'/'+data.scheduled+' due completed':'No sessions due'},
+    {label:'Active roster',value:String(data.activeCount),note:!data.accountStatusKnown?'Account status unavailable':data.pending?data.pending+' awaiting activation':undefined},
+    {label:'Workouts this week',value:data.adherence===null?'—':data.adherence+'%',note:!data.accountStatusKnown?'Awaiting account status':data.scheduled?data.completed+'/'+data.scheduled+' due completed':'No sessions due'},
     {label:'Needs attention',value:String(data.attention.length),note:data.attention.some(a=>a.urgent)?data.attention.filter(a=>a.urgent).length+' priority':undefined},
     {label:'Assessments due',value:String(data.assessmentDue),note:'Initial or within 5 days'}
   ];
@@ -30,12 +30,12 @@ export function CoachDashboard({clients,joinedIds,onSelect}:{clients:ClientProfi
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap gap-1.5 items-center"><span className="text-sm font-semibold break-words">{client.name}</span>{urgent&&<span className="flex items-center gap-1 text-[11px] font-semibold text-red-700"><AlertCircle className="w-3 h-3"/>Priority</span>}</div>
             <div className="flex flex-wrap gap-x-2 gap-y-0.5 mt-0.5">
-              {reasons.map(reason=><button key={reason.code} type="button" className={`inline-flex items-center text-left gap-1 text-xs min-h-[36px] sm:min-h-[28px] break-words hover:underline cursor-pointer ${reason.severity==='urgent'?'text-red-700':'text-gray-600'}`} onClick={()=>onSelect(client.id,reason.section)} aria-label={client.name+': '+reason.label}>{reason.label}<ArrowRight className="w-3 h-3 shrink-0" aria-hidden="true"/></button>)}
+              {reasons.map(reason=><button key={reason.code} type="button" className={`inline-flex items-center text-left gap-1 text-xs min-h-[36px] sm:min-h-[28px] break-words hover:underline cursor-pointer ${reason.severity==='urgent'?'text-red-700':'text-gray-600'}`} onClick={()=>reason.code==='access'&&onAccess?onAccess(client.id):onSelect(client.id,reason.section)} aria-label={client.name+': '+reason.label}>{reason.label}<ArrowRight className="w-3 h-3 shrink-0" aria-hidden="true"/></button>)}
             </div>
           </div>
         </div>)}
       </div>}
-      <details className="border-t border-gray-100 pt-2 text-xs text-gray-500 mt-1"><summary className="cursor-pointer min-h-[32px]">How flags are calculated</summary><p className="pb-1">Based on saved workouts and assessments. Reviews are suggested every 28 days, flagged 5 days ahead. Strength flags use three comparable completed sessions within 28 days and a decline of at least 10%. These are review cues, not diagnoses.</p></details>
+      <details className="border-t border-gray-100 pt-2 text-xs text-gray-500 mt-1"><summary className="cursor-pointer min-h-[32px]">How flags are calculated</summary><p className="pb-1">Based on saved workouts and assessments. Reviews are suggested every 28 days, flagged 5 days ahead. Training flags exclude accounts awaiting activation. Strength flags use the best estimated 1RM from 1–10 completed reps of the same exercise on three distinct dates within 28 days, with two consecutive declines totalling at least 10%. These are review cues, not diagnoses.</p></details>
     </section>}
   </div>;
 }
