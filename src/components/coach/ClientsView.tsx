@@ -616,6 +616,8 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         </>
       )}
 
+      {clients.length===0 && secondaryActions}
+
       {/* Separated Edit Client / Invite Client Modal */}
       {modalState && modalClient && onUpdateClient && (
         <ClientInviteModal
