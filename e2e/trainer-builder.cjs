@@ -19,8 +19,11 @@ async function check(label, p) {
 }
 async function openBuilder(page) {
   const heading = page.getByRole('heading', { name: 'Workout Builder' });
+  const rosterEntry = page.locator('section[aria-label="Client list"]').getByText('Alex Carter', { exact: true }).first();
+  // Lazy entry can still be loading after navigation. Wait for the actual restored route.
+  await heading.or(rosterEntry).first().waitFor({state:'visible'});
   if (await heading.isVisible()) return; // persisted client workspace after Refresh
-  await page.locator('section[aria-label="Client list"]').getByText('Alex Carter', { exact: true }).first().click();
+  await rosterEntry.click();
   if (!(await heading.isVisible())) {
     // At mobile widths the roster opens a client detail sheet first.
     await page.locator('section[aria-label="Selected client details"]')
