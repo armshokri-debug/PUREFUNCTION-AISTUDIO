@@ -115,10 +115,11 @@ export async function sendCoachInvite(email: string, alreadyAllowed: boolean): P
   const address = email.trim().toLowerCase();
   try {
     if (!alreadyAllowed) {
-      const { error } = await supabase.rpc('pf_manage_trainer', {
+      const { data: grant, error } = await supabase.rpc('pf_manage_trainer', {
         p_action: 'invite', p_email: address, p_client_id: null
       });
       if (error) return error.message;
+      if (grant !== true) return 'The server did not confirm coach invitation access.';
     }
 
     const { data, error } = await supabase.functions.invoke('invite-trainer', { body: { email: address } });

@@ -4,6 +4,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { APP_URL, CooldownTracker, sendTransactionalEmail } from '../_shared/email.ts';
 import { handleResetPassword } from './handler.ts';
+import { transactionalAppUrl } from '../_shared/app-url.ts';
 
 const resetCooldown = new CooldownTracker();
 
@@ -13,7 +14,7 @@ Deno.serve(async (req) => {
   });
 
   return handleResetPassword(req, {
-    appUrl: APP_URL,
+    appUrl: transactionalAppUrl(APP_URL, Deno.env.get('SUPABASE_URL')),
     cooldown: resetCooldown,
     reserveAttempt: async (subject) => {
       const { data, error } = await admin.rpc('pf_reserve_api_budget', { p_scope: 'password_reset', p_subject: subject });
