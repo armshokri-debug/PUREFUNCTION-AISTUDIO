@@ -711,7 +711,7 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
                           setJoinedIds(prev => { if (!prev) return prev; const next = new Set(prev); next.delete(id); return next; });
                           if (selectedClientIdState === id) { setSelectedClientId(''); setClientOpen(false); }
                         }
-                        if (newOwner === profile?.id) window.location.reload();
+                        if (newOwner === profile?.id) void store.refreshRoster();
                       }} /> : undefined}
                     secondaryActions={supabase ? <ReferralsPanel clients={clients} /> : undefined}
                   />

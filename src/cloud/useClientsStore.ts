@@ -22,6 +22,7 @@ export interface ClientsStore {
   sync: SyncState;
   loadError: string | null;
   flush: () => Promise<boolean>;
+  refreshRoster: () => Promise<boolean>;
 }
 
 /* ---------------------------------------------------------------------------
@@ -46,7 +47,7 @@ export function useLocalClientsStore(): ClientsStore {
     },
     [setClients]
   );
-  return { clients, setClients, forgetClient, loaded: true, sync: 'saved', loadError: null, flush: async () => true };
+  return { clients, setClients, forgetClient, loaded: true, sync: 'saved', loadError: null, flush: async () => true, refreshRoster: async () => true };
 }
 
 /* ---------------------------------------------------------------------------
@@ -86,6 +87,8 @@ const sortWorkouts = (list: Workout[]) => [...list].sort((a, b) => a.date.locale
 export function useCloudClientsStore(profile: Profile | null): ClientsStore {
   const [clients, setState] = useState<ClientProfile[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [rosterRevision, setRosterRevision] = useState(0);
+  const rosterChecking = useRef(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [sync, setSync] = useState<SyncState>('saved');
 
@@ -196,7 +199,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     return () => {
       cancelled = true;
     };
-  }, [profile?.id, profile?.role, profile?.clientId]);
+  }, [profile?.id, profile?.role, profile?.clientId, rosterRevision]);
 
   /* ---------------- writes ---------------- */
   const flush = useCallback(async (): Promise<boolean> => {
@@ -420,6 +423,45 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     };
   }, [flush, hasPendingChanges, profile?.id]);
 
+  /* Ownership transfer may not emit an UPDATE to the former owner under RLS.
+   * Reconcile scoped IDs on focus and periodically, and reload complete workouts
+   * when a new client enters this roster. Never replace unsaved local edits. */
+  const refreshRoster = useCallback(async (): Promise<boolean> => {
+    if (!supabase || !profile || !isCoach || !loaded || blocked.current || rosterChecking.current ||
+        inflightFlush.current || timer.current || hasPendingChanges(current.current)) return false;
+    rosterChecking.current = true;
+    try {
+      const sb = supabase;
+      const rows = await readCloudRows<{id: string}>((after, size, count) => {
+        const query = sb.from('clients').select('id', count ? {count:'exact'} : {}).order('id').limit(size);
+        return after === null ? query : query.gt('id', after);
+      }, () => !mounted.current || loadedFor.current !== profile.id);
+      if (!mounted.current || loadedFor.current !== profile.id || blocked.current ||
+          inflightFlush.current || timer.current || hasPendingChanges(current.current)) return false;
+      const known = pushedClients.current;
+      if (rows.length !== known.size || rows.some(row => !known.has(row.id))) {
+        blocked.current = true;
+        setLoaded(false);
+        setRosterRevision(revision => revision + 1);
+      }
+      return true;
+    } catch { return false; }
+    finally { rosterChecking.current = false; }
+  }, [profile?.id, isCoach, loaded, hasPendingChanges]);
+
+  useEffect(() => {
+    if (!isCoach || !loaded) return;
+    const check = () => { if (document.visibilityState !== 'hidden') void refreshRoster(); };
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', check);
+    const interval = window.setInterval(check, 45000);
+    return () => {
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', check);
+      window.clearInterval(interval);
+    };
+  }, [isCoach, loaded, refreshRoster]);
+
   /* ---------------- live changes from other devices ---------------- */
   useEffect(() => {
     if (!supabase || !profile || !loaded) return;
@@ -444,6 +486,12 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
           return;
         }
         const r = payload.new as WorkoutRow;
+        // Do not track a workout without its parent. Otherwise a newly
+        // transferred client's history could be mistaken for a local deletion.
+        if (!current.current.some(c => c.id === r.client_id)) {
+          if (isCoach) void refreshRoster();
+          return;
+        }
         const local = current.current.flatMap((c) => (c.workouts ?? []).map((w) => workoutRow(c.id, w))).find((w) => w.id === r.id);
         if (local && pushedWorkouts.current.get(r.id) !== stableStringify(local)) return;
         if (r.updated_at) workoutVersions.current.set(r.id, r.updated_at);
@@ -477,6 +525,9 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
         }
         const r = payload.new as ClientRow;
         const local = current.current.find((c) => c.id === r.id);
+        // A newly assigned coach needs the entire history, not an empty
+        // workouts array reconstructed from one realtime client event.
+        if (!local && isCoach) { void refreshRoster(); return; }
         if (local && pushedClients.current.get(r.id) !== stableStringify(clientRow(local))) return;
         if (r.updated_at) clientVersions.current.set(r.id, r.updated_at);
         const doc = { ...r.data, id: r.id, email: r.email } as ClientProfile;
@@ -496,7 +547,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     return () => {
       void supabase?.removeChannel(channel);
     };
-  }, [profile, loaded]);
+  }, [profile, loaded, isCoach, refreshRoster]);
 
-  return { clients, setClients, forgetClient, loaded, sync, loadError, flush };
+  return { clients, setClients, forgetClient, loaded, sync, loadError, flush, refreshRoster };
 }
