@@ -1,0 +1,1 @@
+Coach and client use the same one-email ownership-verification pattern. New coach grants are pending until verified password setup; existing eligible orphan accounts keep their identity. QA rollback: PASS. No production mutation or real delivery in this change.
