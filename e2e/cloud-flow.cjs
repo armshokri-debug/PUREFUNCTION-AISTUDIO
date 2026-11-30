@@ -1002,7 +1002,7 @@ const today = iso(new Date());
   await row.getByText('Active',{exact:true}).waitFor();
   // Transfer from head to coach, confirm the recipient and data, and transfer back.
   const headUser=mock.db.users.find(u=>u.email==='coach@example.com');
-  const headRow=team.locator('li').filter({hasText:headUser.email});
+  const headRow=team.locator('li').filter({has:team.getByText(headUser.email,{exact:true})});
   await headRow.getByRole('button',{name:/clients · .* templates/}).click();
   const clientLine=headRow.locator('div.flex.items-center.justify-between').filter({hasText:'Alias Guard'});
   await clientLine.getByRole('button',{name:'Transfer',exact:true}).click();
