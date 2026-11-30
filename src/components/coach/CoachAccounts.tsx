@@ -19,7 +19,7 @@ export function CoachAccounts({compact=false}:{compact?:boolean}) {
 
   const loadCoaches = async () => {
     if (!supabase) return;
-    const result = await supabase.rpc('pf_list_trainers');
+    const result = await supabase.rpc('pf_list_trainers_v2');
     if (result.error) {
       setMessage('Could not load coach accounts: ' + result.error.message);
     } else {
@@ -32,7 +32,7 @@ export function CoachAccounts({compact=false}:{compact?:boolean}) {
     if (supabase) void supabase.rpc('pf_head_coach').then(async ({ data, error }) => {
       if (!active || error || data !== true) return;
       setAllowed(true);
-      const list = await supabase!.rpc('pf_list_trainers');
+      const list = await supabase!.rpc('pf_list_trainers_v2');
       if (!active) return;
       if (list.error) setMessage('Could not load coach accounts: ' + list.error.message);
       else setCoaches((list.data ?? []) as CoachInviteRow[]);
@@ -55,8 +55,8 @@ export function CoachAccounts({compact=false}:{compact?:boolean}) {
       return;
     }
     if (state === 'existing_non_coach') {
-      setMessage('This email belongs to an existing non-coach account. Use another email for this coach or arrange a separately reviewed account-role change. No account was changed.');
-      return;
+      // The server determines whether an old account can accept a new invitation.
+      // Active client accounts remain protected.
     }
     if (state === 'verification_needed') {
       setMessage('This coach account is waiting for email verification. Use the signup page to resend verification, not another invitation.');
@@ -66,11 +66,11 @@ export function CoachAccounts({compact=false}:{compact?:boolean}) {
     setBusy(true);
     setMessage('');
     try {
-      const error = await sendCoachInvite(address, Boolean(match));
+      const error = await sendCoachInvite(address, Boolean(match) && state !== 'existing_invitation' && state !== 'existing_non_coach');
       await loadCoaches(); // An allowlist grant may succeed even when Resend rejects delivery.
       setMessage(error
         ? 'Invitation not confirmed: ' + error + ' Check the status below before resending.'
-        : 'Email accepted for sending. Ask the coach to check their inbox and spam folder, then create an account with the invited email.');
+        : 'Email accepted for sending. Ask the coach to open the invitation and sign in with their existing account or create a new one.');
       if (!error) setEmail('');
     } finally {
       setBusy(false);
@@ -113,13 +113,13 @@ export function CoachAccounts({compact=false}:{compact?:boolean}) {
       <input aria-label="Coach email" placeholder="Coach email address" type="email" required maxLength={254}
         value={email} onChange={(event) => setEmail(event.target.value)}
         className="min-w-0 w-full border rounded-xl p-3 text-base" />
-      <button disabled={busy || existingState === 'active' || existingState === 'existing_non_coach' || existingState === 'verification_needed'}
+      <button disabled={busy || existingState === 'active' || existingState === 'verification_needed'}
         className="min-h-[44px] rounded-xl bg-[#111827] text-white px-4 disabled:opacity-40">
-        {existingState === 'invited' ? 'Resend invite' : 'Invite coach'}
+        {existingState === 'invited' || existingState === 'existing_invitation' ? 'Resend invite' : 'Invite coach'}
       </button>
     </form>
     {existingState === 'active' && <p className="text-sm mt-2">Already an active coach. They should sign in instead.</p>}
-    {existingState === 'existing_non_coach' && <p className="text-sm mt-2">This is an existing non-coach account. It cannot be promoted or re-invited automatically.</p>}
+    {existingState === 'existing_non_coach' && <p className="text-sm mt-2">Existing account: invitation is possible only if no active client record or history is linked. Acceptance requires the account owner to sign in.</p>}
     {existingState === 'verification_needed' && <p className="text-sm mt-2">Coach signup is pending email verification. Use the signup page to resend verification.</p>}
     {message && <p role="status" className="text-sm mt-3 break-words">{message}</p>}
 
@@ -128,6 +128,7 @@ export function CoachAccounts({compact=false}:{compact?:boolean}) {
         const state = coachInviteState(coach);
         const label = state === 'active' ? 'Active'
           : state === 'verification_needed' ? 'Verify email'
+          : state === 'existing_invitation' ? 'Awaiting account acceptance'
           : state === 'existing_non_coach' ? 'Existing client account'
           : 'Pending';
         return <li key={coach.email} className="border border-gray-100 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center gap-3">
@@ -136,7 +137,7 @@ export function CoachAccounts({compact=false}:{compact?:boolean}) {
             {coach.display_name && <p className="text-xs text-gray-500 break-all">{coach.email}</p>}
             <p className="text-xs text-gray-600 mt-1">{label}</p>
           </div>
-          {state === 'invited' && <button type="button" disabled={busy} onClick={() => void invite(coach.email)}
+          {(state === 'invited' || state === 'existing_invitation') && <button type="button" disabled={busy} onClick={() => void invite(coach.email)}
             className="min-h-[44px] border rounded-xl px-3 text-sm disabled:opacity-40">Resend invite</button>}
           {canCancelInvite(coach) && <button type="button" disabled={busy} onClick={() => void cancelInvite(coach)}
             className="min-h-[44px] border rounded-xl px-3 text-sm disabled:opacity-40">Cancel invitation</button>}

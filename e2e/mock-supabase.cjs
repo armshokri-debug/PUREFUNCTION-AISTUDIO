@@ -334,6 +334,13 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
         .filter(p => db.users.some(u => u.id === p.id && u.confirmed && !!u.password))
         .map(p => p.client_id));
     }
+    if (path === '/rest/v1/rpc/pf_accept_coach_invite') {
+      const uid=uidFrom(req), profile=profileOf(uid);
+      const user=db.users.find(u=>u.id===uid);
+      if(!profile||!user?.confirmed||!user.coachInvite||profile.role!=='client'||db.clients.some(c=>c.id===profile.client_id||c.email===user.email)) return json(route,200,false);
+      profile.role='coach'; profile.client_id=null; user.coachInvite=false;
+      return json(route,200,true);
+    }
     if (path === '/rest/v1/rpc/pf_head_coach') return json(route, 200, false);
     if (path === '/rest/v1/rpc/save_workout_results_secure') {
       const prof = profileOf(uidFrom(req)); const x = JSON.parse(req.postData() || '{}');

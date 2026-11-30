@@ -7,12 +7,14 @@ export interface CoachInviteRow {
   coach_id: string | null;
   display_name: string;
   verified: boolean;
+  existing_invitation?: boolean;
 }
 
-export type CoachInviteState = 'active' | 'verification_needed' | 'existing_non_coach' | 'invited';
+export type CoachInviteState = 'active' | 'verification_needed' | 'existing_non_coach' | 'existing_invitation' | 'invited';
 
 export function coachInviteState(row: CoachInviteRow): CoachInviteState {
   if (row.coach_id) return row.verified ? 'active' : 'verification_needed';
+  if (row.existing_invitation) return 'existing_invitation';
   return row.verified ? 'existing_non_coach' : 'invited';
 }
 

@@ -93,6 +93,7 @@ export const AuthScreen: React.FC = () => {
     }
   };
 
+  const acceptingCoachInvite = who === 'coach' && mode === 'sign-in' && start.coachSignup;
   const title = mode === 'forgot' ? 'Reset your password' :
     who === 'coach'
       ? mode === 'sign-in'
@@ -206,7 +207,7 @@ export const AuthScreen: React.FC = () => {
           className="w-full inline-flex items-center justify-center gap-2 bg-[#111827] hover:bg-[#1F2937] disabled:opacity-60 text-white text-base font-semibold py-3.5 rounded-xl cursor-pointer"
         >
           {busy && <Loader2 className="w-4 h-4 animate-spin" />}
-          {mode === 'forgot' ? (sent ? 'Send again' : 'Send reset link') : mode === 'sign-in' ? 'Sign in' : who === 'coach' ? 'Create coach account' : 'Create my account'}
+          {mode === 'forgot' ? (sent ? 'Send again' : 'Send reset link') : mode === 'sign-in' ? (acceptingCoachInvite ? 'Sign in and accept invitation' : 'Sign in') : who === 'coach' ? 'Create coach account' : 'Create my account'}
         </button>
       </form>
 
