@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Users, UserRoundCog, Layers, MailPlus, RefreshCw } from 'lucide-react';
 import { supabase } from '../../cloud/supabase';
 import { sendCoachInvite } from '../../cloud/email';
 import { blocksCoachInvite, canCancelInvite, coachInviteState, type CoachInviteRow } from '../../lib/coachAccess';
@@ -12,13 +13,14 @@ const inactive = (coach: TeamCoach) => ['archived_coach', 'removed_coach'].inclu
 const active = (coach: TeamCoach) => coach.team_role === 'coach' && coach.verified && !!coach.coach_id;
 const labelFor = (coach: TeamCoach) => coach.display_name || coach.email;
 
-export function CoachAccounts({ compact = false, onBeforeTransfer, onTransferred }: {
-  compact?: boolean;
+export function CoachAccounts({ onBeforeTransfer, onTransferred, onOpenTemplates }: {
+  onOpenTemplates?: () => void;
   onBeforeTransfer?: () => Promise<boolean>;
   onTransferred?: (clientId: string, oldCoachId: string, newCoachId: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [allowed, setAllowed] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [accessError, setAccessError] = useState(false);
   const [coaches, setCoaches] = useState<TeamCoach[]>([]);
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
@@ -38,16 +40,19 @@ export function CoachAccounts({ compact = false, onBeforeTransfer, onTransferred
   useEffect(() => {
     let live = true;
     if (supabase) void supabase.rpc('pf_head_coach').then(async ({ data, error }) => {
-      if (!live || error || data !== true) return;
+      if (!live) return;
+      if (error || data !== true) { setAccessError(true); setLoading(false); return; }
       setAllowed(true);
       const result = await supabase!.rpc('pf_coach_team_directory');
       if (!live) return;
       if (result.error) setMessage('Could not load coach accounts: ' + result.error.message);
       else setCoaches(Array.isArray(result.data) ? result.data as TeamCoach[] : []);
+      setLoading(false);
     });
     return () => { live = false; };
   }, []);
-  if (!supabase || !allowed) return null;
+  if (!supabase) return null;
+  if (!allowed) return <p role="status" className="text-sm text-gray-600">{accessError ? 'Coach management is unavailable for this account.' : 'Loading coach access…'}</p>;
   const matching = coaches.find(c => c.email === email.trim().toLowerCase());
   const blocked = matching && blocksCoachInvite(matching);
   const targets = coaches.filter(active);
@@ -108,21 +113,36 @@ export function CoachAccounts({ compact = false, onBeforeTransfer, onTransferred
     });
   };
 
-  const panel = <section aria-label="Coach team" className="bg-white rounded-2xl border border-gray-100 p-3 sm:p-4 min-w-0">
-    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-      <h2 className="font-bold">Coaches</h2>
-      <button type="button" disabled={busy} className="min-h-[44px] text-sm underline" onClick={() => void run(loadCoaches)}>Refresh</button>
+  const pendingCount = coaches.filter(c => c.team_role === 'pending').length;
+  const assignedCount = targets.reduce((n,c) => n+c.clients.length,0);
+  const templateCount = targets.reduce((n,c) => n+c.templates.length,0);
+  return <section aria-label="Coach team" className="max-w-[1600px] mx-auto min-w-0 space-y-4">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-[#111827]">Coaches</h1>
+      <div className="flex flex-wrap gap-2">
+        {onOpenTemplates && <button type="button" onClick={onOpenTemplates} className="min-h-[44px] inline-flex items-center gap-2 px-3 rounded-xl bg-white border border-gray-200 text-sm font-semibold"><Layers className="w-4 h-4"/> My templates</button>}
+        <button type="button" disabled={busy || loading} className="min-h-[44px] inline-flex items-center gap-2 px-3 rounded-xl bg-white border border-gray-200 text-sm font-semibold disabled:opacity-50" onClick={() => void run(loadCoaches)}><RefreshCw className="w-4 h-4"/> Refresh</button>
+      </div>
     </div>
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+      {([{label:'Active coaches',value:targets.length,Icon:UserRoundCog},{label:'Pending invitations',value:pendingCount,Icon:MailPlus},{label:'Assigned clients',value:assignedCount,Icon:Users},{label:'Program templates',value:templateCount,Icon:Layers}]).map(({label,value,Icon}) =>
+        <div key={label} className="bg-white border border-gray-200 rounded-2xl p-3 sm:p-4 min-w-0"><Icon className="w-5 h-5 text-[#A16207]" aria-hidden="true"/><p className="text-2xl font-bold mt-1 tabular-nums">{loading ? '—' : value}</p><p className="text-xs sm:text-sm text-gray-600">{label}</p></div>
+      )}
+    </div>
+    <div className="bg-white rounded-2xl border border-gray-200 p-3 sm:p-4 space-y-3">
+      <h2 className="font-semibold flex items-center gap-2"><MailPlus className="w-5 h-5 text-[#A16207]"/> Invite a coach</h2>
     <form className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] gap-2" onSubmit={e => { e.preventDefault(); invite(email); }}>
       <input aria-label="Coach email" placeholder="Coach email address" type="email" required maxLength={254} value={email} onChange={e => setEmail(e.target.value)} className="min-w-0 w-full border rounded-xl p-3 text-base" />
-      <button disabled={busy || !!blocked} className="min-h-[44px] rounded-xl bg-[#111827] text-white px-4 disabled:opacity-40">{matching && matching.team_role !== 'removed_coach' && !blocked ? 'Resend invite' : 'Invite coach'}</button>
+      <button disabled={busy || !!blocked} className="min-h-[44px] rounded-xl bg-[#FFC809] text-[#111827] font-semibold px-4 disabled:opacity-40">{matching && matching.team_role !== 'removed_coach' && !blocked ? 'Resend invite' : 'Invite coach'}</button>
     </form>
     {message && <p role="status" className="text-sm mt-3 break-words">{message}</p>}
-    <div className="flex flex-wrap items-center gap-2 mt-4">
+    </div>
+    <div className="flex flex-wrap items-center gap-2"><h2 className="text-lg font-bold mr-auto">Team directory</h2>
       <input aria-label="Search coaches" placeholder="Search coaches" value={search} onChange={e => setSearch(e.target.value)} className="flex-1 min-w-[140px] border rounded-lg px-3 py-2 text-sm" />
       <label className="flex items-center gap-2 text-sm min-h-[44px]"><input type="checkbox" checked={showInactive} onChange={e => setShowInactive(e.target.checked)} /> Show inactive</label>
     </div>
-    <ul className="space-y-2 mt-3">
+    {loading && <p role="status" className="text-sm text-gray-500">Loading coaches…</p>}
+    <ul className="grid grid-cols-1 xl:grid-cols-2 items-start gap-3">
       {visible.map(coach => {
         const state = coachInviteState(coach);
         const title = coach.is_head ? 'Head coach' : coach.team_role === 'archived_coach' ? 'Archived' : coach.team_role === 'removed_coach' ? 'Removed' : state === 'active' ? 'Active' : state === 'verification_needed' ? 'Verify email' : 'Pending invitation';
@@ -140,13 +160,14 @@ export function CoachAccounts({ compact = false, onBeforeTransfer, onTransferred
           { label: 'Resend invite', disabled: busy, onSelect: () => invite(coach.email) },
           { label: 'Cancel invitation', disabled: busy, destructive: true, onSelect: () => cancelInvite(coach) }
         ];
-        return <li key={coach.email} className="border border-gray-200 rounded-xl p-3">
+        return <li key={coach.email} className="bg-white border border-gray-200 rounded-2xl p-3 sm:p-4 min-w-0">
           <div className="flex items-start gap-2">
             <div className="flex-1 min-w-0">
-              <p className="font-semibold text-sm break-words">{labelFor(coach)}</p>
+              <p className="font-semibold text-base break-words">{labelFor(coach)}</p>
               {coach.display_name && <p className="text-xs text-gray-500 break-all">{coach.email}</p>}
-              <p className="text-xs text-gray-600 mt-1">{title}</p>
-              {coach.coach_id && <button type="button" onClick={() => setExpanded(expanded === coach.email ? null : coach.email)} aria-expanded={expanded === coach.email} className="text-xs underline py-2 min-h-[36px]">{coach.clients.length} clients · {coach.templates.length} templates</button>}
+              <p className={`text-xs font-semibold mt-2 ${active(coach) ? 'text-green-700' : inactive(coach) ? 'text-gray-500' : 'text-amber-700'}`}>{title}</p>
+              {active(coach) && <p className="text-xs text-gray-500 mt-1">{coach.is_head ? 'Team management, client allocation and program design' : 'Assigned clients, coaching and program design'}</p>}
+              {coach.coach_id && <button type="button" onClick={() => setExpanded(expanded === coach.email ? null : coach.email)} aria-expanded={expanded === coach.email} className="text-sm font-semibold text-[#111827] border border-gray-200 rounded-lg px-3 py-2 mt-2 min-h-[44px] hover:bg-gray-50">{coach.clients.length} clients · {coach.templates.length} templates</button>}
             </div>
             <ActionDropdown label={'More actions for ' + labelFor(coach)} items={actions} />
           </div>
@@ -175,14 +196,7 @@ export function CoachAccounts({ compact = false, onBeforeTransfer, onTransferred
           </div>}
         </li>;
       })}
-      {visible.length === 0 && <li className="text-sm text-gray-500">No coaches found.</li>}
+      {!loading && visible.length === 0 && <li className="text-sm text-gray-500">No coaches found.</li>}
     </ul>
   </section>;
-  if (!compact) return panel;
-  return <details open={open} onToggle={e => { const value = e.currentTarget.open; setOpen(value); if (value) void loadCoaches(); }} className="relative">
-    <summary className="list-none min-h-[44px] inline-flex items-center rounded-full border border-gray-200 bg-white px-4 text-sm font-semibold cursor-pointer">Manage coaches</summary>
-    {open && <div className="fixed inset-x-3 top-[12dvh] z-40 max-h-[76dvh] overflow-y-auto rounded-2xl bg-white shadow-xl border border-gray-200 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:w-[min(640px,calc(100vw-32px))]">
-      <div className="flex justify-end px-3 pt-2"><button type="button" onClick={() => setOpen(false)} className="min-h-[44px] px-3 text-sm font-semibold">Close</button></div>{panel}
-    </div>}
-  </details>;
 }

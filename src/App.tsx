@@ -34,7 +34,8 @@ import {
   Cloud,
   CloudOff,
   Loader2,
-  UserPlus
+  UserPlus,
+  UserRoundCog
 } from 'lucide-react';
 import {
   ClientProfile,
@@ -58,6 +59,7 @@ import { ClientAvatar, PureFunctionLogo } from './components/VisualAssets';
 import { ClientsView } from './components/coach/ClientsView';
 import { ClientDetail } from './components/coach/ClientDetail';
 import { ProgramsView } from './components/coach/ProgramsView';
+import { ProgramTemplates } from './components/coach/ProgramTemplates';
 import { CoachMessages, ClientMessages, useUnreadCount } from './components/MessagesView';
 import { ProgramTemplate, applyProgramTemplate } from './lib/programTemplates';
 import { canCreateTestClient, createTestClient } from './lib/testClient';
@@ -75,6 +77,7 @@ const COACH_NAV_ITEMS: {
   icon: React.FC<{ className?: string }>;
 }[] = [
   { id: 'clients', label: 'Clients', shortLabel: 'Clients', icon: Users },
+  { id: 'coaches', label: 'Coaches', shortLabel: 'Coaches', icon: UserRoundCog },
   { id: 'library', label: 'Library', shortLabel: 'Library', icon: BookOpen },
   { id: 'programs', label: 'Programs', shortLabel: 'Programs', icon: Dumbbell },
   { id: 'messages', label: 'Messages', shortLabel: 'Messages', icon: MessageCircle }
@@ -203,6 +206,21 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
     const saved = readSaved('pf.coachTab');
     return COACH_NAV_ITEMS.some((i) => i.id === saved) ? (saved as CoachTab) : 'clients';
   });
+  const [headAccess, setHeadAccess] = useState<{ id: string; allowed: boolean } | null>(null);
+  const coachId = profile?.role === 'coach' ? profile.id : null;
+  const canManageCoaches = !!coachId && headAccess?.id === coachId && headAccess.allowed;
+  const coachNavItems = COACH_NAV_ITEMS.filter(item => item.id !== 'coaches' || canManageCoaches);
+  useEffect(() => {
+    if (!supabase || !coachId) return;
+    let live = true;
+    void supabase.rpc('pf_head_coach').then(({ data, error }) => {
+      if (live) setHeadAccess({ id: coachId, allowed: !error && data === true });
+    });
+    return () => { live = false; };
+  }, [coachId]);
+  useEffect(() => {
+    if (coachTab === 'coaches' && (!coachId || (headAccess?.id === coachId && !headAccess.allowed))) setCoachTab('clients');
+  }, [coachTab, coachId, headAccess]);
   const [clientTab, setClientTab] = useState<ClientTab>('today');
   const [selectedClientIdState, setSelectedClientId] = useState<string>(() => {
     const saved = readSaved('pf.clientId');
@@ -425,7 +443,7 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
 
             {/* Primary Navigation Links */}
             <nav aria-label="Coach navigation" className="space-y-1.5">
-              {COACH_NAV_ITEMS.map((item) => {
+              {coachNavItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = coachTab === item.id;
                 return (
@@ -704,15 +722,6 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
                     onEnsureSaved={profile ? store.flush : undefined}
                     joinedIds={joinedIds}
                     cloudMode={Boolean(supabase && profile)}
-                    managementActions={supabase ? <CoachAccounts compact onBeforeTransfer={store.flush}
-                      onTransferred={(id, oldOwner, newOwner) => {
-                        if (oldOwner === profile?.id) {
-                          store.forgetClient(id);
-                          setJoinedIds(prev => { if (!prev) return prev; const next = new Set(prev); next.delete(id); return next; });
-                          if (selectedClientIdState === id) { setSelectedClientId(''); setClientOpen(false); }
-                        }
-                        if (newOwner === profile?.id) void store.refreshRoster();
-                      }} /> : undefined}
                     secondaryActions={supabase ? <ReferralsPanel clients={clients} /> : undefined}
                   />
 
@@ -720,7 +729,26 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
               )
             )}
 
-            {coachTab === 'programs' && !selectedClient && <NoClientsYet onAdd={() => setCoachTab('clients')} />}
+            {coachTab === 'coaches' && canManageCoaches && (
+              <CoachAccounts onBeforeTransfer={store.flush}
+                onOpenTemplates={() => setCoachTab('programs')}
+                onTransferred={(id, oldOwner, newOwner) => {
+                  if (oldOwner === profile?.id) {
+                    store.forgetClient(id);
+                    setJoinedIds(prev => { if (!prev) return prev; const next = new Set(prev); next.delete(id); return next; });
+                    if (selectedClientIdState === id) { setSelectedClientId(''); setClientOpen(false); }
+                  }
+                  if (newOwner === profile?.id) void store.refreshRoster();
+                }} />
+            )}
+            {coachTab === 'coaches' && !canManageCoaches && <p role="status" className="text-sm text-gray-500">Checking coach access…</p>}
+            {coachTab === 'programs' && !selectedClient && (
+              <div className="space-y-4">
+                <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight">Programs</h1>
+                <ProgramTemplates clients={[]} onApply={handleApplyTemplate} onFlush={profile ? store.flush : undefined} />
+                <NoClientsYet onAdd={() => setCoachTab('clients')} />
+              </div>
+            )}
             {coachTab === 'programs' && selectedClient && (
               <ProgramsView
                 clients={clients}
@@ -800,8 +828,8 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
           COACH MOBILE BOTTOM NAVIGATION BAR (< md)
          ===================================================================== */}
       {role === 'coach' && (
-        <nav className="pf-mobile-coach-nav no-print md:hidden fixed bottom-0 inset-x-0 border-t border-white/10 z-40 grid grid-cols-4 px-1 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]">
-          {COACH_NAV_ITEMS.map((item) => {
+        <nav aria-label="Coach mobile navigation" className={`pf-mobile-coach-nav no-print md:hidden fixed bottom-0 inset-x-0 border-t border-white/10 z-40 grid ${canManageCoaches ? 'grid-cols-5' : 'grid-cols-4'} px-1 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]`}>
+          {coachNavItems.map((item) => {
             const Icon = item.icon;
             const isActive = coachTab === item.id;
             return (
@@ -811,6 +839,7 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
                   if (item.id === 'clients') setClientOpen(false);
                   setCoachTab(item.id);
                 }}
+                aria-current={isActive ? 'page' : undefined}
                 className={`relative min-h-[44px] flex flex-col items-center justify-center py-1 rounded-xl transition-colors cursor-pointer ${
                   isActive
                     ? 'pf-gold-action pf-glass-button bg-[#FFC809] text-[#111827] font-semibold'
