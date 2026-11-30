@@ -22,3 +22,9 @@ export function coachInviteState(row: CoachInviteRow): CoachInviteState {
 export function canCancelInvite(row: CoachInviteRow): boolean {
   return !row.coach_id;
 }
+
+/** Removed is a fresh invitation; archive remains a deliberate restore action. */
+export function blocksCoachInvite(row: CoachInviteRow & { team_role: string }): boolean {
+  if (row.team_role === 'removed_coach') return false;
+  return row.team_role === 'archived_coach' || coachInviteState(row) === 'active' || coachInviteState(row) === 'verification_needed';
+}

@@ -113,6 +113,17 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
     }
 
     // ---------------- Edge Functions: email ----------------
+    if (path === '/functions/v1/invite-trainer') {
+      const head=db.teamHeadEnabled&&db.users.some(u=>u.id===uidFrom(req)&&u.email===coachEmail.toLowerCase())&&profileOf(uidFrom(req))?.role==='coach';
+      if(!head) return json(route,403,{error:'Head coach only'});
+      const email=String(JSON.parse(req.postData()||'{}').email||'').trim().toLowerCase();
+      const u=db.users.find(u=>u.email===email);
+      if(!u?.coachInvite||profileOf(u.id)?.role!=='removed_coach') return json(route,409,{error:'Invitation unavailable'});
+      const token='coach-reinvite-'+crypto.randomUUID();
+      db.verificationTokens[token]=u.id;
+      db.emails.push({to:email,kind:'coach-invite',token});
+      return json(route,200,{ok:true});
+    }
     if (path === '/functions/v1/send-invite') {
       const prof = profileOf(uidFrom(req));
       if (!prof || prof.role !== 'coach') return json(route, 403, { error: 'Only the coach can send invites.' });
@@ -336,12 +347,12 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
     }
     if (path === '/rest/v1/rpc/pf_coach_invite_pending') {
       const uid=uidFrom(req), profile=profileOf(uid), user=db.users.find(u=>u.id===uid);
-      return json(route,200,!!(user?.confirmed&&user.coachInvite&&(!profile||profile.role==='client')&&!db.clients.some(c=>c.id===profile?.client_id||c.email===user.email)));
+      return json(route,200,!!(user?.confirmed&&user.coachInvite&&(!profile||profile.role==='client'||profile.role==='removed_coach')&&!db.clients.some(c=>c.id===profile?.client_id||c.email===user.email)));
     }
     if (path === '/rest/v1/rpc/pf_accept_coach_invite') {
       const uid=uidFrom(req), profile=profileOf(uid);
       const user=db.users.find(u=>u.id===uid);
-      if(!user?.confirmed||!user.password||!user.coachInvite||(profile&&profile.role!=='client')||db.clients.some(c=>c.id===profile?.client_id||c.email===user.email)) return json(route,200,false);
+      if(!user?.confirmed||!user.password||!user.coachInvite||(profile&&!['client','removed_coach'].includes(profile.role))||db.clients.some(c=>c.id===profile?.client_id||c.email===user.email)) return json(route,200,false);
       if(profile){profile.role='coach'; profile.client_id=null;}
       else db.profiles.push({id:uid,role:'coach',display_name:user.email.split('@')[0],client_id:null});
       user.coachInvite=false;
@@ -349,10 +360,19 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
     }
     const isTeamHead = () => db.teamHeadEnabled && db.users.some(u=>u.id===uidFrom(req)&&u.email===coachEmail.toLowerCase()) && profileOf(uidFrom(req))?.role==='coach';
     if (path === '/rest/v1/rpc/pf_head_coach') return json(route,200,!!isTeamHead());
+    if (path === '/rest/v1/rpc/pf_manage_trainer') {
+      if(!isTeamHead()) return json(route,403,{message:'Head coach only'});
+      const args=JSON.parse(req.postData()||'{}');
+      const u=db.users.find(u=>u.email===String(args.p_email||'').trim().toLowerCase());
+      if(args.p_action!=='invite'||!u||!u.confirmed||profileOf(u.id)?.role!=='removed_coach'||db.clients.some(c=>c.coach_id===u.id||c.email===u.email)) return json(route,409,{message:'Invitation conflict'});
+      u.coachInvite=true;
+      return json(route,200,true);
+    }
     if (path === '/rest/v1/rpc/pf_coach_team_directory') {
       if(!isTeamHead()) return json(route,403,{message:'Head coach only'});
       return json(route,200,db.profiles.filter(p=>['coach','archived_coach','removed_coach'].includes(p.role)).map(p=>{
         const u=db.users.find(u=>u.id===p.id);
+        if(p.role==='removed_coach'&&u.coachInvite) return {email:u.email,coach_id:null,display_name:p.display_name,verified:!!u.confirmed,existing_invitation:true,team_role:'pending',is_head:false,clients:[],templates:[]};
         return {email:u.email,coach_id:p.id,display_name:p.display_name,verified:!!u.confirmed,existing_invitation:false,team_role:p.role,is_head:u.email===coachEmail.toLowerCase(),clients:db.clients.filter(c=>c.coach_id===p.id).map(c=>({id:c.id,name:c.data.name})),templates:db.program_templates.filter(t=>t.owner_id===p.id).map(t=>({id:t.id,name:t.data.name,scope:t.data.scope,day_count:t.data.days.length}))};
       }));
     }
@@ -362,7 +382,7 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       if(!p) return json(route,409,{message:'Coach not found'});
       if(args.p_action==='rename') p.display_name=args.p_display_name;
       else if(p.id===uidFrom(req)) return json(route,403,{message:'Head protected'});
-      else if(args.p_action==='restore') p.role='coach';
+      else if(args.p_action==='restore') { if(p.role!=='archived_coach') return json(route,409,{message:'Only archived coaches can be restored'}); p.role='coach'; }
       else if(db.clients.some(c=>c.coach_id===p.id)) return json(route,409,{message:'Transfer clients first'});
       else p.role=args.p_action==='archive'?'archived_coach':'removed_coach';
       return json(route,200,true);

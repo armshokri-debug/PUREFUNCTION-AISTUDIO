@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../../cloud/supabase';
 import { sendCoachInvite } from '../../cloud/email';
-import { canCancelInvite, coachInviteState, type CoachInviteRow } from '../../lib/coachAccess';
+import { blocksCoachInvite, canCancelInvite, coachInviteState, type CoachInviteRow } from '../../lib/coachAccess';
 import { ActionDropdown, type ActionDropdownItem } from './ActionDropdown';
 
 type TeamClient = { id: string; name: string };
@@ -49,9 +49,9 @@ export function CoachAccounts({ compact = false, onBeforeTransfer, onTransferred
   }, []);
   if (!supabase || !allowed) return null;
   const matching = coaches.find(c => c.email === email.trim().toLowerCase());
-  const blocked = matching && (active(matching) || inactive(matching) || coachInviteState(matching) === 'verification_needed');
+  const blocked = matching && blocksCoachInvite(matching);
   const targets = coaches.filter(active);
-  const visible = coaches.filter(c => (showInactive || !inactive(c)) && (labelFor(c) + ' ' + c.email).toLowerCase().includes(search.trim().toLowerCase()));
+  const visible = coaches.filter(c => c.team_role !== 'removed_coach' && (showInactive || !inactive(c)) && (labelFor(c) + ' ' + c.email).toLowerCase().includes(search.trim().toLowerCase()));
 
   const run = async (task: () => Promise<void>) => {
     if (busy) return;
@@ -62,7 +62,7 @@ export function CoachAccounts({ compact = false, onBeforeTransfer, onTransferred
   };
   const invite = (address: string) => void run(async () => {
     const match = coaches.find(c => c.email === address.trim().toLowerCase());
-    if (match && (active(match) || inactive(match) || coachInviteState(match) === 'verification_needed')) throw new Error('This account already exists. Manage it from the coach list.');
+    if (match && blocksCoachInvite(match)) throw new Error('This account already exists. Manage it from the coach list.');
     const error = await sendCoachInvite(address, false);
     await loadCoaches();
     if (error) throw new Error(error);
@@ -81,13 +81,13 @@ export function CoachAccounts({ compact = false, onBeforeTransfer, onTransferred
     if (!coach.coach_id || busy) return;
     if (action === 'archive' || action === 'remove') {
       if (coach.clients.length) { setExpanded(coach.email); setMessage('Transfer all clients before archiving or removing this coach.'); return; }
-      if (!window.confirm((action === 'archive' ? 'Archive' : 'Remove from team') + ' ' + labelFor(coach) + '? Access will be revoked. Account, templates and history remain recoverable.')) return;
+      if (!window.confirm((action === 'archive' ? 'Archive' : 'Remove from team') + ' ' + labelFor(coach) + '? Access will be revoked. Removed coaches can be invited again by email; templates and history are retained.')) return;
     }
     void run(async () => {
       const result = await supabase!.rpc('pf_manage_team_coach', { p_coach_id: coach.coach_id, p_action: action, p_display_name: name ?? null });
       if (result.error) throw result.error;
       if (result.data !== true) throw new Error('Coach update was not confirmed.');
-      setRename(null); setMessage(action === 'remove' ? 'Coach removed from team. Account and history preserved.' : 'Coach updated.');
+      setRename(null); setMessage(action === 'remove' ? 'Coach removed. You can invite this email again.' : 'Coach updated.');
       await loadCoaches();
     });
   };
@@ -115,7 +115,7 @@ export function CoachAccounts({ compact = false, onBeforeTransfer, onTransferred
     </div>
     <form className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] gap-2" onSubmit={e => { e.preventDefault(); invite(email); }}>
       <input aria-label="Coach email" placeholder="Coach email address" type="email" required maxLength={254} value={email} onChange={e => setEmail(e.target.value)} className="min-w-0 w-full border rounded-xl p-3 text-base" />
-      <button disabled={busy || !!blocked} className="min-h-[44px] rounded-xl bg-[#111827] text-white px-4 disabled:opacity-40">{matching && !blocked ? 'Resend invite' : 'Invite coach'}</button>
+      <button disabled={busy || !!blocked} className="min-h-[44px] rounded-xl bg-[#111827] text-white px-4 disabled:opacity-40">{matching && matching.team_role !== 'removed_coach' && !blocked ? 'Resend invite' : 'Invite coach'}</button>
     </form>
     {message && <p role="status" className="text-sm mt-3 break-words">{message}</p>}
     <div className="flex flex-wrap items-center gap-2 mt-4">
