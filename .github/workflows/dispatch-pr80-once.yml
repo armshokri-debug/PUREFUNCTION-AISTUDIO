@@ -1,0 +1,26 @@
+name: Dispatch reviewed PR80 release (one time)
+on:
+  push:
+    branches:
+      - release/dispatch-pr80-once-20261130
+    paths:
+      - '.github/workflows/dispatch-pr80-once.yml'
+permissions:
+  actions: write
+  contents: read
+jobs:
+  dispatch:
+    if: github.repository == 'armshokri-debug/PUREFUNCTION-AISTUDIO' && github.ref == 'refs/heads/release/dispatch-pr80-once-20261130'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REVIEWED_SHA: 'bb07e74c1cd8551ba393b045ad43d3160ae36eba'
+    steps:
+      - name: Dispatch existing release gate for the approved main commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          test "$current" = "$REVIEWED_SHA"
+          gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main -f "reviewed_sha=$REVIEWED_SHA" -f enable_safe_client_delete=false
