@@ -56,7 +56,7 @@ AS $function$
  AND NOT EXISTS(SELECT 1 FROM private.client_deletion_jobs x WHERE x.client_id=p.client_id)
  AND NOT EXISTS(SELECT 1 FROM private.client_deletion_leases x WHERE x.client_id=p.client_id)
  );
-$function$
+$function$;
 
 CREATE OR REPLACE FUNCTION public.pf_manage_trainer(p_action text, p_email text, p_client_id text DEFAULT NULL::text)
  RETURNS boolean
@@ -103,7 +103,7 @@ BEGIN
  INSERT INTO private.coach_email_invites(email,expires_at) VALUES(addr,now()+interval '7 days');
  RETURN true;
 END;
-$function$
+$function$;
 
 CREATE OR REPLACE FUNCTION public.pf_coach_invite_pending()
  RETURNS boolean
@@ -115,7 +115,7 @@ AS $function$
  EXISTS(SELECT 1 FROM private.coach_email_invites i WHERE i.user_id=u.id AND i.email=lower(u.email) AND i.expires_at>now() AND private.pf_new_coach_eligible(u.id,i.email))
  OR EXISTS(SELECT 1 FROM private.coach_role_invites i WHERE i.user_id=u.id AND i.email=lower(u.email) AND i.expires_at>now() AND private.pf_orphan_coach_eligible(u.id,i.email)
  AND (NOT EXISTS(SELECT 1 FROM public.profiles p WHERE p.id=u.id AND p.role='removed_coach') OR private.pf_removed_coach_invite_session(u.id,i.expires_at)))));
-$function$
+$function$;
 
 CREATE OR REPLACE FUNCTION public.pf_accept_coach_invite()
  RETURNS boolean
@@ -153,7 +153,7 @@ BEGIN
  DELETE FROM private.coach_role_invites WHERE user_id=uid;
  RETURN true;
 END;
-$function$
+$function$;
 
 CREATE OR REPLACE FUNCTION public.pf_manage_team_coach(p_coach_id uuid, p_action text, p_display_name text DEFAULT NULL::text)
  RETURNS boolean
@@ -193,6 +193,6 @@ BEGIN
  INSERT INTO private.coach_team_audit(actor_id,action,subject_id) VALUES(auth.uid(),p_action,p_coach_id);
  RETURN true;
 END;
-$function$
+$function$;
 
 COMMIT;
