@@ -967,6 +967,48 @@ const today = iso(new Date());
   await C.getByRole('heading', { name: 'Data needs a fresh load', exact: true }).waitFor();
   ok(serverWorkout.data.blocks[0].reps === protectedReps, 'stale editor cannot overwrite a newer workout version');
 
+  // Head coach team management: one directory, three-dot actions, preserved history.
+  mock.db.teamHeadEnabled=true;
+  const teamId='c0000000-0000-4000-8000-000000000081';
+  mock.db.users.push({id:teamId,email:'team-ui@example.invalid',password:'teampass123',confirmed:true,meta:{}});
+  mock.db.profiles.push({id:teamId,role:'coach',display_name:'Team UI Coach',client_id:null});
+  mock.db.program_templates.push({id:'team-ui-template',owner_id:teamId,data:{id:'team-ui-template',name:'Team Strength',scope:'week',days:[]},created_at:new Date().toISOString()});
+  const T=await open({width:390,height:844});
+  await T.getByRole('tab',{name:'I’m the coach'}).click();
+  await T.getByLabel('Email',{exact:true}).fill('coach@example.com');
+  await T.getByLabel('Password',{exact:true}).fill('coachpass1');
+  await T.getByRole('button',{name:'Sign in',exact:true}).click();
+  await T.getByRole('heading',{name:'Clients',exact:true}).waitFor();
+  await T.getByText('Manage coaches',{exact:true}).click();
+  const team=T.getByRole('region',{name:'Coach team'});
+  await team.getByText('Team UI Coach',{exact:true}).waitFor();
+  await team.getByRole('button',{name:'More actions for Team UI Coach',exact:true}).click();
+  await T.getByRole('menuitem',{name:'Edit name',exact:true}).click();
+  await team.getByLabel('Coach display name').fill('Team UI Renamed');
+  await team.getByRole('button',{name:'Save name',exact:true}).click();
+  await team.getByText('Team UI Renamed',{exact:true}).waitFor();
+  const row=team.locator('li').filter({hasText:'Team UI Renamed'});
+  await row.getByRole('button',{name:'0 clients · 1 templates',exact:true}).click();
+  await row.getByText('Team Strength',{exact:false}).waitFor();
+  await row.getByRole('button',{name:'More actions for Team UI Renamed',exact:true}).click();
+  T.once('dialog',dialog=>dialog.accept());
+  await T.getByRole('menuitem',{name:'Archive',exact:true}).click();
+  await team.getByText('Coach updated.',{exact:true}).waitFor();
+  ok(mock.db.profiles.find(p=>p.id===teamId).role==='archived_coach','head can archive an empty coach');
+  await team.getByLabel('Show inactive').check();
+  await row.getByText('Archived',{exact:true}).waitFor();
+  await row.getByRole('button',{name:'More actions for Team UI Renamed',exact:true}).click();
+  await T.getByRole('menuitem',{name:'Restore',exact:true}).click();
+  await row.getByText('Active',{exact:true}).waitFor();
+  await row.getByRole('button',{name:'More actions for Team UI Renamed',exact:true}).click();
+  T.once('dialog',dialog=>dialog.accept());
+  await T.getByRole('menuitem',{name:'Remove from team',exact:true}).click();
+  await row.getByText('Removed',{exact:true}).waitFor();
+  ok(mock.db.users.some(u=>u.id===teamId)&&mock.db.program_templates.some(t=>t.owner_id===teamId),'team removal preserves account and templates');
+  ok(await T.evaluate(()=>document.documentElement.scrollWidth-innerWidth)===0,'team manager fits mobile viewport');
+  T.errors.forEach(e=>C.errors.push(e));
+  await T.context().close();
+
   // layout
   for (const [n, p] of [['client', R], ['stranger', S], ['reset', F]]) {
     ok((await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)) === 0, `${n}: no horizontal overflow on phone`);
