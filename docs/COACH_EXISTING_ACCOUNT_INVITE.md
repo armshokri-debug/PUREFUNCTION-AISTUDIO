@@ -1,0 +1,1 @@
+Existing verified orphan client account can explicitly accept a seven-day head-coach invitation. No account deletion or password change. Active client records and historical linked rows block conversion. New users retain existing signup path. QA rollback test: PASS. Deployment requires review and separate approval; inbox acceptance remains unverified.
