@@ -1,6 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { APP_URL, cors, json, layout, sendTransactionalEmail } from '../_shared/email.ts';
-import { coachInviteUrl } from '../_shared/app-url.ts';
+import { transactionalAppUrl } from '../_shared/app-url.ts';
 import { emailCooldownKey } from '../_shared/google-email-alias.ts';
 
 Deno.serve(async req => {
@@ -25,8 +25,24 @@ Deno.serve(async req => {
   const budget = await admin.rpc('pf_reserve_api_budget', { p_scope: 'trainer_invite', p_subject: emailCooldownKey(email) });
   if (budget.error) return json(503, { error: 'Invitation temporarily unavailable.' });
   if (budget.data !== true) return json(429, { error: 'Invitation limit reached. Wait before trying again.' });
-  const signupUrl = coachInviteUrl(APP_URL, Deno.env.get('SUPABASE_URL'));
-  const result = await sendTransactionalEmail(email, 'Your Pure Function trainer invitation',
-    layout('Set up your trainer account', ['Your head coach invited you to Pure Function. New to Pure Function? Create an account using this email and verify ownership. Already have an account? Choose Sign in, then Sign in and accept invitation. Your existing login is preserved.', 'If the button does not open, copy this address into your browser: ' + signupUrl], { text: 'Open coach invitation', url: signupUrl }));
+  // The same single-use ownership proof used by client invitations.
+  const existing = await admin.rpc('pf_invite_existing_account', { p_email: email });
+  if (existing.error) return json(503, { error: 'Could not check the account. Try again.' });
+  const generated = existing.data
+    ? await admin.auth.admin.generateLink({ type: 'magiclink', email })
+    : await admin.auth.admin.generateLink({ type: 'invite', email });
+  if (generated.error || !generated.data?.properties?.hashed_token || !generated.data?.user?.id) {
+    return json(503, { error: 'Could not create a secure invitation. Try again.' });
+  }
+  // The privileged bind checks the exact Auth identity and the still-pending grant.
+  const bound = await admin.rpc('pf_bind_coach_invite', { p_email: email, p_uid: generated.data.user.id });
+  if (bound.error || bound.data !== true) return json(409, { error: 'Invitation changed. Ask the head coach to resend.' });
+  const link = new URL(transactionalAppUrl(APP_URL, Deno.env.get('SUPABASE_URL')));
+  link.searchParams.set('invite', generated.data.properties.hashed_token);
+  link.searchParams.set('inviteRole', 'coach');
+  if (existing.data) link.searchParams.set('inviteType', 'magiclink');
+  const result = await sendTransactionalEmail(email, 'Your Pure Function coach invitation',
+    layout('You are invited to Pure Function', ['Your head coach invited you. Open this secure invitation once, set a password or keep your existing password, and enter your coach dashboard. No second verification email is needed.'], { text: 'Accept invitation', url: link.toString() }));
+  // Preserve the pending account on delivery failure; resend safely reuses it.
   return result.ok ? json(200, { ok: true }) : json(result.status, { error: result.error, ...(result.deliveryUnknown ? { deliveryUnknown: true } : {}) });
 });
