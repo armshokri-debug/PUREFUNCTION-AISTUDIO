@@ -22,12 +22,9 @@ BEGIN
  IF NOT public.pf_cancel_trainer_invite(addr) THEN RAISE EXCEPTION 'cancel failed'; END IF;
  PERFORM set_config('request.jwt.claim.sub',new_uid::text,true);
  IF public.pf_accept_coach_invite() THEN RAISE EXCEPTION 'cancelled accepted'; END IF;
- -- A cancelled new grant leaves a profile-less Auth identity; re-invite requires a safe explicit new grant.
- -- Restore the synthetic fixture for the positive flow, never a real account.
- DELETE FROM auth.users WHERE id=new_uid;
+ -- Reissue without deleting or recreating the cancelled account.
  PERFORM set_config('request.jwt.claim.sub',head_id::text,true);
  PERFORM public.pf_manage_trainer('invite',addr,NULL);
- INSERT INTO auth.users(id,email,email_confirmed_at,encrypted_password) VALUES(new_uid,addr,now(),'qa-only-fixture');
  IF NOT public.pf_bind_coach_invite(addr,new_uid) THEN RAISE EXCEPTION 'rebind failed'; END IF;
  PERFORM set_config('request.jwt.claim.sub',client_uid::text,true);
  IF public.pf_accept_coach_invite() THEN RAISE EXCEPTION 'wrong identity accepted'; END IF;

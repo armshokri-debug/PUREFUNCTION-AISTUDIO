@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import type { Session } from '@supabase/supabase-js';
 import { isCloud, supabase, supabaseUrl } from './supabase';
 import { clearPendingRecovery, hasPendingRecovery, markPendingRecovery } from './recoveryGate';
-import { clearPendingInvite, hasPendingInvite, markPendingInvite } from './inviteGate';
+import { clearPendingInvite, hasPendingInvite, markPendingInvite, getPendingCoachInvite, markPendingCoachInvite, type PendingCoachInvite } from './inviteGate';
 import { signInWithGoogleEmailFallback } from '../../supabase/functions/_shared/google-email-alias';
 
 export interface Profile {
@@ -37,6 +37,7 @@ interface SessionValue {
   forgotPassword: (email: string) => Promise<string | null>;
   /** One-email invitation: save password after verifying the invite and enter the client workspace. */
   acceptInvitation: (password: string) => Promise<string | null>;
+  coachInvitation: PendingCoachInvite | null;
   /** Saves a password only inside verified recovery; requires a fresh login afterwards. */
   setNewPassword: (password: string) => Promise<string | null>;
   /** Leaves the recovery success screen for a fresh password-based sign-in. */
@@ -64,6 +65,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const resetCompleted = React.useRef(false);
   const invitePending = React.useRef(hasPendingInvite() || new URLSearchParams(window.location.search).has('invite'));
 
+  const inviteVerifying = React.useRef(false);
   const profileRequest = React.useRef(0);
   const loginPending = React.useRef(false);
   const loadProfile = useCallback(async (s: Session | null, portal?: Profile['role']): Promise<string | null> => {
@@ -170,28 +172,45 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const resetToken = params.get('reset');
     const inviteToken = params.get('invite');
     const inviteType = params.get('inviteType') === 'magiclink' ? 'magiclink' : 'invite';
+    const coachLink = params.get('inviteRole') === 'coach';
     const verifyToken = params.get('verify');
     const start = async () => {
       if (inviteToken) {
         // A newly opened invitation supersedes stale recovery UI state in this tab.
         resetPending.current = false;
         clearPendingRecovery();
+        inviteVerifying.current = true;
         invitePending.current = true;
-        markPendingInvite();
+        clearPendingInvite();
         ++profileRequest.current;
         setProfile(null);
         setStatus('loading');
         const url = new URL(window.location.href);
         url.searchParams.delete('invite');
         url.searchParams.delete('inviteType');
+        url.searchParams.delete('inviteRole');
         window.history.replaceState(null, '', url.toString());
         const { data, error } = await supabase!.auth.verifyOtp({ type: inviteType, token_hash: inviteToken });
         if (!active) return;
         if (!error && data.session) {
-          setSession(data.session);
-          setStatus('invite');
-          return;
+          let eligible = true;
+          if (coachLink) {
+            const pending = await supabase!.rpc('pf_coach_invite_pending');
+            const ready = await supabase!.rpc('pf_my_password_ready');
+            eligible = !pending.error && pending.data === true && !ready.error;
+            if (eligible) markPendingCoachInvite({ uid: data.session.user.id, hasPassword: ready.data === true });
+            eligible = eligible && getPendingCoachInvite()?.uid === data.session.user.id;
+          }
+          if (!active) return;
+          if (eligible) {
+            markPendingInvite();
+            inviteVerifying.current = false;
+            setSession(data.session);
+            setStatus('invite');
+            return;
+          }
         }
+        inviteVerifying.current = false;
         invitePending.current = false;
         clearPendingInvite();
         setNotice('This invitation has expired or was already used. Ask your coach to resend it.');
@@ -264,7 +283,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
     void start();
     const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
-      if (!active || (event === 'SIGNED_IN' && loginPending.current)) return;
+      if (!active || inviteVerifying.current || (event === 'SIGNED_IN' && loginPending.current)) return;
       if (event === 'SIGNED_OUT') {
         ++profileRequest.current;
         setSession(null);
@@ -412,19 +431,31 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const acceptInvitation = async (password: string): Promise<string | null> => {
     if (!supabase) return 'Cloud is not configured.';
     if (!invitePending.current) return 'Open a valid invitation email first.';
-    if (password.length < 8 || password.length > 72) return 'Password must be 8 to 72 characters.';
+    const coach = getPendingCoachInvite();
+    if (!(coach?.hasPassword && password === '') && (password.length < 8 || password.length > 72)) return 'Password must be 8 to 72 characters.';
     try {
       const before = await supabase.auth.getSession();
       if (!before.data.session) return 'Invitation session expired. Ask your coach to resend it.';
-      const { data, error } = await supabase.auth.updateUser({ password });
-      if (error) return friendlyAuthError(error.message);
-      if (!data.user) return 'Password was not confirmed. Try again.';
+      if (coach) {
+        if (before.data.session.user.id !== coach.uid) return 'Invitation session changed. Open a fresh invitation.';
+        const pending = await supabase.rpc('pf_coach_invite_pending');
+        if (pending.error || pending.data !== true) return 'Invitation is expired or cancelled. Ask your head coach to resend it.';
+      }
+      if (password) {
+        const { data, error } = await supabase.auth.updateUser({ password });
+        if (error) return friendlyAuthError(error.message);
+        if (!data.user || data.user.id !== before.data.session.user.id) return 'Password was not confirmed. Try again.';
+      }
       const after = await supabase.auth.getSession();
-      if (!after.data.session) return 'Password saved. Sign in with your new password.';
+      if (!after.data.session || after.data.session.user.id !== before.data.session.user.id) return 'Invitation session changed. Open a fresh invitation.';
+      if (coach) {
+        const accepted = await supabase.rpc('pf_accept_coach_invite');
+        if (accepted.error || accepted.data !== true) return 'Coach invitation could not be accepted. Ask your head coach to resend it.';
+      }
       invitePending.current = false;
       clearPendingInvite();
       setNotice(null);
-      return await loadProfile(after.data.session, 'client');
+      return await loadProfile(after.data.session, coach ? 'coach' : 'client');
     } catch {
       return 'Could not complete your invitation. Check your connection and try again.';
     }
@@ -484,6 +515,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         notice,
         forgotPassword,
         acceptInvitation,
+        coachInvitation: getPendingCoachInvite(),
         setNewPassword,
         finishRecovery: () => {
           resetCompleted.current = false;

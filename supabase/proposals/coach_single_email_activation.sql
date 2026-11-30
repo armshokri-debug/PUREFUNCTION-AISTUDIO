@@ -62,7 +62,13 @@ BEGIN
   ON CONFLICT(user_id) DO UPDATE SET email=excluded.email,expires_at=excluded.expires_at;
   RETURN true;
  END IF;
- IF uid IS NOT NULL THEN RAISE EXCEPTION 'This account is already active or linked to client data. No account changed.' USING ERRCODE='PT409'; END IF;
+ IF uid IS NOT NULL THEN
+  -- A cancelled or interrupted new invitation may leave a profile-less Auth account.
+  -- Bind the next explicit grant to that exact identity; never delete/recreate it.
+  IF NOT private.pf_new_coach_eligible(uid,addr) THEN RAISE EXCEPTION 'This account is already active or linked to client data. No account changed.' USING ERRCODE='PT409'; END IF;
+  INSERT INTO private.coach_email_invites(email,user_id,expires_at) VALUES(addr,uid,now()+interval '7 days');
+  RETURN true;
+ END IF;
  -- An unused legacy grant may be replaced only when there is no existing user or roster.
  IF EXISTS(SELECT 1 FROM auth.users u WHERE lower(u.email) IN (addr,alt)) OR EXISTS(SELECT 1 FROM public.clients c WHERE lower(c.email) IN (addr,alt))
  OR EXISTS(SELECT 1 FROM private.coach_allowlist a WHERE a.email=alt AND alt<>addr) THEN RAISE EXCEPTION 'Existing account or client conflict' USING ERRCODE='PT409'; END IF;

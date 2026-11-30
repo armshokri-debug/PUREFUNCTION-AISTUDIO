@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { supabase, supabaseUrl } from '../../cloud/supabase';
+import { supabase } from '../../cloud/supabase';
 import { sendCoachInvite } from '../../cloud/email';
-import { coachInviteUrl } from '../../../supabase/functions/_shared/app-url';
 import { canCancelInvite, coachInviteState, type CoachInviteRow } from '../../lib/coachAccess';
 
 /**
@@ -15,7 +14,6 @@ export function CoachAccounts({compact=false}:{compact?:boolean}) {
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [copyStatus, setCopyStatus] = useState('');
 
   const loadCoaches = async () => {
     if (!supabase) return;
@@ -41,7 +39,6 @@ export function CoachAccounts({compact=false}:{compact?:boolean}) {
   }, []);
 
   if (!supabase || !allowed) return null;
-  const signupUrl = coachInviteUrl(new URL(import.meta.env.BASE_URL, window.location.origin).href, supabaseUrl);
   const normalized = email.trim().toLowerCase();
   const existing = coaches.find((coach) => coach.email === normalized);
   const existingState = existing ? coachInviteState(existing) : null;
@@ -66,11 +63,11 @@ export function CoachAccounts({compact=false}:{compact?:boolean}) {
     setBusy(true);
     setMessage('');
     try {
-      const error = await sendCoachInvite(address, Boolean(match) && state !== 'existing_invitation' && state !== 'existing_non_coach');
+      const error = await sendCoachInvite(address, false);
       await loadCoaches(); // An allowlist grant may succeed even when Resend rejects delivery.
       setMessage(error
         ? 'Invitation not confirmed: ' + error + ' Check the status below before resending.'
-        : 'Email accepted for sending. Ask the coach to open the invitation and sign in with their existing account or create a new one.');
+        : 'Invitation sent. The coach opens the email once, accepts, and enters their dashboard.');
       if (!error) setEmail('');
     } finally {
       setBusy(false);
@@ -95,15 +92,6 @@ export function CoachAccounts({compact=false}:{compact?:boolean}) {
     }
   };
 
-  const copyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(signupUrl);
-      setCopyStatus('Coach signup link copied.');
-    } catch {
-      setCopyStatus('Select the link to copy it manually.');
-    }
-  };
-
   const panel = <section className="bg-white rounded-2xl border border-gray-100 p-3 sm:p-4 min-w-0">
     <h2 className="font-bold mb-4">Coaches</h2>
     <form className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] gap-3" onSubmit={(event) => {
@@ -119,7 +107,7 @@ export function CoachAccounts({compact=false}:{compact?:boolean}) {
       </button>
     </form>
     {existingState === 'active' && <p className="text-sm mt-2">Already an active coach. They should sign in instead.</p>}
-    {existingState === 'existing_non_coach' && <p className="text-sm mt-2">Existing account: invitation is possible only if no active client record or history is linked. Acceptance requires the account owner to sign in.</p>}
+    {existingState === 'existing_non_coach' && <p className="text-sm mt-2">Existing account: eligible accounts can accept the emailed invitation without creating a new account.</p>}
     {existingState === 'verification_needed' && <p className="text-sm mt-2">Coach signup is pending email verification. Use the signup page to resend verification.</p>}
     {message && <p role="status" className="text-sm mt-3 break-words">{message}</p>}
 
@@ -146,10 +134,6 @@ export function CoachAccounts({compact=false}:{compact?:boolean}) {
       {coaches.length === 0 && <li className="text-sm text-gray-500">No coaches yet.</li>}
     </ul>
 
-    <button type="button" onClick={() => void copyLink()} className="min-h-[44px] mt-3 text-sm font-medium text-gray-600 underline">Copy signup link</button>
-    {copyStatus && <p role="status" className="text-sm mt-2 break-all">{copyStatus}</p>}
-    {copyStatus === 'Select the link to copy it manually.' && <input aria-label="Coach signup link" value={signupUrl} readOnly
-      onFocus={(event) => event.currentTarget.select()} className="w-full border rounded-xl p-2 text-base" />}
   </section>;
   if(!compact)return panel;
   return <details open={open} onToggle={e=>setOpen(e.currentTarget.open)} className="relative"><summary className="list-none min-h-[44px] inline-flex items-center rounded-full border border-gray-200 bg-white px-4 text-sm font-semibold cursor-pointer">Manage coaches</summary>{open&&<div className="fixed inset-x-3 top-[12dvh] z-40 max-h-[72dvh] overflow-y-auto rounded-2xl bg-white shadow-xl border border-gray-200 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:w-[440px]"><div className="flex justify-end px-3 pt-2"><button type="button" onClick={()=>setOpen(false)} className="min-h-[44px] px-3 text-sm font-semibold">Close</button></div>{panel}</div>}</details>;
