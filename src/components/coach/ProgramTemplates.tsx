@@ -72,7 +72,7 @@ function groupTemplateDaysByWeek(template: ProgramTemplate) {
 
 export const ProgramTemplates: React.FC<{
   clients: ClientProfile[];
-  client: ClientProfile;
+  client?: ClientProfile;
   onApply: (template: ProgramTemplate, ids: string[], start: string) => void;
   onFlush?: () => Promise<boolean>;
   blankRequest?: number;
@@ -86,7 +86,7 @@ export const ProgramTemplates: React.FC<{
   const [sourceDate, setSourceDate] = useState(todayISO());
   const [startDate, setStartDate] = useState(todayISO());
   const [selectedId, setSelectedId] = useState('');
-  const [targets, setTargets] = useState<string[]>([client.id]);
+  const [targets, setTargets] = useState<string[]>(client ? [client.id] : []);
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
@@ -138,7 +138,7 @@ export const ProgramTemplates: React.FC<{
       : selected?.scope ?? '';
   const operationLocked = standaloneOpen || busy || savingEdit || !!editingSnapshot || savingDuplicate || !!duplicatingSource;
   const saveNew = async () => {
-    if (operationLocked) return;
+    if (operationLocked || !client) return;
     try {
       const template = createProgramTemplate(client, name, scope, sourceDate);
       setBusy(true);
@@ -241,7 +241,7 @@ export const ProgramTemplates: React.FC<{
     <section className="pf-template-gallery bg-white rounded-2xl border border-gray-100 p-3 sm:p-4 space-y-3 mb-3 min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-bold text-[#111827] flex items-center gap-2"><Layers className="w-5 h-5"/> Templates</h2>
-        <div className="flex flex-wrap items-center gap-2"><label className="pf-template-search"><Search className="w-4 h-4"/><input aria-label="Search templates" placeholder="Search templates" value={templateQuery} onChange={e => setTemplateQuery(e.target.value)} /></label><button type="button" aria-expanded={createOpen} disabled={operationLocked} className="pf-program-secondary" onClick={() => setCreateOpen(v => !v)}><Plus className="w-4 h-4"/> Create template</button><button type="button" disabled={operationLocked} className="pf-program-primary" onClick={() => { setStandaloneOpen(true); setCreateOpen(false); setFeedback(''); }}>Blank template</button></div>
+        <div className="flex flex-wrap items-center gap-2"><label className="pf-template-search"><Search className="w-4 h-4"/><input aria-label="Search templates" placeholder="Search templates" value={templateQuery} onChange={e => setTemplateQuery(e.target.value)} /></label>{client && <button type="button" aria-expanded={createOpen} disabled={operationLocked} className="pf-program-secondary" onClick={() => setCreateOpen(v => !v)}><Plus className="w-4 h-4"/> Create template</button>}<button type="button" disabled={operationLocked} className="pf-program-primary" onClick={() => { setStandaloneOpen(true); setCreateOpen(false); setFeedback(''); }}>Blank template</button></div>
       </div>
       {standaloneOpen && <StandaloneTemplateBuilder onCancel={() => setStandaloneOpen(false)} onSave={async template => { await save(template); setSelectedId(template.id); setStandaloneOpen(false); setShowPreview(true); setFeedback(`Saved ${template.days.length} workouts as ${template.name}.`); }} />}
       <div className="pf-template-cards" aria-label="Saved program templates">
@@ -256,7 +256,7 @@ export const ProgramTemplates: React.FC<{
         {!templates.length && <button type="button" disabled={operationLocked} className="pf-template-empty" onClick={() => setStandaloneOpen(true)}><Plus className="w-6 h-6"/> Create your first template</button>}
         {templates.length > 0 && !templates.some(t => t.name.toLowerCase().includes(templateQuery.trim().toLowerCase())) && <p className="text-sm text-gray-500">No matching templates.</p>}
       </div>
-      <div className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 ${createOpen ? '' : 'hidden'}`}>
+      <div className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 ${createOpen && client ? '' : 'hidden'}`}>
         <label className="min-w-0 text-xs font-semibold text-gray-600">Template name
           <input aria-label="Template name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Template name" className="mt-1 block w-full min-h-[44px] border rounded-xl px-3 text-base" />
         </label>
@@ -278,6 +278,7 @@ export const ProgramTemplates: React.FC<{
               <input aria-label="Destination week" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="mt-1 block w-full min-h-[44px] border rounded-xl px-3 text-base" />
             </label>
           </div>
+          {clients.length === 0 && <p className="text-sm text-gray-500">Create templates now and apply them after clients are assigned to you.</p>}
           <fieldset className="min-w-0 pf-template-targets"><legend className="text-xs font-semibold text-gray-600 mb-2">Apply to clients</legend>
             <div className="pf-template-client-chips">
               {visibleTargets.map((c) => <label key={c.id} className="pf-template-client-chip flex items-center gap-2 min-w-0 text-sm"><input type="checkbox" checked={targets.includes(c.id)} onChange={(e) => setTargets((prev) => e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id))} /><span className="truncate" title={c.name}>{c.name}</span></label>)}
@@ -285,7 +286,7 @@ export const ProgramTemplates: React.FC<{
             </div>
           </fieldset>
           <div className="flex flex-wrap gap-3">
-            <button type="button" disabled={operationLocked} onClick={() => void apply()} className="min-h-[44px] bg-[#FFC809] text-[#111827] font-bold text-sm px-5 rounded-xl disabled:opacity-50">Apply template</button>
+            <button type="button" disabled={operationLocked || !activeTargets.length} onClick={() => void apply()} className="min-h-[44px] bg-[#FFC809] text-[#111827] font-bold text-sm px-5 rounded-xl disabled:opacity-50">Apply template</button>
             <button
               type="button"
               aria-expanded={showPreview}

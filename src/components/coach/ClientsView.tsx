@@ -50,7 +50,6 @@ interface ClientsViewProps {
   /** client ids that have an account (cloud only; undefined in demo mode) */
   joinedIds?: Set<string>;
   cloudMode?: boolean;
-  managementActions?: React.ReactNode;
   secondaryActions?: React.ReactNode;
 }
 
@@ -93,7 +92,6 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   onDeleteTestClient,
   joinedIds,
   cloudMode=false,
-  managementActions,
   secondaryActions
 }) => {
   const [modalState, setModalState] = useState<{
@@ -270,7 +268,6 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   );
   const rosterActions = (
     <div className="pf-roster-management pf-roster-actions flex flex-wrap items-center gap-1.5">
-      {managementActions}
       <button
           type="button"
           onClick={() => setIsAddModalOpen(true)}
@@ -417,31 +414,21 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                         onClick={() => handleRowClick(client)}
                         onDoubleClick={() => onSelectClient(client.id, 'exercises')}
                         aria-current={isSelected ? 'true' : undefined}
-                        className={`w-full min-h-[54px] text-left px-3 py-2 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                        className={`w-full min-h-[56px] text-left px-3 py-2.5 flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                           isSelected
                             ? 'pf-selected-client bg-[#FFF4CF]'
                             : 'bg-white hover:bg-[#F7F8FA]'
                         }`}
                       >
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
                           <ClientAvatar name={client.name} photoUrl={client.photoUrl} size="sm" />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-2 min-w-0">
-                              <span className="text-sm font-semibold text-[#111827] truncate">
-                                {client.name}
-                              </span>
-                              <span
-                                className={`text-xs font-medium whitespace-nowrap shrink-0 ${status.textClass}`}
-                              >
-                                {status.label}
-                              </span>
-                            </div>
-                            <div className="text-xs text-gray-500 truncate mt-0.5 tabular-nums">
-                              Phase {client.phaseNumber} · {client.phaseName}
-                              {client.adherenceTotal > 0
-                                ? ` · ${client.adherenceCompleted}/${client.adherenceTotal} wk`
-                                : ''}
-                            </div>
+                          <div className="flex items-center justify-between gap-2 min-w-0 flex-1">
+                            <span className="text-base font-semibold text-[#111827] truncate" title={client.name}>
+                              {client.name}
+                            </span>
+                            <span className={`text-xs font-medium whitespace-nowrap shrink-0 self-center ${status.textClass}`}>
+                              {status.label}
+                            </span>
                           </div>
                         </div>
                         <ChevronRight
