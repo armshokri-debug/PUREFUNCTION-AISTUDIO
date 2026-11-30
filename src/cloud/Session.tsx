@@ -196,9 +196,8 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
           let eligible = true;
           if (coachLink) {
             const pending = await supabase!.rpc('pf_coach_invite_pending');
-            const ready = await supabase!.rpc('pf_my_password_ready');
-            eligible = !pending.error && pending.data === true && !ready.error;
-            if (eligible) markPendingCoachInvite({ uid: data.session.user.id, hasPassword: ready.data === true });
+            eligible = !pending.error && pending.data === true && Boolean(data.session.user.email);
+            if (eligible) markPendingCoachInvite({ uid: data.session.user.id, email: data.session.user.email });
             eligible = eligible && getPendingCoachInvite()?.uid === data.session.user.id;
           }
           if (!active) return;
@@ -354,15 +353,9 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       invitePending.current = false;
       clearPendingInvite();
       setNotice(null);
+      // Legacy generic signup links are not invitations and must never activate
+      // a pending coach role. Only the verified email invitation screen does so.
       if (portal === 'coach' && new URLSearchParams(window.location.search).get('coach') === 'signup') {
-        // The invitation sign-in is an explicit acceptance action. The server binds
-        // the expiring grant to auth.uid(); a query parameter is not authorization.
-        const accepted = await authClient.rpc('pf_accept_coach_invite');
-        if (accepted.error) {
-          setSession(null); setProfile(null); setStatus('signed-out');
-          await authClient.auth.signOut({ scope: 'local' });
-          return accepted.error.message || 'Could not accept the coach invitation.';
-        }
         const url = new URL(window.location.href);
         url.searchParams.delete('coach');
         window.history.replaceState(null, '', url.toString());
@@ -432,20 +425,20 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!supabase) return 'Cloud is not configured.';
     if (!invitePending.current) return 'Open a valid invitation email first.';
     const coach = getPendingCoachInvite();
-    if (!(coach?.hasPassword && password === '') && (password.length < 8 || password.length > 72)) return 'Password must be 8 to 72 characters.';
+    if (password.length < 8 || password.length > 72) return 'Password must be 8 to 72 characters.';
     try {
       const before = await supabase.auth.getSession();
       if (!before.data.session) return 'Invitation session expired. Ask your coach to resend it.';
       if (coach) {
-        if (before.data.session.user.id !== coach.uid) return 'Invitation session changed. Open a fresh invitation.';
+        if (before.data.session.user.id !== coach.uid || (coach.email && before.data.session.user.email !== coach.email)) return 'Invitation session changed. Open a fresh invitation.';
         const pending = await supabase.rpc('pf_coach_invite_pending');
         if (pending.error || pending.data !== true) return 'Invitation is expired or cancelled. Ask your head coach to resend it.';
       }
-      if (password) {
-        const { data, error } = await supabase.auth.updateUser({ password });
-        if (error) return friendlyAuthError(error.message);
-        if (!data.user || data.user.id !== before.data.session.user.id) return 'Password was not confirmed. Try again.';
-      }
+      // Same password activation as clients, including existing coach invitees.
+      // Never activate the coach role before Supabase confirms the password save.
+      const { data, error } = await supabase.auth.updateUser({ password });
+      if (error) return friendlyAuthError(error.message);
+      if (!data.user || data.user.id !== before.data.session.user.id) return 'Password was not confirmed. Try again.';
       const after = await supabase.auth.getSession();
       if (!after.data.session || after.data.session.user.id !== before.data.session.user.id) return 'Invitation session changed. Open a fresh invitation.';
       if (coach) {
