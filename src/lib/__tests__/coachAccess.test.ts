@@ -23,3 +23,9 @@ describe('coach invitation lifecycle', () => {
     expect(canCancelInvite(row('coach-123', false))).toBe(false);
   });
 });
+
+it('shows an explicitly invited existing account as awaiting acceptance, never active', () => {
+  const existing = {...row(null, true), existing_invitation: true};
+  expect(coachInviteState(existing)).toBe('existing_invitation');
+  expect(canCancelInvite(existing)).toBe(true);
+});

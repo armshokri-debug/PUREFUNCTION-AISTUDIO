@@ -85,6 +85,17 @@ const today = iso(new Date());
   await I.goto(`http://localhost:${PORT}/?coach=signup`);
   await I.getByRole('heading',{name:'Create coach account',exact:true}).waitFor();
   ok(await I.getByLabel('Your name').isVisible(),'direct coach invitation opens coach registration');
+  // A verified old account can accept a head-coach grant after explicit password sign-in.
+  const oldId='c0000000-0000-4000-8000-000000000076';
+  mock.db.users.push({id:oldId,email:'oldcoach@example.invalid',password:'oldpass123',confirmed:true,coachInvite:true,meta:{display_name:'Existing coach'}});
+  mock.db.profiles.push({id:oldId,role:'client',display_name:'Existing coach',client_id:'missing-client'});
+  await I.getByRole('button',{name:'Sign in',exact:true}).click();
+  await I.getByLabel('Email',{exact:true}).fill('oldcoach@example.invalid');
+  await I.getByLabel('Password',{exact:true}).fill('oldpass123');
+  await I.getByRole('button',{name:'Sign in and accept invitation',exact:true}).click();
+  await I.getByRole('heading',{name:'Clients',exact:true}).waitFor();
+  ok(mock.db.profiles.find(p=>p.id===oldId).role==='coach'&&!new URL(I.url()).searchParams.has('coach'),'existing account accepts invitation and enters coach portal without account recreation');
+  I.errors.forEach(e=>C.errors.push(e));
   await I.context().close();
 
   // add a client

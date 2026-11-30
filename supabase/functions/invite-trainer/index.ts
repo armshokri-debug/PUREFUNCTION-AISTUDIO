@@ -27,6 +27,6 @@ Deno.serve(async req => {
   if (budget.data !== true) return json(429, { error: 'Invitation limit reached. Wait before trying again.' });
   const signupUrl = coachInviteUrl(APP_URL, Deno.env.get('SUPABASE_URL'));
   const result = await sendTransactionalEmail(email, 'Your Pure Function trainer invitation',
-    layout('Set up your trainer account', ['Your head coach invited you to Pure Function. Register using this email and verify ownership. If you already have an account, sign in instead.', 'If the button does not open, copy this address into your browser: ' + signupUrl], { text: 'Set up trainer login', url: signupUrl }));
+    layout('Set up your trainer account', ['Your head coach invited you to Pure Function. New to Pure Function? Create an account using this email and verify ownership. Already have an account? Choose Sign in, then Sign in and accept invitation. Your existing login is preserved.', 'If the button does not open, copy this address into your browser: ' + signupUrl], { text: 'Open coach invitation', url: signupUrl }));
   return result.ok ? json(200, { ok: true }) : json(result.status, { error: result.error, ...(result.deliveryUnknown ? { deliveryUnknown: true } : {}) });
 });

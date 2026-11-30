@@ -335,13 +335,20 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       invitePending.current = false;
       clearPendingInvite();
       setNotice(null);
-      const result = await loadProfile(data.session, portal);
-      if (!result && portal === 'coach' && new URLSearchParams(window.location.search).get('coach') === 'signup') {
+      if (portal === 'coach' && new URLSearchParams(window.location.search).get('coach') === 'signup') {
+        // The invitation sign-in is an explicit acceptance action. The server binds
+        // the expiring grant to auth.uid(); a query parameter is not authorization.
+        const accepted = await authClient.rpc('pf_accept_coach_invite');
+        if (accepted.error) {
+          setSession(null); setProfile(null); setStatus('signed-out');
+          await authClient.auth.signOut({ scope: 'local' });
+          return accepted.error.message || 'Could not accept the coach invitation.';
+        }
         const url = new URL(window.location.href);
         url.searchParams.delete('coach');
         window.history.replaceState(null, '', url.toString());
       }
-      return result;
+      return await loadProfile(data.session, portal);
     } catch { return 'No connection. Check your internet and try again.'; }
     finally { loginPending.current = false; }
   };
