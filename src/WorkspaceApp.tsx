@@ -1,0 +1,840 @@
+import React, { useEffect, useState } from 'react';
+import { CoachAccounts } from './components/coach/CoachAccounts';
+import { FoodDiary } from './components/FoodDiary';
+import { PostureReports } from './components/PostureReports';
+import { supabase } from './cloud/supabase';
+import { ProfilePhotoButton } from './components/client/ProfilePhotoButton';
+import { useSession, Profile } from './cloud/Session';
+import { LoadingScreen } from './cloud/AuthScreen';
+import { ClientsStore, SyncState, useCloudClientsStore, useLocalClientsStore } from './cloud/useClientsStore';
+import { ExerciseLibraryProvider } from './state/ExerciseLibrary';
+import { ReferView } from './components/client/ReferView';
+import { ReferralsPanel } from './components/coach/ReferralsPanel';
+import { deleteClientRemote } from './cloud/deleteClient';
+import {
+  canPermanentlyDeleteClient,
+  createClientProfile,
+  findDuplicateClientByEmail
+} from './lib/clients';
+import type { DeleteClientOutcome } from './components/coach/ClientDeleteModal';
+import {
+  Users,
+  BookOpen,
+  Dumbbell,
+  MessageCircle,
+  CalendarCheck,
+  Gift,
+  TrendingUp,
+  Smartphone,
+  Monitor,
+  LogOut,
+  Cloud,
+  CloudOff,
+  Loader2,
+  UserPlus,
+  UserRoundCog
+} from 'lucide-react';
+import {
+  ClientProfile,
+  ClientSection,
+  ClientTab,
+  CoachTab,
+  Exercise,
+  Role
+} from './types';
+import {
+  addDays,
+  adherence,
+  blankWorkout,
+  defaultBlockFor,
+  startOfWeek,
+  todayISO,
+  upsertWorkout,
+  workoutOn
+} from './lib/workouts';
+import { ClientAvatar, PureFunctionLogo } from './components/VisualAssets';
+import { ClientsView } from './components/coach/ClientsView';
+import { ClientDetail } from './components/coach/ClientDetail';
+import { ProgramsView } from './components/coach/ProgramsView';
+import { ProgramTemplates } from './components/coach/ProgramTemplates';
+import { CoachMessages, ClientMessages, useUnreadCount } from './components/MessagesView';
+import { ProgramTemplate, applyProgramTemplate } from './lib/programTemplates';
+import { canCreateTestClient, createTestClient } from './lib/testClient';
+import { NutritionTodayCard } from './components/NutritionPanel';
+import { CoachNotesCard } from './components/client/CoachNotesCard';
+import { ExerciseLibraryView } from './components/coach/ExerciseLibraryView';
+import { InstallCard } from './components/client/InstallCard';
+import { ClientTodayView } from './components/client/ClientTodayView';
+import { ClientProgressView } from './components/client/ClientProgressView';
+
+const COACH_NAV_ITEMS: {
+  id: CoachTab;
+  label: string;
+  shortLabel: string;
+  icon: React.FC<{ className?: string }>;
+}[] = [
+  { id: 'clients', label: 'Clients', shortLabel: 'Clients', icon: Users },
+  { id: 'coaches', label: 'Coaches', shortLabel: 'Coaches', icon: UserRoundCog },
+  { id: 'library', label: 'Library', shortLabel: 'Library', icon: BookOpen },
+  { id: 'programs', label: 'Programs', shortLabel: 'Programs', icon: Dumbbell },
+  { id: 'messages', label: 'Messages', shortLabel: 'Messages', icon: MessageCircle }
+];
+
+/* ===========================================================================
+ * Entry: local demo (no cloud configured) or signed-in cloud workspace
+ * ======================================================================== */
+
+export function LocalApp() {
+  const store = useLocalClientsStore();
+  return (
+    <ExerciseLibraryProvider>
+      <Workspace store={store} profile={null} />
+    </ExerciseLibraryProvider>
+  );
+}
+
+export function CloudApp({ profile }: { profile: Profile }) {
+  const { signOut } = useSession();
+  const store = useCloudClientsStore(profile);
+  if (!store.loaded) return <LoadingScreen label="Loading your data…" />;
+  if (store.loadError) return <div className="max-w-md mx-auto p-6 break-words" role="alert">
+    <h1 className="text-xl font-bold mb-3">Data needs a fresh load</h1>
+    <p>{store.loadError}</p>
+    <p className="text-sm my-3">Changes are not confirmed saved. Download a private copy of your unsaved work before reloading.</p>
+    {store.clients.length > 0 && <button className="block min-h-[44px] underline" onClick={() => {
+      const url = URL.createObjectURL(new Blob([JSON.stringify({ saved: false, clients: store.clients }, null, 2)], { type: 'application/json' }));
+      const link = document.createElement('a'); link.href = url; link.download = 'pure-function-unsaved-changes.json'; link.click(); URL.revokeObjectURL(url);
+    }}>Download unsaved changes</button>}
+    <button className="block min-h-[44px] underline" onClick={() => window.location.reload()}>Reload latest data</button>
+    <button className="block min-h-[44px] underline" onClick={() => void signOut()}>Sign out</button>
+  </div>;
+  return (
+    <ExerciseLibraryProvider>
+      <Workspace store={store} profile={profile} />
+    </ExerciseLibraryProvider>
+  );
+}
+
+const SyncBadge: React.FC<{ sync: SyncState; railOnTablet?: boolean }> = ({ sync, railOnTablet = false }) => {
+  const map = {
+    saved: { icon: <Cloud className="w-3.5 h-3.5" />, text: 'Saved', cls: 'text-gray-400' },
+    saving: { icon: <Loader2 className="w-3.5 h-3.5 animate-spin" />, text: 'Saving…', cls: 'text-gray-500' },
+    error: { icon: <CloudOff className="w-3.5 h-3.5" />, text: 'Not saved — check connection / Save now', cls: 'text-red-600' },
+    offline: { icon: <CloudOff className="w-3.5 h-3.5" />, text: 'Offline — will save', cls: 'text-[#B45309]' }
+  }[sync];
+  return (
+    <span
+      className={`inline-flex items-center gap-1 text-[11px] font-medium ${map.cls}`}
+      role="status"
+      aria-live="polite"
+      title={map.text}
+    >
+      {map.icon}
+      <span className={railOnTablet ? 'hidden lg:inline' : ''}>{map.text}</span>
+    </span>
+  );
+};
+
+const NoClientsYet: React.FC<{ onAdd: () => void }> = ({ onAdd }) => (
+  <div className="max-w-md mx-auto text-center py-20">
+    <div className="w-14 h-14 rounded-2xl bg-[#FEF3C7] flex items-center justify-center mx-auto mb-4">
+      <UserPlus className="w-6 h-6 text-[#B45309]" />
+    </div>
+    <h2 className="text-xl font-bold text-[#111827] mb-1">Add your first client</h2>
+    <p className="text-sm text-gray-500 mb-5">
+      Add a client with their email. When they create an account with that email, they see their own program.
+    </p>
+    <button onClick={onAdd} className="bg-[#111827] text-white text-sm font-semibold px-5 py-3 rounded-xl cursor-pointer">
+      Go to Clients
+    </button>
+  </div>
+);
+
+/** Tiny helpers: remember which page/client was open (per browser tab session). */
+function readSaved(key: string): string | null {
+  try {
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function writeSaved(key: string, value: string): void {
+  try {
+    sessionStorage.setItem(key, value);
+  } catch {
+    /* storage unavailable: the page just won't be remembered */
+  }
+}
+
+function Workspace({ store, profile }: { store: ClientsStore; profile: Profile | null }) {
+  const { signOut } = useSession();
+  const { clients, setClients, sync } = store;
+  const isClientUser = profile?.role === 'client';
+  const [roleState, setRole] = useState<Role>(isClientUser ? 'client' : 'coach');
+  const role: Role = profile ? profile.role : roleState;
+  const [coachTab, setCoachTab] = useState<CoachTab>(() => {
+    const saved = readSaved('pf.coachTab');
+    return COACH_NAV_ITEMS.some((i) => i.id === saved) ? (saved as CoachTab) : 'clients';
+  });
+  const [headAccess, setHeadAccess] = useState<{ id: string; allowed: boolean } | null>(null);
+  const coachId = profile?.role === 'coach' ? profile.id : null;
+  const canManageCoaches = !!coachId && headAccess?.id === coachId && headAccess.allowed;
+  const coachNavItems = COACH_NAV_ITEMS.filter(item => item.id !== 'coaches' || canManageCoaches);
+  useEffect(() => {
+    if (!supabase || !coachId) return;
+    let live = true;
+    void supabase.rpc('pf_head_coach').then(({ data, error }) => {
+      if (live) setHeadAccess({ id: coachId, allowed: !error && data === true });
+    });
+    return () => { live = false; };
+  }, [coachId]);
+  useEffect(() => {
+    if (coachTab === 'coaches' && (!coachId || (headAccess?.id === coachId && !headAccess.allowed))) setCoachTab('clients');
+  }, [coachTab, coachId, headAccess]);
+  const [clientTab, setClientTab] = useState<ClientTab>('today');
+  const [selectedClientIdState, setSelectedClientId] = useState<string>(() => {
+    const saved = readSaved('pf.clientId');
+    return saved && clients.some((c) => c.id === saved) ? saved : clients[0]?.id ?? '';
+  });
+  useEffect(() => writeSaved('pf.coachTab', coachTab), [coachTab]);
+  const [clientOpen, setClientOpen] = useState<boolean>(() => readSaved('pf.clientOpen') === '1');
+  const [clientSection, setClientSection] = useState<ClientSection>(() => (readSaved('pf.clientSection') as ClientSection) || 'exercises');
+  useEffect(() => writeSaved('pf.clientOpen', clientOpen ? '1' : '0'), [clientOpen]);
+  useEffect(() => writeSaved('pf.clientSection', clientSection), [clientSection]);
+  useEffect(() => writeSaved('pf.clientId', selectedClientIdState), [selectedClientIdState]);
+  const selectedClientId = isClientUser ? profile!.clientId ?? '' : selectedClientIdState;
+  const [clientPreviewFrame, setClientPreviewFrame] = useState<boolean>(false);
+  // Render exactly one profile-photo editor across the responsive header layouts.
+  const [desktopClientViewport,setDesktopClientViewport] = useState(() => window.matchMedia('(min-width: 768px)').matches);
+  useEffect(() => {
+    const media=window.matchMedia('(min-width: 768px)');
+    const update=()=>setDesktopClientViewport(media.matches);
+    update();
+    media.addEventListener('change',update);
+    return ()=>media.removeEventListener('change',update);
+  },[]);
+  const clientUsesSidebar=desktopClientViewport&&!clientPreviewFrame;
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutWarning, setSignOutWarning] = useState(false);
+
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    if (!profile) {
+      await signOut();
+      return;
+    }
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setSigningOut(true);
+    setSignOutWarning(false);
+    const saved = await store.flush();
+    setSigningOut(false);
+    if (saved) {
+      await signOut();
+    } else {
+      setSignOutWarning(true);
+    }
+  };
+
+  const selectedClient: ClientProfile | undefined =
+    clients.find((c) => c.id === selectedClientId) || (isClientUser ? undefined : clients[0]);
+  const canPreviewClient = !profile && !!selectedClient;
+  const unreadCount = useUnreadCount(role, role === 'client' ? selectedClient?.id ?? null : null);
+
+  // Cloud: which clients have created their account (for Send Invite / Resend Invite / Active).
+  const [joinedIds, setJoinedIds] = useState<Set<string> | undefined>(undefined);
+  useEffect(() => {
+    if (!supabase || profile?.role !== 'coach' || coachTab !== 'clients' || clientOpen) return;
+    let cancelled = false;
+    const fetchJoined = async () => {
+      if (document.visibilityState === 'hidden') return;
+      const { data, error } = await supabase!.rpc('pf_joined_client_ids');
+      if (!cancelled) setJoinedIds(error || !data ? undefined : new Set(data as string[]));
+    };
+    void fetchJoined();
+    window.addEventListener('focus', fetchJoined);
+    const interval = window.setInterval(() => void fetchJoined(), 30_000);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', fetchJoined);
+      window.clearInterval(interval);
+    };
+  }, [profile, coachTab, clientOpen, clients.length]);
+
+  // Signed in: drop the invite parameter from the address bar.
+  useEffect(() => {
+    if (profile && window.location.search.includes('join=')) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  }, [profile]);
+
+  const handleUpdateClient = (updated: ClientProfile) => {
+    setClients((prev) =>
+      prev.map((c) => (c.id === updated.id ? updated : c))
+    );
+  };
+
+  const handleSelectClient = (clientId: string, section: ClientSection = 'exercises') => {
+    setSelectedClientId(clientId);
+    setClientSection(section);
+    setClientOpen(true);
+    setCoachTab('clients');
+  };
+
+  const showTestClientButton = canCreateTestClient();
+  const allowPermanentDelete = canPermanentlyDeleteClient();
+
+  const handleAddClient = (newClientData: {
+    name: string;
+    email: string;
+    phaseNumber: 1 | 2 | 3 | 4;
+    phaseName: ClientProfile['phaseName'];
+  }) => {
+    if (findDuplicateClientByEmail(clients, newClientData.email)) return;
+    const created = createClientProfile(newClientData);
+    setClients((prev) => [created, ...prev]);
+    setSelectedClientId(created.id);
+    return created.id;
+  };
+
+  const handleCreateTestClient = () => {
+    if (!showTestClientButton || clients.some((c) => c.isTestClient)) return;
+    const sample = createTestClient();
+    setClients((prev) => [sample, ...prev]);
+    setSelectedClientId(sample.id);
+  };
+
+  const deleteClientRecord = async (
+    id: string,
+    opts: { isTestOnly?: boolean; confirmName?: string }
+  ): Promise<DeleteClientOutcome> => {
+    const target = clients.find((c) => c.id === id);
+    if (!target) return { ok: false, error: 'Client not found.', retryable: false };
+    if (opts.isTestOnly && !target.isTestClient) {
+      return { ok: false, error: 'Only test clients can be deleted here.', retryable: false };
+    }
+
+    if (profile && supabase) {
+      if (!target.isTestClient && !allowPermanentDelete) {
+        return {
+          ok: false,
+          error: 'Permanent deletion is disabled until safe server cleanup is enabled. Use Archive instead.',
+          retryable: false
+        };
+      }
+      const flushed = await store.flush();
+      if (!flushed) {
+        return {
+          ok: false,
+          error: 'Recent changes have not finished saving yet. Wait a moment and try again.',
+          retryable: true
+        };
+      }
+      const result = await deleteClientRemote({
+        clientId: id,
+        confirm: true,
+        confirmName: target.isTestClient ? undefined : opts.confirmName
+      });
+      if (!result.ok) {
+        return { ok: false, error: result.error, retryable: result.retryable };
+      }
+      store.forgetClient(id);
+      setJoinedIds((prev) => {
+        if (!prev || !prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    } else {
+      store.forgetClient(id);
+    }
+
+    if (selectedClientIdState === id) {
+      setSelectedClientId('');
+      setClientOpen(false);
+    }
+    return { ok: true };
+  };
+
+  const handleDeleteTestClient = (id: string) => deleteClientRecord(id, { isTestOnly: true });
+
+  const handleDeleteClient = (id: string, confirmName: string) =>
+    deleteClientRecord(id, { confirmName });
+
+  const handleApplyTemplate = (template: ProgramTemplate, ids: string[], start: string) => {
+    setClients((prev) => applyProgramTemplate(prev, template, ids, start).clients);
+  };
+
+  const handleAddExerciseToClientWorkout = (
+    clientId: string,
+    date: string,
+    exercise: Exercise
+  ) => {
+    setClients((prev) =>
+      prev.map((c) => {
+        if (c.id !== clientId) return c;
+        const existing = workoutOn(c, date) ?? blankWorkout(date);
+        return upsertWorkout(c, {
+          ...existing,
+          blocks: [...existing.blocks, defaultBlockFor(exercise)]
+        });
+      })
+    );
+  };
+
+  // Weekly adherence on the Clients list comes from real workouts this week.
+  const weekStart = startOfWeek(todayISO());
+  const clientsWithStats = clients.map((c) => {
+    const a = adherence(c, weekStart, addDays(weekStart, 6));
+    return { ...c, adherenceCompleted: a.completed, adherenceTotal: a.scheduled };
+  });
+
+  return (
+    <div
+      className={`min-h-screen bg-[#F7F8FA] text-[#111827] flex flex-col ${
+        role === 'coach' ? 'pf-coach-shell md:flex-row' : `pf-client-shell ${clientPreviewFrame ? '' : 'md:flex-row'}`
+      }`}
+    >
+      {/* =====================================================================
+          COACH DESKTOP SIDEBAR (Matches Mockups 1–9)
+         ===================================================================== */}
+      {role === 'coach' && (
+        <aside data-pf-premium-sidebar className="pf-premium-sidebar no-print hidden md:flex md:w-[84px] lg:w-60 md:flex-col md:sticky md:top-0 md:h-dvh md:shrink-0 md:overflow-y-auto border-r border-white/10 px-2 lg:px-4 py-6 justify-between select-none z-30">
+          <div>
+            {/* Brand Logo placed directly above Clients */}
+            <div
+              onClick={() => setCoachTab('clients')}
+              className="px-1 lg:px-3 pt-1 pb-7 cursor-pointer flex justify-center lg:block"
+            >
+              <span className="lg:hidden pf-sidebar-logo"><PureFunctionLogo compact darkBg /></span>
+              <span className="hidden lg:block"><PureFunctionLogo darkBg /></span>
+            </div>
+
+            {/* Primary Navigation Links */}
+            <nav aria-label="Coach navigation" className="space-y-1.5">
+              {coachNavItems.map((item) => {
+                const Icon = item.icon;
+                const isActive = coachTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      if (item.id === 'clients') setClientOpen(false);
+                      setCoachTab(item.id);
+                    }}
+                    title={item.label}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`w-full flex items-center justify-center lg:justify-between px-1 lg:px-4 py-2 lg:py-2.5 rounded-2xl lg:rounded-full text-[10px] lg:text-sm transition-all cursor-pointer ${
+                      isActive
+                        ? 'pf-sidebar-selected text-white font-semibold'
+                        : 'pf-sidebar-link text-gray-200 font-medium'
+                    }`}
+                  >
+                    <div className="flex flex-col lg:flex-row items-center gap-1 lg:gap-3">
+                      <Icon
+                        className={`w-5 h-5 lg:w-4 lg:h-4 ${
+                          isActive ? 'text-[#FFC809]' : 'text-gray-300'
+                        }`}
+                      />
+                      <span className="whitespace-nowrap">
+                        <span className="lg:hidden">{item.shortLabel}</span>
+                        <span className="hidden lg:inline">{item.label}</span>
+                      {item.id === 'messages' && unreadCount > 0 && (
+                        <span aria-label={`${unreadCount} unread messages`} className="inline-flex min-w-5 h-5 px-1 rounded-full bg-[#FFC809] text-[#111827] font-bold text-[10px] items-center justify-center">{unreadCount > 99 ? '99+' : unreadCount}</span>
+                      )}
+                      </span>
+                    </div>
+                    {isActive && (
+                      <span className="hidden lg:block w-2 h-2 rounded-full bg-[#FFC809] shrink-0" />
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+
+          {/* Bottom Active Client Context + Role Switcher (Coach / Client) */}
+          <div className="pf-sidebar-account space-y-3 pt-4 border-t border-white/10">
+            {selectedClient && (
+              <div className="px-0 lg:px-2 flex items-center justify-center lg:justify-start gap-2.5" title={`Active client: ${selectedClient.name}`}>
+                <ClientAvatar
+                  photoUrl={selectedClient.photoUrl}
+                  name={selectedClient.name}
+                  size="sm"
+                />
+                <div className="min-w-0 hidden lg:block">
+                  <div className="text-[11px] font-medium text-gray-300">Active Client</div>
+                  <div className="text-xs font-semibold text-white truncate">
+                    {selectedClient.name}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Role Toggle Pill (coach can preview the client's view) */}
+            {!profile && <div className="bg-gray-300/75 p-1 rounded-xl grid grid-cols-1 lg:grid-cols-2 gap-1">
+              <button
+                onClick={() => setRole('coach')}
+                className="py-1.5 rounded-lg text-[10px] lg:text-xs font-semibold transition-colors cursor-pointer bg-white text-[#111827] shadow-2xs"
+              >
+                Coach
+              </button>
+              <button
+                onClick={() => setRole('client')}
+                disabled={!canPreviewClient}
+                title={profile ? "Preview this client's app" : undefined}
+                className="py-1.5 rounded-lg text-[10px] lg:text-xs font-medium text-[#1F2937] hover:text-[#111827] disabled:opacity-40 transition-colors cursor-pointer"
+              >
+                Client
+              </button>
+            </div>
+
+            }
+
+            {profile && (
+              <div className="px-0 lg:px-2 flex flex-col lg:flex-row items-center lg:justify-between gap-1 lg:gap-2">
+                <div className="min-w-0">
+                  <div className="hidden lg:block text-xs font-semibold text-white truncate" title={profile.email}>
+                    {profile.displayName || profile.email}
+                  </div>
+                  <SyncBadge sync={sync} railOnTablet />
+                </div>
+                <button
+                  onClick={() => void handleSignOut()}
+                  disabled={signingOut}
+                  aria-label="Sign out"
+                  title="Sign out"
+                  className="p-2 rounded-lg text-gray-300 hover:text-white hover:bg-white/10 cursor-pointer disabled:opacity-50"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
+        </aside>
+      )}
+
+      {/* =====================================================================
+          MOBILE & CLIENT TOP BAR
+         ===================================================================== */}
+      <header
+        className={`pf-app-header no-print flex items-center justify-between px-4 py-2.5 bg-white border-b border-gray-200/80 sticky top-0 z-30 ${
+          role === 'coach' ? 'md:hidden' : clientPreviewFrame ? 'w-full' : 'w-full md:hidden'
+        }`}
+      >
+        <div
+          onClick={() => {
+            if (role === 'coach') setCoachTab('clients');
+            else setClientTab('today');
+          }}
+          className="cursor-pointer"
+        >
+          <PureFunctionLogo compact />
+        </div>
+
+        <div className="flex items-center gap-2">
+          {role === 'client' && (
+            <button
+              onClick={() => setClientPreviewFrame(!clientPreviewFrame)}
+              title="Toggle mobile frame preview on desktop"
+              className="hidden md:inline-flex items-center gap-1.5 text-xs font-medium text-gray-500 hover:text-[#111827] bg-gray-100 px-2.5 py-1.5 rounded-lg cursor-pointer"
+            >
+              {clientPreviewFrame ? (
+                <>
+                  <Monitor className="w-3.5 h-3.5" />
+                  <span>Full width</span>
+                </>
+              ) : (
+                <>
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>Phone frame</span>
+                </>
+              )}
+            </button>
+          )}
+
+          {profile && <SyncBadge sync={sync} />}
+
+          {role === 'client' && selectedClient && !clientUsesSidebar && (
+            <ProfilePhotoButton client={selectedClient} onUpdateClient={handleUpdateClient} />
+          )}
+
+          {profile && (
+            <button
+              onClick={() => void handleSignOut()}
+              disabled={signingOut}
+              aria-label="Sign out"
+              title="Sign out"
+              className={`p-2 rounded-lg text-gray-400 hover:text-[#111827] hover:bg-gray-100 cursor-pointer disabled:opacity-50 ${
+                isClientUser ? '' : 'md:hidden'
+              }`}
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          )}
+
+          {/* Role Switcher in Header */}
+          {!profile && (
+          <div className="bg-gray-100 p-0.5 rounded-xl inline-flex items-center">
+            <button
+              onClick={() => setRole('coach')}
+              className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                role === 'coach'
+                  ? 'bg-[#111827] text-white'
+                  : 'text-gray-600 hover:text-[#111827]'
+              }`}
+            >
+              Coach
+            </button>
+            <button
+              onClick={() => setRole('client')}
+              disabled={!canPreviewClient}
+              className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
+                role === 'client'
+                  ? 'bg-[#111827] text-white'
+                  : 'text-gray-600 hover:text-[#111827]'
+              }`}
+            >
+              Client
+            </button>
+          </div>
+          )}
+        </div>
+      </header>
+
+      {/* =====================================================================
+          CLIENT RESPONSIVE NAVIGATION
+         ===================================================================== */}
+      {role === 'client' && (
+        <nav aria-label="Client navigation" data-pf-client-sidebar className={`pf-client-nav no-print fixed bottom-0 inset-x-0 border-t border-white/10 z-40 pb-[env(safe-area-inset-bottom)] ${clientPreviewFrame ? '' : 'md:sticky md:top-0 md:bottom-auto md:inset-x-auto md:w-[84px] lg:w-60 md:h-dvh md:shrink-0 md:flex md:flex-col md:justify-between md:border-t-0 md:border-r md:px-2 lg:px-4 md:py-6 pf-client-desktop-nav'}`}>
+          <div>
+            {!clientPreviewFrame && <button type="button" aria-label="Pure Function home" onClick={()=>setClientTab('today')} className="hidden md:flex w-full justify-center lg:block lg:text-left px-1 lg:px-3 pt-1 pb-7 cursor-pointer">
+              <span className="lg:hidden pf-sidebar-logo"><PureFunctionLogo compact darkBg /></span>
+              <span className="hidden lg:block"><PureFunctionLogo darkBg /></span>
+            </button>}
+            <div className={`mx-auto grid grid-cols-4 gap-1.5 px-3 py-2 ${clientPreviewFrame ? 'max-w-md' : 'max-w-md md:max-w-none md:flex md:flex-col md:p-0 md:gap-1.5'}`}>
+              {([
+                { id: 'today', label: 'Today', icon: CalendarCheck },
+                { id: 'progress', label: 'Progress', icon: TrendingUp },
+                { id: 'messages', label: 'Chat', icon: MessageCircle },
+                { id: 'refer', label: 'Refer', icon: Gift }
+              ] as const).map((t) => {
+                const Icon = t.icon;
+                const active = clientTab === t.id;
+                return <button key={t.id} type="button" onClick={() => setClientTab(t.id)} aria-current={active?'page':undefined} className={`pf-client-nav-item relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 py-2 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${clientPreviewFrame?'':'md:w-full md:gap-1 md:rounded-2xl lg:rounded-full lg:flex-row lg:justify-start lg:gap-3 lg:px-4 lg:py-2.5 lg:text-sm'} ${active?'pf-client-nav-selected':'text-gray-200 hover:bg-white/10'}`}>
+                  <Icon className="w-4 h-4 shrink-0"/>
+                  <span>{t.label}</span>
+                  {t.id==='messages'&&unreadCount>0&&<span aria-label={`${unreadCount} unread messages`} className="absolute top-0 right-1 min-w-5 h-5 px-1 rounded-full bg-[#FFC809] text-[#111827] font-bold text-[10px]">{unreadCount>99?'99+':unreadCount}</span>}
+                  {active&&!clientPreviewFrame&&<span aria-hidden="true" className="hidden lg:block ml-auto w-2 h-2 rounded-full bg-[#FFC809] shrink-0"/>}
+                </button>;
+              })}
+            </div>
+          </div>
+          {!clientPreviewFrame&&<div className="hidden md:flex flex-col gap-2 border-t border-white/10 pt-3">
+            {selectedClient&&<div className="flex flex-col lg:flex-row items-center lg:justify-start gap-2 lg:px-2 min-w-0">
+              <ClientAvatar name={selectedClient.name} photoUrl={selectedClient.photoUrl} size="sm"/>
+              <div className="hidden lg:block min-w-0"><p className="text-xs font-semibold truncate">{selectedClient.name}</p><p className="text-[11px] text-gray-300">Client</p></div>
+            </div>}
+            <button type="button" onClick={()=>setClientPreviewFrame(true)} title="Toggle mobile frame preview on desktop" className="min-h-[44px] flex flex-col lg:flex-row items-center justify-center lg:justify-start gap-1 lg:gap-2 lg:px-2 text-[10px] lg:text-xs text-gray-200 rounded-xl hover:bg-white/10 cursor-pointer"><Smartphone className="w-4 h-4"/><span>Phone frame</span></button>
+            {!profile&&<button type="button" onClick={()=>setRole('coach')} className="min-h-[44px] rounded-xl bg-white/10 text-xs font-semibold">Coach</button>}
+            {profile&&<div className="flex flex-col lg:flex-row items-center justify-between gap-1 lg:px-2"><SyncBadge sync={sync} railOnTablet/><button type="button" aria-label="Sign out" title="Sign out" onClick={()=>void handleSignOut()} disabled={signingOut} className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-gray-200 hover:bg-white/10 disabled:opacity-50"><LogOut className="w-4 h-4"/></button></div>}
+          </div>}
+        </nav>
+      )}
+
+      {/* =====================================================================
+          MAIN VIEWPORT CANVAS
+         ===================================================================== */}
+      {role === 'coach' ? (
+        <main className="pf-coach-main flex-1 min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-12">
+          <div className="px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
+            {signOutWarning && (
+              <div role="alert" className="mb-4 rounded-2xl border border-red-200 bg-red-50 p-4 flex flex-wrap items-center justify-between gap-3 text-sm text-red-800">
+                <span>Changes have not finished saving to the cloud. Signing out now could lose recent edits.</span>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => void handleSignOut()} className="min-h-[44px] px-4 rounded-xl bg-[#111827] text-white font-semibold text-xs cursor-pointer">
+                    Retry save &amp; sign out
+                  </button>
+                  <button type="button" onClick={() => { setSignOutWarning(false); void signOut(); }} className="min-h-[44px] px-4 rounded-xl border border-red-300 bg-white text-red-800 font-semibold text-xs cursor-pointer">
+                    Sign out anyway
+                  </button>
+                </div>
+              </div>
+            )}
+            {coachTab === 'clients' && clientOpen && selectedClient ? (
+              <ClientDetail
+                key={selectedClient.id}
+                client={selectedClient}
+                section={clientSection}
+                onSection={setClientSection}
+                onBack={() => setClientOpen(false)}
+                onUpdateClient={handleUpdateClient}
+                syncState={profile ? store.sync : undefined}
+                onFlush={profile ? store.flush : undefined}
+                onAddExercise={handleAddExerciseToClientWorkout}
+              />
+            ) : (
+              coachTab === 'clients' && (
+                <>
+                  <ClientsView
+                    clients={clientsWithStats}
+                    selectedClientId={selectedClientId}
+                    onHighlightClient={setSelectedClientId}
+                    onSelectClient={handleSelectClient}
+                    onAddClient={handleAddClient}
+                    showTestClientButton={showTestClientButton}
+                    permanentDeleteEnabled={allowPermanentDelete}
+                    onCreateTestClient={showTestClientButton ? handleCreateTestClient : undefined}
+                    onDeleteClient={handleDeleteClient}
+                    onDeleteTestClient={handleDeleteTestClient}
+                    onUpdateClient={handleUpdateClient}
+                    onEnsureSaved={profile ? store.flush : undefined}
+                    joinedIds={joinedIds}
+                    cloudMode={Boolean(supabase && profile)}
+                    secondaryActions={supabase ? <ReferralsPanel clients={clients} /> : undefined}
+                  />
+
+                </>
+              )
+            )}
+
+            {coachTab === 'coaches' && canManageCoaches && (
+              <CoachAccounts onBeforeTransfer={store.flush}
+                onOpenTemplates={() => setCoachTab('programs')}
+                onTransferred={(id, oldOwner, newOwner) => {
+                  if (oldOwner === profile?.id) {
+                    store.forgetClient(id);
+                    setJoinedIds(prev => { if (!prev) return prev; const next = new Set(prev); next.delete(id); return next; });
+                    if (selectedClientIdState === id) { setSelectedClientId(''); setClientOpen(false); }
+                  }
+                  if (newOwner === profile?.id) void store.refreshRoster();
+                }} />
+            )}
+            {coachTab === 'coaches' && !canManageCoaches && <p role="status" className="text-sm text-gray-500">Checking coach access…</p>}
+            {coachTab === 'programs' && !selectedClient && (
+              <div className="space-y-4">
+                <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight">Programs</h1>
+                <ProgramTemplates clients={[]} onApply={handleApplyTemplate} onFlush={profile ? store.flush : undefined} />
+                <NoClientsYet onAdd={() => setCoachTab('clients')} />
+              </div>
+            )}
+            {coachTab === 'programs' && selectedClient && (
+              <ProgramsView
+                clients={clients}
+                client={selectedClient}
+                onSelectClientId={setSelectedClientId}
+                onUpdateClient={handleUpdateClient}
+                syncState={profile ? store.sync : undefined}
+                onFlush={profile ? store.flush : undefined}
+                onApplyTemplate={handleApplyTemplate}
+              />
+            )}
+
+            {coachTab === 'library' && (
+              <ExerciseLibraryView
+                clients={clients}
+                selectedClient={selectedClient}
+                onAddExerciseToClientWorkout={handleAddExerciseToClientWorkout}
+              />
+            )}
+
+            {coachTab === 'messages' && <CoachMessages clients={clients} initialClientId={clientOpen ? selectedClient?.id : undefined} />}
+          </div>
+        </main>
+      ) : (
+        /* CLIENT RESPONSIVE VIEWPORT */
+        <main data-client-workspace className={`pf-client-main flex-1 min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-4 px-4 ${clientPreviewFrame ? '' : 'md:pb-8 md:px-5 md:pt-4 lg:px-6'}`}>
+          <div
+            className={
+              clientPreviewFrame
+                ? 'md:max-w-[430px] md:mx-auto md:bg-[#F7F8FA] md:rounded-[32px] md:border-[6px] md:border-[#111827] md:shadow-xl md:p-5 md:my-2'
+                : 'max-w-xl md:max-w-3xl lg:max-w-7xl mx-auto w-full min-w-0'
+            }
+          >
+            {clientUsesSidebar && selectedClient && <div className="hidden md:flex items-center justify-end mb-2"><ProfilePhotoButton client={selectedClient} onUpdateClient={handleUpdateClient} /></div>}
+            {role === 'client' && !clientPreviewFrame && <InstallCard />}
+            {signOutWarning && (
+              <div role="alert" className="mb-4 rounded-2xl border border-red-200 bg-red-50 p-4 space-y-2 text-sm text-red-800">
+                <p>Recent workout changes could not be saved yet. Retry saving before signing out.</p>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => void handleSignOut()} className="min-h-[44px] px-4 rounded-xl bg-[#111827] text-white font-semibold text-xs cursor-pointer">
+                    Retry save &amp; sign out
+                  </button>
+                  <button type="button" onClick={() => { setSignOutWarning(false); void signOut(); }} className="min-h-[44px] px-4 rounded-xl border border-red-300 bg-white text-red-800 font-semibold text-xs cursor-pointer">
+                    Sign out anyway
+                  </button>
+                </div>
+              </div>
+            )}
+            {!selectedClient ? (
+              <div className="text-center text-sm text-gray-500 py-20">
+                Your coach is setting up your profile. Pull to refresh in a moment.
+              </div>
+            ) : clientTab === 'today' ? (
+              <div data-client-today-layout className={`grid grid-cols-1 gap-3 items-start ${clientPreviewFrame ? '' : 'xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] xl:gap-4'}`}>
+                <div data-client-today-workout className={`min-w-0 ${clientPreviewFrame ? '' : 'xl:order-1'}`}>
+                  <ClientTodayView client={selectedClient} onUpdateClient={handleUpdateClient} wide={!clientPreviewFrame} />
+                </div>
+                <div data-client-today-support className={`pf-client-support space-y-3 min-w-0 ${clientPreviewFrame ? '' : 'xl:order-2'}`}>
+                  <CoachNotesCard client={selectedClient} />
+                  <PostureReports clientId={selectedClient.id} />
+                  <FoodDiary clientId={selectedClient.id} />
+                  <NutritionTodayCard client={selectedClient} onUpdateClient={handleUpdateClient} />
+                </div>
+              </div>
+            ) : clientTab === 'messages' ? (
+              <ClientMessages clientId={selectedClient.id} wide={!clientPreviewFrame} />
+            ) : clientTab === 'refer' ? (
+              <ReferView firstName={selectedClient.name.split(' ')[0]} wide={!clientPreviewFrame} />
+            ) : (
+              <ClientProgressView client={selectedClient} onUpdateClient={handleUpdateClient} wide={!clientPreviewFrame} />
+            )}
+          </div>
+        </main>
+      )}
+
+      {/* =====================================================================
+          COACH MOBILE BOTTOM NAVIGATION BAR (< md)
+         ===================================================================== */}
+      {role === 'coach' && (
+        <nav aria-label="Coach mobile navigation" className={`pf-mobile-coach-nav no-print md:hidden fixed bottom-0 inset-x-0 border-t border-white/10 z-40 grid ${canManageCoaches ? 'grid-cols-5' : 'grid-cols-4'} px-1 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]`}>
+          {coachNavItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = coachTab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => {
+                  if (item.id === 'clients') setClientOpen(false);
+                  setCoachTab(item.id);
+                }}
+                aria-current={isActive ? 'page' : undefined}
+                className={`relative min-h-[44px] flex flex-col items-center justify-center py-1 rounded-xl transition-colors cursor-pointer ${
+                  isActive
+                    ? 'pf-gold-action pf-glass-button bg-[#FFC809] text-[#111827] font-semibold'
+                    : 'text-gray-200 font-medium'
+                }`}
+              >
+                <div className="relative">
+                  <Icon className="w-4 h-4" />
+                  {isActive && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#FFC809] absolute -top-0.5 -right-1.5" />
+                  )}
+                </div>
+                <span className="text-[10px] mt-0.5 truncate max-w-full px-0.5">
+                  {item.shortLabel}
+                </span>
+                {item.id === 'messages' && unreadCount > 0 && (
+                  <span aria-label={`${unreadCount} unread messages`} className="absolute top-0 right-1 rounded-full bg-[#FFC809] text-[#111827] min-w-5 h-5 px-1 text-[10px] font-bold">{unreadCount > 99 ? '99+' : unreadCount}</span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      )}
+
+
+    </div>
+  );
+}
