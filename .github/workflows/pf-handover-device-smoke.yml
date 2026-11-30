@@ -1,0 +1,82 @@
+name: PF handover final browser and constrained-network verification
+on:
+  push:
+    branches:
+      - qa/handover-device-smoke-20261130
+    paths:
+      - '.github/workflows/pf-handover-device-smoke.yml'
+permissions:
+  contents: read
+jobs:
+  browser-smoke:
+    if: github.repository == 'armshokri-debug/PUREFUNCTION-AISTUDIO' && github.ref == 'refs/heads/qa/handover-device-smoke-20261130'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - run: npx playwright install --with-deps chromium webkit
+      - name: Public signed-out production checks, no writes or credentials
+        shell: bash
+        run: |
+          node e2e/production-smoke.cjs 'https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/'
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const {chromium,webkit,devices}=require('playwright');
+          const url='https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/';
+          const scenarios=[
+            {name:'Chromium Android / constrained 4G',engine:chromium,device:'Pixel 7',slow:true,runs:3},
+            {name:'WebKit iPhone',engine:webkit,device:'iPhone 13',runs:2},
+            {name:'WebKit iPad',engine:webkit,device:'iPad Mini',runs:2},
+            {name:'Chromium desktop',engine:chromium,device:'Desktop Chrome',runs:2}
+          ];
+          (async()=>{
+            for(const s of scenarios){
+              const browser=await s.engine.launch();
+              try{
+                const metrics=[];
+                for(let i=0;i<s.runs;i++){
+                  const context=await browser.newContext({...devices[s.device],serviceWorkers:'block'});
+                  try{
+                    const page=await context.newPage();
+                    const errors=[],assetErrors=[];
+                    page.on('pageerror',e=>errors.push(e.message));
+                    page.on('response',r=>{if(r.url().startsWith(url)&&r.status()>=400)assetErrors.push(r.status())});
+                    if(s.slow){
+                      const cdp=await context.newCDPSession(page);
+                      await cdp.send('Network.enable');
+                      await cdp.send('Network.setCacheDisabled',{cacheDisabled:true});
+                      await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:150,downloadThroughput:1600000/8,uploadThroughput:750000/8,connectionType:'cellular4g'});
+                      await cdp.send('Emulation.setCPUThrottlingRate',{rate:4});
+                    }
+                    const response=await page.goto(url,{waitUntil:'domcontentloaded',timeout:30000});
+                    assert(response.ok(),'Public page HTTP status');
+                    await page.getByRole('heading',{name:'Client sign in',exact:true}).waitFor({timeout:20000});
+                    await page.getByLabel('Email',{exact:true}).waitFor({timeout:20000});
+                    const m=await page.evaluate(()=>({readyMs:Math.round(performance.now()),jsBytes:performance.getEntriesByType('resource').filter(r=>new URL(r.name).pathname.endsWith('.js')).reduce((sum,r)=>sum+r.decodedBodySize,0),overflow:document.documentElement.scrollWidth-innerWidth}));
+                    assert(m.overflow<=1,'Horizontal layout overflow');
+                    assert(m.readyMs<15000,'Cold public sign-in exceeded 15-second acceptance budget');
+                    if(s.engine===chromium) assert(m.jsBytes>0&&m.jsBytes<650000,'Initial JavaScript budget');
+                    await page.getByRole('tab',{name:'I’m the coach'}).click();
+                    await page.getByRole('heading',{name:'Coach sign in',exact:true}).waitFor();
+                    await page.goto(url+'?coach=signup',{waitUntil:'domcontentloaded'});
+                    await page.getByRole('heading',{name:'Create coach account',exact:true}).waitFor();
+                    await page.getByLabel('Your name',{exact:true}).waitFor();
+                    assert.equal(errors.length,0,'Unexpected browser exceptions');
+                    assert.equal(assetErrors.length,0,'Public asset HTTP errors');
+                    metrics.push(m);
+                    console.log('PASS_DEVICE '+JSON.stringify({scenario:s.name,trial:i+1,...m}));
+                  }finally{await context.close()}
+                }
+                console.log('DEVICE_SUMMARY '+JSON.stringify({scenario:s.name,trials:metrics.length,minMs:Math.min(...metrics.map(m=>m.readyMs)),maxMs:Math.max(...metrics.map(m=>m.readyMs))}));
+              }finally{await browser.close()}
+            }
+            console.log('PASS: public production browser and network acceptance (emulation, no physical devices or authenticated production sessions)');
+          })().catch(e=>{console.error(e);process.exit(1)});
+          NODE
