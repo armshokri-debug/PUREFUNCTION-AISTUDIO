@@ -42,7 +42,7 @@ Deno.serve(async req => {
   link.searchParams.set('inviteRole', 'coach');
   if (existing.data) link.searchParams.set('inviteType', 'magiclink');
   const result = await sendTransactionalEmail(email, 'Your Pure Function coach invitation',
-    layout('You are invited to Pure Function', ['Your head coach invited you. Open this secure invitation once, set a password or keep your existing password, and enter your coach dashboard. No second verification email is needed.'], { text: 'Accept invitation', url: link.toString() }));
+    layout('You are invited to Pure Function', ['Your head coach invited you. Open this secure invitation once, choose and confirm your password, and enter your coach dashboard. No second verification email is needed.'], { text: 'Accept invitation', url: link.toString() }));
   // Preserve the pending account on delivery failure; resend safely reuses it.
   return result.ok ? json(200, { ok: true }) : json(result.status, { error: result.error, ...(result.deliveryUnknown ? { deliveryUnknown: true } : {}) });
 });

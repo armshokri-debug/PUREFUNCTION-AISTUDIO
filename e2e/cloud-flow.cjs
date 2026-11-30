@@ -85,16 +85,16 @@ const today = iso(new Date());
   await I.goto(`http://localhost:${PORT}/?coach=signup`);
   await I.getByRole('heading',{name:'Create coach account',exact:true}).waitFor();
   ok(await I.getByLabel('Your name').isVisible(),'direct coach invitation opens coach registration');
-  // A verified old account can accept a head-coach grant after explicit password sign-in.
+  // A legacy generic signup URL must not bypass the emailed password activation.
   const oldId='c0000000-0000-4000-8000-000000000076';
   mock.db.users.push({id:oldId,email:'oldcoach@example.invalid',password:'oldpass123',confirmed:true,coachInvite:true,meta:{display_name:'Existing coach'}});
   mock.db.profiles.push({id:oldId,role:'client',display_name:'Existing coach',client_id:'missing-client'});
   await I.getByRole('button',{name:'Sign in',exact:true}).click();
   await I.getByLabel('Email',{exact:true}).fill('oldcoach@example.invalid');
   await I.getByLabel('Password',{exact:true}).fill('oldpass123');
-  await I.getByRole('button',{name:'Sign in and accept invitation',exact:true}).click();
-  await I.getByRole('heading',{name:'Clients',exact:true}).waitFor();
-  ok(mock.db.profiles.find(p=>p.id===oldId).role==='coach'&&!new URL(I.url()).searchParams.has('coach'),'existing account accepts invitation and enters coach portal without account recreation');
+  await I.getByRole('button',{name:'Sign in',exact:true}).click();
+  await I.getByText(/This is a client account/).waitFor();
+  ok(mock.db.profiles.find(p=>p.id===oldId).role==='client','legacy generic URL cannot accept a pending coach grant');
   I.errors.forEach(e=>C.errors.push(e));
   await I.context().close();
   // The actual new email route uses the same invite OTP and activation screen as clients.
@@ -108,6 +108,8 @@ const today = iso(new Date());
   ok(!new URL(N.url()).searchParams.has('invite'),'coach OTP removed from address');
   await N.reload();
   await N.getByRole('heading',{name:'Accept your invitation'}).waitFor();
+  ok(await N.getByLabel('Invited email',{exact:true}).inputValue()==='single-new@example.invalid'&&await N.getByLabel('Invited email',{exact:true}).evaluate(el=>el.readOnly),'new coach invited email is fixed after refresh');
+  ok(await N.getByRole('button',{name:'Create password & continue',exact:true}).isDisabled(),'new coach cannot skip password');
   await N.getByLabel('Create password',{exact:true}).fill('newcoachpass123');
   await N.getByLabel('Confirm password',{exact:true}).fill('newcoachpass123');
   await N.getByRole('button',{name:'Create password & continue',exact:true}).click();
@@ -122,11 +124,30 @@ const today = iso(new Date());
   mock.db.verificationTokens['coach-existing-otp']=singleOld;
   const X=await open({width:390,height:844});
   await X.goto(`http://localhost:${PORT}/?invite=coach-existing-otp&inviteRole=coach&inviteType=magiclink`);
-  await X.getByRole('button',{name:'Accept & continue',exact:true}).waitFor();
-  ok(await X.getByLabel('Create password',{exact:true}).count()===0,'existing coach invitation does not ask for password again');
-  await X.getByRole('button',{name:'Accept & continue',exact:true}).click();
+  await X.getByRole('heading',{name:'Accept your invitation',exact:true}).waitFor();
+  ok(await X.getByLabel('Invited email',{exact:true}).inputValue()==='single-old@example.invalid'&&await X.getByLabel('Invited email',{exact:true}).evaluate(el=>el.readOnly),'existing coach invited email cannot be edited');
+  ok(await X.getByRole('button',{name:'Create password & continue',exact:true}).isDisabled(),'existing coach cannot skip password');
+  await X.getByLabel('Create password',{exact:true}).fill('chosen-coach-password');
+  await X.getByLabel('Confirm password',{exact:true}).fill('different-password');
+  await X.getByRole('button',{name:'Create password & continue',exact:true}).click();
+  await X.getByText('Passwords do not match.',{exact:true}).waitFor();
+  ok(mock.db.users.find(u=>u.id===singleOld).password==='keep-original-password'&&mock.db.profiles.find(p=>p.id===singleOld).role==='client','mismatched passwords cannot change account or role');
+  await X.getByLabel('Confirm password',{exact:true}).fill('chosen-coach-password');
+  await X.getByRole('button',{name:'Create password & continue',exact:true}).click();
   await X.getByRole('heading',{name:'Clients',exact:true}).waitFor();
-  ok(mock.db.users.find(u=>u.id===singleOld).password==='keep-original-password'&&mock.db.profiles.find(p=>p.id===singleOld).role==='coach','existing coach keeps the same identity and password');
+  ok(mock.db.users.find(u=>u.id===singleOld).password==='chosen-coach-password'&&mock.db.profiles.find(p=>p.id===singleOld).role==='coach','existing coach sets password and retains account identity');
+  const L=await open({width:390,height:844});
+  await L.getByRole('tab',{name:'I’m the coach'}).click();
+  await L.getByLabel('Email',{exact:true}).fill('single-old@example.invalid');
+  await L.getByLabel('Password',{exact:true}).fill('keep-original-password');
+  await L.getByRole('button',{name:'Sign in',exact:true}).click();
+  await L.getByText('Email or password is not correct.',{exact:true}).waitFor();
+  await L.getByLabel('Password',{exact:true}).fill('chosen-coach-password');
+  await L.getByRole('button',{name:'Sign in',exact:true}).click();
+  await L.getByRole('heading',{name:'Clients',exact:true}).waitFor();
+  ok(true,'newly selected password works on a fresh device as coach; old password rejected');
+  L.errors.forEach(e=>C.errors.push(e));
+  await L.context().close();
   X.errors.forEach(e=>C.errors.push(e));
   await X.context().close();
 
@@ -945,6 +966,77 @@ const today = iso(new Date());
   await C.locator('input[placeholder="8-10"]').first().blur();
   await C.getByRole('heading', { name: 'Data needs a fresh load', exact: true }).waitFor();
   ok(serverWorkout.data.blocks[0].reps === protectedReps, 'stale editor cannot overwrite a newer workout version');
+
+  // Head coach team management: one directory, three-dot actions, preserved history.
+  mock.db.teamHeadEnabled=true;
+  const teamId='c0000000-0000-4000-8000-000000000081';
+  mock.db.users.push({id:teamId,email:'team-ui@example.invalid',password:'teampass123',confirmed:true,meta:{}});
+  mock.db.profiles.push({id:teamId,role:'coach',display_name:'Team UI Coach',client_id:null});
+  mock.db.program_templates.push({id:'team-ui-template',owner_id:teamId,data:{id:'team-ui-template',name:'Team Strength',scope:'week',days:[]},created_at:new Date().toISOString()});
+  const T=await open({width:390,height:844});
+  await T.getByRole('tab',{name:'I’m the coach'}).click();
+  await T.getByLabel('Email',{exact:true}).fill('coach@example.com');
+  await T.getByLabel('Password',{exact:true}).fill('coachpass1');
+  await T.getByRole('button',{name:'Sign in',exact:true}).click();
+  await T.getByRole('heading',{name:'Clients',exact:true}).waitFor();
+  await T.getByText('Manage coaches',{exact:true}).click();
+  const team=T.getByRole('region',{name:'Coach team'});
+  await team.getByText('Team UI Coach',{exact:true}).waitFor();
+  await team.getByRole('button',{name:'More actions for Team UI Coach',exact:true}).click();
+  await T.getByRole('menuitem',{name:'Edit name',exact:true}).click();
+  await team.getByLabel('Coach display name').fill('Team UI Renamed');
+  await team.getByRole('button',{name:'Save name',exact:true}).click();
+  await team.getByText('Team UI Renamed',{exact:true}).waitFor();
+  const row=team.locator('li').filter({hasText:'Team UI Renamed'});
+  await row.getByRole('button',{name:'0 clients · 1 templates',exact:true}).click();
+  await row.getByText('Team Strength',{exact:false}).waitFor();
+  await row.getByRole('button',{name:'More actions for Team UI Renamed',exact:true}).click();
+  T.once('dialog',dialog=>dialog.accept());
+  await T.getByRole('menuitem',{name:'Archive',exact:true}).click();
+  await team.getByText('Coach updated.',{exact:true}).waitFor();
+  ok(mock.db.profiles.find(p=>p.id===teamId).role==='archived_coach','head can archive an empty coach');
+  await team.getByLabel('Show inactive').check();
+  await row.getByText('Archived',{exact:true}).waitFor();
+  await row.getByRole('button',{name:'More actions for Team UI Renamed',exact:true}).click();
+  await T.getByRole('menuitem',{name:'Restore',exact:true}).click();
+  await row.getByText('Active',{exact:true}).waitFor();
+  // Transfer from head to coach, confirm the recipient and data, and transfer back.
+  const headUser=mock.db.users.find(u=>u.email==='coach@example.com');
+  const headRow=team.locator('li').filter({has:T.getByText(headUser.email,{exact:true})});
+  await headRow.getByRole('button',{name:/clients · .* templates/}).click();
+  const clientLine=headRow.locator('div.flex.items-center.justify-between').filter({hasText:'Alias Guard'});
+  await clientLine.getByRole('button',{name:'Transfer',exact:true}).click();
+  await team.getByLabel('Destination coach').selectOption(teamId);
+  T.once('dialog',dialog=>dialog.accept());
+  await team.getByRole('button',{name:'Confirm transfer',exact:true}).click();
+  await team.getByText(/Client transferred/).waitFor();
+  ok(mock.db.clients.find(c=>c.id===aliasRow.id).coach_id===teamId,'head assigns a client to a subordinate coach');
+  if (await row.getByRole('button',{name:'1 clients · 1 templates',exact:true}).getAttribute('aria-expanded')!=='true') {
+    await row.getByRole('button',{name:'1 clients · 1 templates',exact:true}).click();
+  }
+  await row.getByText('Alias Guard',{exact:true}).waitFor();
+  await row.getByRole('button',{name:'Transfer',exact:true}).click();
+  await team.getByLabel('Destination coach').selectOption(headUser.id);
+  T.once('dialog',dialog=>dialog.accept());
+  const [transferResponse]=await Promise.all([
+    T.waitForResponse(r=>r.url().endsWith('/rpc/pf_transfer_team_client')&&r.request().method()==='POST'),
+    team.getByRole('button',{name:'Confirm transfer',exact:true}).click()
+  ]);
+  ok(transferResponse.ok()&&mock.db.clients.find(c=>c.id===aliasRow.id).coach_id===headUser.id&&Boolean(mock.db.clientFiles[`${aliasRow.id}/clip.webm`]),'transfer back preserves client identity and media');
+  // Verify the full roster is restored after reloading, without racing the RPC.
+  await T.reload();
+  await T.getByRole('heading',{name:'Clients',exact:true}).waitFor();
+  await T.locator('section[aria-label="Client list"]').getByText('Alias Guard',{exact:true}).first().waitFor();
+  await T.getByText('Manage coaches',{exact:true}).click();
+  await team.getByLabel('Show inactive').check();
+  await row.getByRole('button',{name:'More actions for Team UI Renamed',exact:true}).click();
+  T.once('dialog',dialog=>dialog.accept());
+  await T.getByRole('menuitem',{name:'Remove from team',exact:true}).click();
+  await row.getByText('Removed',{exact:true}).waitFor();
+  ok(mock.db.users.some(u=>u.id===teamId)&&mock.db.program_templates.some(t=>t.owner_id===teamId),'team removal preserves account and templates');
+  ok(await T.evaluate(()=>document.documentElement.scrollWidth-innerWidth)===0,'team manager fits mobile viewport');
+  T.errors.forEach(e=>C.errors.push(e));
+  await T.context().close();
 
   // layout
   for (const [n, p] of [['client', R], ['stranger', S], ['reset', F]]) {

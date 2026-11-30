@@ -704,7 +704,15 @@ function Workspace({ store, profile }: { store: ClientsStore; profile: Profile |
                     onEnsureSaved={profile ? store.flush : undefined}
                     joinedIds={joinedIds}
                     cloudMode={Boolean(supabase && profile)}
-                    managementActions={supabase ? <CoachAccounts compact /> : undefined}
+                    managementActions={supabase ? <CoachAccounts compact onBeforeTransfer={store.flush}
+                      onTransferred={(id, oldOwner, newOwner) => {
+                        if (oldOwner === profile?.id) {
+                          store.forgetClient(id);
+                          setJoinedIds(prev => { if (!prev) return prev; const next = new Set(prev); next.delete(id); return next; });
+                          if (selectedClientIdState === id) { setSelectedClientId(''); setClientOpen(false); }
+                        }
+                        if (newOwner === profile?.id) void store.refreshRoster();
+                      }} /> : undefined}
                     secondaryActions={supabase ? <ReferralsPanel clients={clients} /> : undefined}
                   />
 

@@ -15,11 +15,12 @@ export function markPendingInvite(storage: GateStorage | null = store()): void {
   catch { /* UI state is also kept in memory. */ }
 }
 const COACH_INVITE_KEY = 'pf.auth.coach.invite.v1';
-export type PendingCoachInvite = { uid: string; hasPassword: boolean };
+export type PendingCoachInvite = { uid: string; email?: string };
 export function getPendingCoachInvite(storage: GateStorage | null = store()): PendingCoachInvite | null {
   try {
     const value = JSON.parse(storage?.getItem(COACH_INVITE_KEY) ?? 'null');
-    return value && typeof value.uid === 'string' && typeof value.hasPassword === 'boolean' ? value : null;
+    return value && typeof value.uid === 'string' && (value.email === undefined || typeof value.email === 'string')
+      ? { uid: value.uid, email: value.email } : null;
   } catch { return null; }
 }
 export function markPendingCoachInvite(value: PendingCoachInvite, storage: GateStorage | null = store()): void {

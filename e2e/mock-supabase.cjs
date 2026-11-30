@@ -347,7 +347,33 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       user.coachInvite=false;
       return json(route,200,true);
     }
-    if (path === '/rest/v1/rpc/pf_head_coach') return json(route, 200, false);
+    const isTeamHead = () => db.teamHeadEnabled && db.users.some(u=>u.id===uidFrom(req)&&u.email===coachEmail.toLowerCase()) && profileOf(uidFrom(req))?.role==='coach';
+    if (path === '/rest/v1/rpc/pf_head_coach') return json(route,200,!!isTeamHead());
+    if (path === '/rest/v1/rpc/pf_coach_team_directory') {
+      if(!isTeamHead()) return json(route,403,{message:'Head coach only'});
+      return json(route,200,db.profiles.filter(p=>['coach','archived_coach','removed_coach'].includes(p.role)).map(p=>{
+        const u=db.users.find(u=>u.id===p.id);
+        return {email:u.email,coach_id:p.id,display_name:p.display_name,verified:!!u.confirmed,existing_invitation:false,team_role:p.role,is_head:u.email===coachEmail.toLowerCase(),clients:db.clients.filter(c=>c.coach_id===p.id).map(c=>({id:c.id,name:c.data.name})),templates:db.program_templates.filter(t=>t.owner_id===p.id).map(t=>({id:t.id,name:t.data.name,scope:t.data.scope,day_count:t.data.days.length}))};
+      }));
+    }
+    if (path === '/rest/v1/rpc/pf_manage_team_coach') {
+      if(!isTeamHead()) return json(route,403,{message:'Head coach only'});
+      const args=JSON.parse(req.postData()||'{}'), p=profileOf(args.p_coach_id);
+      if(!p) return json(route,409,{message:'Coach not found'});
+      if(args.p_action==='rename') p.display_name=args.p_display_name;
+      else if(p.id===uidFrom(req)) return json(route,403,{message:'Head protected'});
+      else if(args.p_action==='restore') p.role='coach';
+      else if(db.clients.some(c=>c.coach_id===p.id)) return json(route,409,{message:'Transfer clients first'});
+      else p.role=args.p_action==='archive'?'archived_coach':'removed_coach';
+      return json(route,200,true);
+    }
+    if (path === '/rest/v1/rpc/pf_transfer_team_client') {
+      if(!isTeamHead()) return json(route,403,{message:'Head coach only'});
+      const args=JSON.parse(req.postData()||'{}'), c=db.clients.find(c=>c.id===args.p_client_id&&c.coach_id===args.p_expected_coach_id);
+      if(!c||profileOf(args.p_new_coach_id)?.role!=='coach') return json(route,409,{message:'Assignment changed'});
+      c.coach_id=args.p_new_coach_id; c.updated_at=new Date().toISOString();
+      return json(route,200,true);
+    }
     if (path === '/rest/v1/rpc/save_workout_results_secure') {
       const prof = profileOf(uidFrom(req)); const x = JSON.parse(req.postData() || '{}');
       const row = db.workouts.find(w => w.id === x.p_workout_id && w.client_id === x.p_client_id);
