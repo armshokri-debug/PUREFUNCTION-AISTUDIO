@@ -1002,7 +1002,7 @@ const today = iso(new Date());
   await row.getByText('Active',{exact:true}).waitFor();
   // Transfer from head to coach, confirm the recipient and data, and transfer back.
   const headUser=mock.db.users.find(u=>u.email==='coach@example.com');
-  const headRow=team.locator('li').filter({has:team.getByText(headUser.email,{exact:true})});
+  const headRow=team.locator('li').filter({has:T.getByText(headUser.email,{exact:true})});
   await headRow.getByRole('button',{name:/clients · .* templates/}).click();
   const clientLine=headRow.locator('div.flex.items-center.justify-between').filter({hasText:'Alias Guard'});
   await clientLine.getByRole('button',{name:'Transfer',exact:true}).click();
@@ -1018,12 +1018,17 @@ const today = iso(new Date());
   await row.getByRole('button',{name:'Transfer',exact:true}).click();
   await team.getByLabel('Destination coach').selectOption(headUser.id);
   T.once('dialog',dialog=>dialog.accept());
-  await team.getByRole('button',{name:'Confirm transfer',exact:true}).click();
+  const [transferResponse]=await Promise.all([
+    T.waitForResponse(r=>r.url().endsWith('/rpc/pf_transfer_team_client')&&r.request().method()==='POST'),
+    team.getByRole('button',{name:'Confirm transfer',exact:true}).click()
+  ]);
+  ok(transferResponse.ok()&&mock.db.clients.find(c=>c.id===aliasRow.id).coach_id===headUser.id&&Boolean(mock.db.clientFiles[`${aliasRow.id}/clip.webm`]),'transfer back preserves client identity and media');
+  // Verify the full roster is restored after reloading, without racing the RPC.
+  await T.reload();
   await T.getByRole('heading',{name:'Clients',exact:true}).waitFor();
-  ok(mock.db.clients.find(c=>c.id===aliasRow.id).coach_id===headUser.id&&Boolean(mock.db.clientFiles[`${aliasRow.id}/clip.webm`]),'transfer back preserves client identity and media');
-  // Reopen directory after the fresh roster load if it was remounted.
-  if (!(await team.isVisible())) await T.getByText('Manage coaches',{exact:true}).click();
-  if (!(await team.getByLabel('Show inactive').isChecked())) await team.getByLabel('Show inactive').check();
+  await T.locator('section[aria-label="Client list"]').getByText('Alias Guard',{exact:true}).first().waitFor();
+  await T.getByText('Manage coaches',{exact:true}).click();
+  await team.getByLabel('Show inactive').check();
   await row.getByRole('button',{name:'More actions for Team UI Renamed',exact:true}).click();
   T.once('dialog',dialog=>dialog.accept());
   await T.getByRole('menuitem',{name:'Remove from team',exact:true}).click();
