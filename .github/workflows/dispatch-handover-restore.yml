@@ -1,0 +1,27 @@
+name: Dispatch reviewed handover recovery rehearsal (one time)
+on:
+  push:
+    branches:
+      - qa/dispatch-handover-restore-20261130
+    paths:
+      - '.github/workflows/dispatch-handover-restore.yml'
+permissions:
+  actions: write
+  contents: read
+jobs:
+  dispatch:
+    if: github.repository == 'armshokri-debug/PUREFUNCTION-AISTUDIO' && github.ref == 'refs/heads/qa/dispatch-handover-restore-20261130'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REVIEWED_SHA: '113f31805730c54c6a5609bd5ca81e96dbfa1629'
+      ARCHIVE: 'backup-2026-11-30T13-28-33Z.tar.gz.enc'
+    steps:
+      - name: Dispatch existing isolated restore workflow for verified archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          test "$current" = "$REVIEWED_SHA"
+          gh workflow run isolated-backup-restore.yml --repo "$GITHUB_REPOSITORY" --ref main -f "reviewed_sha=$REVIEWED_SHA" -f "archive_name=$ARCHIVE"
