@@ -14,7 +14,7 @@ if (url !== 'https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/') throw Er
       await page.getByRole('heading', { name: 'Client sign in', exact: true }).waitFor();
       await page.getByLabel('Email', { exact: true }).waitFor();
       const perf = await page.evaluate(() => {
-        const js = performance.getEntriesByType('resource').filter(e => /\\.js(?:\\?|$)/.test(e.name));
+        const js = performance.getEntriesByType('resource').filter(e => new URL(e.name).pathname.endsWith('.js'));
         return {jsBytes:js.reduce((sum,e)=>sum+e.decodedBodySize,0),workspaceFetched:js.some(e=>/WorkspaceApp|exerciseCatalog/i.test(e.name)),signInReadyMs:Math.round(performance.now())};
       });
       if (!(perf.jsBytes > 0 && perf.jsBytes < 650000) || perf.workspaceFetched) throw Error('Cold sign-in performance budget failed: '+JSON.stringify(perf));
