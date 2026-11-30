@@ -27,7 +27,7 @@ it('grants a new coach before inviting and stops if the grant fails', async () =
   await expect(sendCoachInvite('coach@example.invalid', false)).resolves.toBe('Head coach only');
   expect(invoke).not.toHaveBeenCalled();
 
-  rpc.mockResolvedValueOnce({ error: null });
+  rpc.mockResolvedValueOnce({ data: true, error: null });
   invoke.mockResolvedValueOnce({ data: { ok: true }, error: null });
   await expect(sendCoachInvite('coach@example.invalid', false)).resolves.toBeNull();
   expect(rpc).toHaveBeenLastCalledWith('pf_manage_trainer', { p_action: 'invite', p_email: 'coach@example.invalid', p_client_id: null });
@@ -44,4 +44,10 @@ it('opens coach signup at the deployed app base and preserves legacy coach sign-
   expect(renderAuth(signup.search)).toContain('>Create coach account</h1>');
   expect(renderAuth('?coach=1')).toContain('>Coach sign in</h1>');
   expect(renderAuth('?join=client%40example.invalid')).toContain('>Set up your account</h1>');
+});
+
+it('never sends when the server does not confirm a new grant', async () => {
+  rpc.mockResolvedValueOnce({ data: false, error: null });
+  await expect(sendCoachInvite('coach@example.invalid', false)).resolves.toContain('did not confirm');
+  expect(invoke).not.toHaveBeenCalled();
 });

@@ -69,8 +69,8 @@ export function CoachAccounts({compact=false}:{compact?:boolean}) {
       const error = await sendCoachInvite(address, Boolean(match));
       await loadCoaches(); // An allowlist grant may succeed even when Resend rejects delivery.
       setMessage(error
-        ? 'Invitation email was not sent: ' + error + ' You can copy the signup link for an invited coach.'
-        : 'Invitation request accepted. The coach can sign up using the invited email.');
+        ? 'Invitation not confirmed: ' + error + ' Check the status below before resending.'
+        : 'Email accepted for sending. Ask the coach to check their inbox and spam folder, then create an account with the invited email.');
       if (!error) setEmail('');
     } finally {
       setBusy(false);

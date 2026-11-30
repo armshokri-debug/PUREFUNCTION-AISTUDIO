@@ -5,6 +5,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { APP_URL, sendTransactionalEmail } from '../_shared/email.ts';
 import { handleSignUp } from './handler.ts';
+import { transactionalAppUrl } from '../_shared/app-url.ts';
 
 Deno.serve(async (req) => {
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
@@ -12,7 +13,7 @@ Deno.serve(async (req) => {
   });
 
   return handleSignUp(req, {
-    appUrl: APP_URL,
+    appUrl: transactionalAppUrl(APP_URL, Deno.env.get('SUPABASE_URL')),
     reserveAttempt: async (subject) => {
       const { data, error } = await admin.rpc('pf_reserve_api_budget', { p_scope: 'signup', p_subject: subject });
       return !error && data === true;

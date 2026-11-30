@@ -20,12 +20,13 @@ Deno.serve(async req => {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return json(400, { error: 'Invalid email' });
   // A prior explicit allowlist grant is mandatory. Never allowlist within this public edge function.
   const allowed = await caller.rpc('pf_trainer_is_allowed', { p_email: email });
-  if (allowed.error || allowed.data !== true) return json(403, { error: 'Trainer not allowlisted' });
+  if (allowed.error) return json(503, { error: 'Could not check invitation eligibility. Try again.' });
+  if (allowed.data !== true) return json(409, { error: 'Invitation is unavailable. Check the coach list for an existing account, client conflict or cancelled invitation.' });
   const budget = await admin.rpc('pf_reserve_api_budget', { p_scope: 'trainer_invite', p_subject: emailCooldownKey(email) });
   if (budget.error) return json(503, { error: 'Invitation temporarily unavailable.' });
   if (budget.data !== true) return json(429, { error: 'Invitation limit reached. Wait before trying again.' });
   const signupUrl = coachInviteUrl(APP_URL, Deno.env.get('SUPABASE_URL'));
   const result = await sendTransactionalEmail(email, 'Your Pure Function trainer invitation',
     layout('Set up your trainer account', ['Your head coach invited you to Pure Function. Register using this email and verify ownership. If you already have an account, sign in instead.', 'If the button does not open, copy this address into your browser: ' + signupUrl], { text: 'Set up trainer login', url: signupUrl }));
-  return result.ok ? json(200, { ok: true }) : json(result.status, { error: result.error });
+  return result.ok ? json(200, { ok: true }) : json(result.status, { error: result.error, ...(result.deliveryUnknown ? { deliveryUnknown: true } : {}) });
 });

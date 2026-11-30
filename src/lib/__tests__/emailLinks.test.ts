@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveAppUrl, coachInviteUrl, isCoachSignup } from '../../../supabase/functions/_shared/app-url';
+import { resolveAppUrl, coachInviteUrl, isCoachSignup, transactionalAppUrl } from '../../../supabase/functions/_shared/app-url';
 
 describe('recovered email links', () => {
   it('points missing and retired production settings at the recovered app', () => {
@@ -27,4 +27,11 @@ describe('coach invite release URL',()=>{
     expect(coachInviteUrl('https://staging.example.com/','https://rugwzvztweiffprkxfdc.supabase.co.example.invalid')).toBe('https://staging.example.com/?coach=signup');
     expect(isCoachSignup('?coach=other')).toBe(false);
   });
+});
+
+it('uses the released origin for both signup verification and recovery in production only', () => {
+  const production='https://rugwzvztweiffprkxfdc.supabase.co';
+  const stale='https://purefunction-live.pages.dev/';
+  expect(transactionalAppUrl(stale,production)).toBe('https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/');
+  expect(transactionalAppUrl(stale,'https://nsshdxxdvzzxlmdomixf.supabase.co')).toBe(stale);
 });
