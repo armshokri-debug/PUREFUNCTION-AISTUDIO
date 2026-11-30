@@ -61,7 +61,7 @@ const today = iso(new Date());
   const S = await open({ width: 390, height: 844 });
   await S.getByRole('heading', { name: 'Client sign in' }).waitFor();
   ok(true, 'signed-out visitor sees client sign-in by default');
-  const entryJs = await S.evaluate(() => performance.getEntriesByType('resource').filter(e => /\\.js(?:\\?|$)/.test(e.name)).map(e => ({name:new URL(e.name).pathname, bytes:e.decodedBodySize})));
+  const entryJs = await S.evaluate(() => performance.getEntriesByType('resource').filter(e => new URL(e.name).pathname.endsWith('.js')).map(e => ({name:new URL(e.name).pathname, bytes:e.decodedBodySize})));
   const entryBytes = entryJs.reduce((sum,e)=>sum+e.bytes,0);
   console.log('PERF cold signed-out JavaScript decoded bytes:',entryBytes,JSON.stringify(entryJs));
   ok(entryBytes > 0 && entryBytes < 650000,'cold sign-in JavaScript stays below 650 kB uncompressed');
