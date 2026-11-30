@@ -97,6 +97,38 @@ const today = iso(new Date());
   ok(mock.db.profiles.find(p=>p.id===oldId).role==='coach'&&!new URL(I.url()).searchParams.has('coach'),'existing account accepts invitation and enters coach portal without account recreation');
   I.errors.forEach(e=>C.errors.push(e));
   await I.context().close();
+  // The actual new email route uses the same invite OTP and activation screen as clients.
+  const singleNew='c0000000-0000-4000-8000-000000000077';
+  mock.db.users.push({id:singleNew,email:'single-new@example.invalid',password:null,confirmed:false,coachInvite:true,meta:{}});
+  mock.db.inviteTokens['coach-new-otp']=singleNew;
+  const N=await open({width:375,height:812});
+  await N.goto(`http://localhost:${PORT}/?invite=coach-new-otp&inviteRole=coach`);
+  await N.getByRole('heading',{name:'Accept your invitation'}).waitFor();
+  ok(!mock.db.profiles.some(p=>p.id===singleNew),'new coach has no role before activation');
+  ok(!new URL(N.url()).searchParams.has('invite'),'coach OTP removed from address');
+  await N.reload();
+  await N.getByRole('heading',{name:'Accept your invitation'}).waitFor();
+  await N.getByLabel('Create password',{exact:true}).fill('newcoachpass123');
+  await N.getByLabel('Confirm password',{exact:true}).fill('newcoachpass123');
+  await N.getByRole('button',{name:'Create password & continue',exact:true}).click();
+  await N.getByRole('heading',{name:'Clients',exact:true}).waitFor();
+  ok(mock.db.profiles.some(p=>p.id===singleNew&&p.role==='coach'),'new coach enters dashboard without a second email');
+  N.errors.forEach(e=>C.errors.push(e));
+  await N.context().close();
+
+  const singleOld='c0000000-0000-4000-8000-000000000078';
+  mock.db.users.push({id:singleOld,email:'single-old@example.invalid',password:'keep-original-password',confirmed:true,coachInvite:true,meta:{}});
+  mock.db.profiles.push({id:singleOld,role:'client',display_name:'Existing coach',client_id:'missing-single-old'});
+  mock.db.verificationTokens['coach-existing-otp']=singleOld;
+  const X=await open({width:390,height:844});
+  await X.goto(`http://localhost:${PORT}/?invite=coach-existing-otp&inviteRole=coach&inviteType=magiclink`);
+  await X.getByRole('button',{name:'Accept & continue',exact:true}).waitFor();
+  ok(await X.getByLabel('Create password',{exact:true}).count()===0,'existing coach invitation does not ask for password again');
+  await X.getByRole('button',{name:'Accept & continue',exact:true}).click();
+  await X.getByRole('heading',{name:'Clients',exact:true}).waitFor();
+  ok(mock.db.users.find(u=>u.id===singleOld).password==='keep-original-password'&&mock.db.profiles.find(p=>p.id===singleOld).role==='coach','existing coach keeps the same identity and password');
+  X.errors.forEach(e=>C.errors.push(e));
+  await X.context().close();
 
   // add a client
   await C.getByRole('button', { name: 'Add client' }).click();

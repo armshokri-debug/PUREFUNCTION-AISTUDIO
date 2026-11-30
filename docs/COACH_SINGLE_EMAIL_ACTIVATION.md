@@ -1,1 +1,8 @@
-Coach and client use the same one-email ownership-verification pattern. New coach grants are pending until verified password setup; existing eligible orphan accounts keep their identity. QA rollback: PASS. No production mutation or real delivery in this change.
+# Coach invitation: one email, one activation
+
+- Head coach grants the invitation and sends one single-use Supabase OTP link via Resend. No generic signup URL or second verification email.
+- New account: verify the email link, set a password once, enter the coach workspace. The database withholds the coach profile and allowlist until acceptance.
+- Existing verified orphan account: open the link and accept; preserve original Auth ID and existing password. Accounts linked to client data remain blocked.
+- Grant expiration, cancellation, reissue without account recreation, wrong identity, missing password, replay, and permission checks verified in a rolled-back QA transaction.
+- Browser regression scenarios use a mocked email/OTP service; real provider delivery and real-device acceptance still require an actual inbox test.
+- Deploy order: reviewed SQL, frontend, invite-trainer Edge Function (or coordinate release to avoid old clients using new links). No client invitation changes intended.
