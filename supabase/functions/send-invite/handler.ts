@@ -99,7 +99,6 @@ export async function handleSendInvite(req: Request, deps: SendInviteDeps): Prom
 
   const recipient = existing.data?.email ?? clientEmail;
   const name = String(client.data?.name ?? '').trim().split(/\s+/)[0] || 'there';
-  const coach = String(me.display_name ?? '').trim() || 'Your coach';
 
   // Supabase generates an expiring, single-use ownership proof. The coach cannot
   // choose a password, and the server never returns the token to the coach.
@@ -116,11 +115,11 @@ export async function handleSendInvite(req: Request, deps: SendInviteDeps): Prom
 
   const sent = await deps.sendEmail(
     recipient,
-    `${coach} invited you to Pure Function`,
+    'Your Pure Function training invitation',
     layout(
       `Hi ${name}, your training is ready`,
       [
-        `${coach} invited you to Pure Function.`,
+        'The Pure Function Fitness team has invited you to start training.',
         'Open this secure invitation once, choose your password, and start training. No separate verification email is needed.'
       ],
       { text: 'Accept invitation', url: link.toString() }
