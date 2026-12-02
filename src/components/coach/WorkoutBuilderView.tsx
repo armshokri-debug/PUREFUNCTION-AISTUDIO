@@ -25,6 +25,7 @@ import { ExerciseThumb, ExerciseVideoPlayer } from '../ExerciseMedia';
 import { ActionDropdown } from './ActionDropdown';
 import { WeeklyWorkoutBoard } from './WeeklyWorkoutBoard';
 import { WeightInput } from '../WeightInput';
+import { ClientTodayView } from '../client/ClientTodayView';
 import {
   addDays,
   blankWorkout,
@@ -124,6 +125,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
     setSelectedDate(date);
     try { sessionStorage.setItem(`pf.workout.date.${client.id}`, date); } catch { /* storage unavailable */ }
   };
+  const [resultWorkoutId, setResultWorkoutId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [videoPreviewId, setVideoPreviewId] = useState<string | null>(null);
   const [bodyPart, setBodyPart] = useState('All');
@@ -305,6 +307,20 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
 
   const groups = workout ? workoutExerciseGroups(workout.blocks) : [];
   const status = workout ? effectiveStatus(workout, today) : null;
+
+  if (workout && resultWorkoutId === workout.id) {
+    return <div className="max-w-3xl mx-auto min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <button type="button" onClick={() => setResultWorkoutId(null)} className="min-h-[44px] px-3 rounded-xl border border-gray-200 bg-white text-sm font-semibold">Back to program</button>
+        <span className="text-sm font-bold text-[#111827]">Workout results · {client.name}</span>
+        {onFlush && syncState && <div role="status" aria-live="polite" className="flex items-center gap-2 text-xs">
+          <span>{syncState === 'saved' ? 'All changes saved' : syncState === 'saving' ? 'Saving…' : syncState === 'offline' ? 'Offline — not saved yet' : 'Save failed — retry'}</span>
+          <button type="button" disabled={syncState === 'saving'} onClick={() => void onFlush()} className="underline font-semibold disabled:opacity-40">Save now</button>
+        </div>}
+      </div>
+      <ClientTodayView key={`${client.id}:${workout.id}`} client={client} onUpdateClient={commitClient} fixedDate={selectedDate} wide />
+    </div>;
+  }
 
   return (
     <div className="pf-compact-workout max-w-7xl mx-auto min-w-0">
@@ -498,6 +514,8 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                   />
                 </div>
               </details>
+
+              {workout.blocks.length > 0 && <button type="button" onClick={() => setResultWorkoutId(workout.id)} className="mb-3 min-h-[44px] w-full sm:w-auto px-4 rounded-xl bg-[#111827] text-white text-sm font-semibold">Log workout results</button>}
 
               {/* Client's session feedback */}
               {(workout.sessionRpe || workout.clientFeedback) && (
