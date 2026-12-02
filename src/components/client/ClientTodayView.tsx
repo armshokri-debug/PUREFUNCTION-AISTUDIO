@@ -40,6 +40,8 @@ import {
 
 interface ClientTodayViewProps {
   wide?: boolean;
+  /** Coach result-entry mode for the selected, existing workout only. */
+  fixedDate?: string;
   client: ClientProfile;
   onUpdateClient: (updated: ClientProfile) => void;
 }
@@ -48,11 +50,12 @@ const card = 'pf-surface bg-white rounded-2xl p-3 sm:p-4 shadow-[0_2px_14px_rgba
 const cellInput =
   'w-full min-w-0 bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-base text-[#111827] tabular-nums text-center focus:outline-none focus:border-[#111827] disabled:bg-gray-50 disabled:text-gray-500';
 
-export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpdateClient, wide = false }) => {
+export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpdateClient, wide = false, fixedDate }) => {
+  const coachMode = fixedDate !== undefined;
   const today = todayISO();
   const { getExercise } = useExerciseLibrary();
-  const [weekStart, setWeekStart] = useState(startOfWeek(today));
-  const [date, setDate] = useState(today);
+  const [weekStart, setWeekStart] = useState(startOfWeek(fixedDate ?? today));
+  const [date, setDate] = useState(fixedDate ?? today);
   const [rest, setRest] = useState<{ endsAt: number; total: number } | null>(null);
   const [now, setNow] = useState(Date.now());
   const [videoFor, setVideoFor] = useState<string | null>(null);
@@ -105,6 +108,11 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
       patchSet(currentBlock, currentSet.setNumber, { completed: false });
       return;
     }
+    if (coachMode) {
+      // A coach can attest completion, but prescribed numbers are not actual results.
+      patchSet(currentBlock, currentSet.setNumber, { completed: true });
+      return;
+    }
     const target = parseReps(currentBlock.reps);
     const reps = currentSet.reps ?? (target.kind === 'reps' && target.max > 0 ? target.max : target.kind === 'time' ? target.min : null);
     patchSet(currentBlock, currentSet.setNumber, { completed: true, reps, kg: currentSet.kg ?? (currentBlock.loadKg || 0) });
@@ -122,13 +130,22 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
     });
   };
 
+  const openFinish = () => {
+    const currentWorkout = workoutOn(latestClientRef.current, date);
+    if (!currentWorkout) return;
+    setSessionRpe(currentWorkout.sessionRpe ?? null);
+    setFeedback(currentWorkout.clientFeedback ?? '');
+    setFinishing(true);
+  };
+
   const finish = () => {
     const currentWorkout = workoutOn(latestClientRef.current, date);
     if (!currentWorkout) return;
     save({
       ...currentWorkout,
       status: 'completed',
-      completedAt: new Date().toISOString(),
+      completedAt: currentWorkout.status === 'completed' && currentWorkout.completedAt
+        ? currentWorkout.completedAt : new Date().toISOString(),
       sessionRpe: sessionRpe ?? undefined,
       clientFeedback: feedback.trim() || undefined
     });
@@ -169,7 +186,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
       </div>
 
       {/* Week strip */}
-      <div className="pf-client-week flex items-center gap-1 mb-3">
+      {!coachMode && <div className="pf-client-week flex items-center gap-1 mb-3">
         <button
           onClick={() => {
             const ws = addDays(weekStart, -7);
@@ -226,12 +243,12 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
         >
           <ChevronRight className="w-4 h-4" />
         </button>
-      </div>
+      </div>}
 
       {!workout ? (
         <div className={`${card} text-center py-6`}>
           <p className="text-base font-semibold text-[#111827] mb-1">No workout scheduled</p>
-          {nextWorkout && (
+          {!coachMode && nextWorkout && (
             <button
               onClick={() => {
                 setWeekStart(startOfWeek(nextWorkout.date));
@@ -252,7 +269,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
               <div className="text-sm">
                 <div className="font-semibold">Workout completed</div>
                 <div className="text-xs">
-                  {workout.sessionRpe ? `Session RPE ${workout.sessionRpe}/10 · ` : ''}You can still correct your numbers below.
+                  {workout.sessionRpe ? `Session RPE ${workout.sessionRpe}/10 · ` : ''}{coachMode ? 'You can still correct the recorded results below.' : 'You can still correct your numbers below.'}
                 </div>
               </div>
             </div>
@@ -348,7 +365,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
                           Last time <span className="font-semibold text-[#111827]">{formatPerformance(last)}</span>
                         </span>
                       )}
-                      {suggestion && !allDone && (
+                      {!coachMode && suggestion && !allDone && (
                         <button
                           onClick={() => useSuggested(block, suggestion.kg)}
                           title={suggestion.reason}
@@ -370,7 +387,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
                           Use {formatWeight(suggestion.kg)}
                         </button>
                       )}
-                      {suggestion && !allDone && <p className="basis-full text-[11px] text-gray-500">{suggestion.reason}</p>}
+                      {!coachMode && suggestion && !allDone && <p className="basis-full text-[11px] text-gray-500">{suggestion.reason}</p>}
                     </div>
                   )}
 
@@ -457,13 +474,13 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
                             block.pain ? 'bg-[#DC2626] text-white' : 'bg-[#F3F4F6] text-[#111827]'
                           }`}
                         >
-                          <AlertTriangle className="w-3.5 h-3.5" /> {block.pain ? 'Pain reported' : 'I felt pain'}
+                          <AlertTriangle className="w-3.5 h-3.5" /> {block.pain ? 'Pain reported' : coachMode ? 'Record reported pain' : 'I felt pain'}
                         </button>
                         <button
                           onClick={() => setNoteOpen(noteOpen === block.id ? null : block.id)}
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-[#F3F4F6] text-[#111827] cursor-pointer"
                         >
-                          <MessageSquare className="w-3.5 h-3.5" /> {block.clientNote ? 'Edit note' : 'Note for coach'}
+                          <MessageSquare className="w-3.5 h-3.5" /> {block.clientNote ? 'Edit note' : coachMode ? 'Record session note' : 'Note for coach'}
                         </button>
                       </div>
                       {(noteOpen === block.id || block.pain) && (
@@ -483,13 +500,13 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
           </div>
 
           {/* Finish */}
-          {workout.blocks.length > 0 && workout.status !== 'completed' && (
+          {workout.blocks.length > 0 && (
             <button
-              onClick={() => setFinishing(true)}
-              disabled={doneSets === 0}
+              onClick={openFinish}
+              disabled={!coachMode && doneSets === 0 && workout.status !== 'completed'}
               className="mt-3 w-full bg-[#111827] disabled:bg-gray-300 text-white pf-glass-button text-sm font-semibold py-3.5 rounded-2xl cursor-pointer"
             >
-              {doneSets === 0 ? 'Log at least one set to finish' : 'Finish workout'}
+              {workout.status === 'completed' ? 'Edit session results' : coachMode ? 'Mark workout complete' : doneSets === 0 ? 'Log at least one set to finish' : 'Finish workout'}
             </button>
           )}
         </>
@@ -521,12 +538,13 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
         <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center sm:p-4">
           <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-bold text-[#111827]">Nice work 👏</h3>
+              <h3 className="text-lg font-bold text-[#111827]">{workout.status === 'completed' ? 'Edit session results' : coachMode ? 'Confirm workout completion' : 'Nice work 👏'}</h3>
               <button onClick={() => setFinishing(false)} aria-label="Close" className="p-1.5 text-gray-400 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <p className="text-sm font-semibold text-[#111827] mb-2">How hard was the whole session?</p>
+            {coachMode && doneSets === 0 && workout.status !== 'completed' && <p className="text-sm text-amber-800 mb-3">No sets are logged. Completing this session will not create any set results.</p>}
+            <p className="text-sm font-semibold text-[#111827] mb-2">{coachMode ? 'Reported session RPE (optional)' : 'How hard was the whole session?'}</p>
             <div className="grid grid-cols-5 gap-1.5 mb-1">
               {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((r) => (
                 <button
@@ -554,7 +572,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
               className="w-full text-base bg-white border border-gray-200 rounded-xl px-3 py-2 focus:outline-none focus:border-[#111827] mb-4"
             />
             <button onClick={finish} className="w-full bg-[#111827] text-white text-sm font-semibold py-3.5 rounded-2xl pf-glass-button cursor-pointer">
-              Finish workout ({doneSets}/{totalSets} sets)
+              {workout.status === 'completed' ? 'Save session results' : `Finish workout (${doneSets}/${totalSets} sets)`}
             </button>
           </div>
         </div>

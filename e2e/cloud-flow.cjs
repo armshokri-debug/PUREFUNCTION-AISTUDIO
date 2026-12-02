@@ -404,6 +404,24 @@ const today = iso(new Date());
   await C.waitForTimeout(2500);
   ok(mock.log.filter((l) => l.startsWith('POST /rest/v1/workouts')).length === coachPosts, 'no echo uploads after live updates');
 
+  // Coach uses the same result fields, without altering the prescribed workout.
+  const beforeCoach = JSON.parse(JSON.stringify(mock.db.workouts.find(x => x.id === w.id).data));
+  await C.getByRole('combobox', {name:'Workout status'}).selectOption('planned');
+  await C.getByText('All changes saved', {exact:true}).waitFor();
+  await C.getByRole('button', {name:'Log workout results',exact:true}).click();
+  await C.getByRole('button', {name:'Complete set 2',exact:true}).first().click();
+  const coachSet = C.getByRole('spinbutton', {name:'Set 2 reps',exact:true}).first();
+  await coachSet.fill('9');
+  await C.getByRole('button', {name:'Mark workout complete',exact:true}).click();
+  await C.getByRole('button', {name:/^Finish workout \(/}).click();
+  await C.getByText('All changes saved', {exact:true}).waitFor();
+  const coachSaved = mock.db.workouts.find(x => x.id === w.id).data;
+  ok(coachSaved.status === 'completed' && !!coachSaved.completedAt && coachSaved.blocks[0].loggedSets[1].reps === 9 && coachSaved.blocks[0].loggedSets[1].completed, 'coach can log actual set results and mark workout complete');
+  ok(coachSaved.blocks[0].sets === beforeCoach.blocks[0].sets && coachSaved.blocks[0].reps === beforeCoach.blocks[0].reps && coachSaved.sessionRpe === 7 && coachSaved.clientFeedback === 'Felt strong', 'coach logging preserves prescription and existing session feedback');
+  await R.getByRole('button', {name:'Undo set 2',exact:true}).first().waitFor();
+  ok(await R.getByRole('spinbutton', {name:'Set 2 reps',exact:true}).first().inputValue() === '9', 'coach results appear live on client device');
+  await C.getByRole('button', {name:'Back to program',exact:true}).click();
+
   // client photo syncs to the coach
   await R.locator('input[type=file][accept^="image"]').setInputFiles(path.join(__dirname, 'fixtures', 'face.png'));
   await R.waitForTimeout(1500);
