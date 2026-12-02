@@ -226,7 +226,10 @@ describe('Route 1: send-invite (client invitation)', () => {
     expect(okRes.status).toBe(200);
     const [to, subject, html] = deps.sendEmail.mock.calls[1];
     expect(to).toBe('athlete@example.invalid');
-    expect(subject).toContain('Coach Armin');
+    expect(subject).toBe('Your Pure Function training invitation');
+    expect(html).toContain('The Pure Function Fitness team has invited you to start training.');
+    expect(subject).not.toContain('Coach Armin');
+    expect(html).not.toContain('Coach Armin');
     expect(html).toContain('https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/?invite=invite-hash');
     expect(html).not.toContain('verify=');
     expect(deps.deleteNewUser).toHaveBeenCalledWith('fresh-invite-uid');
