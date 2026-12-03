@@ -1,5 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
-import { APP_URL, cors, json, layout, sendTransactionalEmail } from '../_shared/email.ts';
+import { APP_URL, EMAIL_BRAND, cors, json, layout, sendTransactionalEmail } from '../_shared/email.ts';
 import { transactionalAppUrl } from '../_shared/app-url.ts';
 import { emailCooldownKey } from '../_shared/google-email-alias.ts';
 
@@ -41,8 +41,8 @@ Deno.serve(async req => {
   link.searchParams.set('invite', generated.data.properties.hashed_token);
   link.searchParams.set('inviteRole', 'coach');
   if (existing.data) link.searchParams.set('inviteType', 'magiclink');
-  const result = await sendTransactionalEmail(email, 'Your Pure Function coach invitation',
-    layout('You are invited to Pure Function', ['Your head coach invited you. Open this secure invitation once, choose and confirm your password, and enter your coach dashboard. No second verification email is needed.'], { text: 'Accept invitation', url: link.toString() }));
+  const result = await sendTransactionalEmail(email, `Your ${EMAIL_BRAND ?? 'Pure Function'} coach invitation`,
+    layout(`You are invited to ${EMAIL_BRAND ?? 'Pure Function'}`, ['Your head coach invited you. Open this secure invitation once, choose and confirm your password, and enter your coach dashboard. No second verification email is needed.'], { text: 'Accept invitation', url: link.toString() }, EMAIL_BRAND));
   // Preserve the pending account on delivery failure; resend safely reuses it.
   return result.ok ? json(200, { ok: true }) : json(result.status, { error: result.error, ...(result.deliveryUnknown ? { deliveryUnknown: true } : {}) });
 });

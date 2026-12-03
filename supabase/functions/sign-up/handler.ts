@@ -11,6 +11,7 @@ import { alternateGoogleMailDomain, emailCooldownKey } from '../_shared/google-e
 
 export interface SignUpDeps {
   appUrl: string;
+  brand?: string;
   reserveAttempt?: (subject: string) => Promise<boolean>;
   reserveSignupVerification: (email: string) => Promise<{ data: unknown; error: unknown }>;
   getSignupRole: (email: string) => Promise<{ data: unknown; error: unknown }>;
@@ -69,11 +70,11 @@ export async function handleSignUp(req: Request, deps: SignUpDeps): Promise<Resp
     if (type === 'magiclink') link.searchParams.set('verifyType', 'magiclink');
     return deps.sendEmail(
       recipient,
-      'Verify your Pure Function email',
+      `Verify your ${deps.brand ?? 'Pure Function'} email`,
       layout(
         'Verify your email',
         ['Please verify that you own this email before signing in.'],
-        { text: 'Verify email', url: link.toString() }
+        { text: 'Verify email', url: link.toString() }, deps.brand
       )
     );
   };

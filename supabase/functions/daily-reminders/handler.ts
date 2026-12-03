@@ -35,6 +35,7 @@ export interface DailyClientRow {
 
 export interface DailyRemindersDeps {
   appUrl: string;
+  brand?: string;
   coachTimezone?: string;
   remindersEnabled?: string;
   now?: () => Date;
@@ -132,7 +133,7 @@ export async function handleDailyReminders(req: Request, deps: DailyRemindersDep
       layout(
         `Good morning ${name}`,
         [`Today’s workout: ${wo.title || 'Workout'} (${wo.blocks.length} exercises).`, list],
-        { text: 'Open today’s workout', url: deps.appUrl }
+        { text: 'Open today’s workout', url: deps.appUrl }, deps.brand
       ),
       // 24h provider-side deduplication prevents duplicate reminders if cron retries on the same day.
       { idempotencyKey: `daily-reminder:${today}:${w.client_id}` }

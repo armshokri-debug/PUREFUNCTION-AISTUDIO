@@ -57,3 +57,7 @@ The new `White-label clean backend rehearsal` workflow uses the existing authori
 6. Only after customer acceptance and written agreement, onboard Pure Function or another business. Keep launch-critical bug fixes separate from this architecture branch.
 
 No database or deployment changes are authorized by this document.
+
+## Phase 4A — tenant transactional email configuration
+
+Tenant mail now supports an explicitly selected `PF_DEPLOYMENT_MODE=tenant`, mandatory server-side brand, canonical HTTPS app URL, expected runtime backend URL, independent Resend sender domain and two explicit sender addresses (bare mailbox values). `PF_TENANT_MAIL_ENABLED=true` is required to send; absent/false returns a safe failure without contacting the provider. The tenant mail configuration rejects known legacy endpoints and sender domains, wrong runtime backend, and partially configured tenant variables. Existing known legacy and local test mode is preserved; unknown remote backends require explicit tenant configuration. Signup, client/coach invitations, password reset and reminders receive the configured brand. An actual business must verify its sender domain and use its own provider key, which are not included in this repository. Independent delivery, Auth redirect allowlist, install enforcement, approved private baseline, two distinct real database environments, encrypted backup isolation and administration remain release gates. Do not deploy these functions yet.

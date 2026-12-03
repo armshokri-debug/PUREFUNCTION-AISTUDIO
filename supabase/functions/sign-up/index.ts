@@ -3,7 +3,7 @@
 // A one-time verification link is sent via Resend before any login is possible.
 // Never auto-confirm a new user's email.
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
-import { APP_URL, sendTransactionalEmail } from '../_shared/email.ts';
+import { APP_URL, EMAIL_BRAND, sendTransactionalEmail } from '../_shared/email.ts';
 import { handleSignUp } from './handler.ts';
 import { transactionalAppUrl } from '../_shared/app-url.ts';
 
@@ -14,6 +14,7 @@ Deno.serve(async (req) => {
 
   return handleSignUp(req, {
     appUrl: transactionalAppUrl(APP_URL, Deno.env.get('SUPABASE_URL')),
+    brand: EMAIL_BRAND,
     reserveAttempt: async (subject) => {
       const { data, error } = await admin.rpc('pf_reserve_api_budget', { p_scope: 'signup', p_subject: subject });
       return !error && data === true;
