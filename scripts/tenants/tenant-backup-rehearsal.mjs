@@ -20,10 +20,20 @@ async function start(id){
   docker(['run','-d','--name',c,'--network','none','-e','POSTGRES_PASSWORD='+pw,'postgres:17']);
   let ready=false;
   for(let i=0;i<60;i++){
-    try { if(db(c,'postgres','SELECT 1')==='1'){ready=true;break;} }catch{}
+    try {
+      // The official image briefly starts a socket-only initialization server.
+      // It is stopped before the final postgres process replaces the entrypoint.
+      // Require final PID 1 plus a TCP-ready listener and an actual SQL query.
+      if(docker(['exec',c,'cat','/proc/1/comm']).toString().trim()!=='postgres'){
+        await delay(500);continue;
+      }
+      docker(['exec',c,'pg_isready','-h','127.0.0.1','-p','5432','-U','postgres','-d','postgres']);
+      if(db(c,'postgres','SELECT 1')==='1'){ready=true;break;}
+    }catch{}
     await delay(500);
   }
-  assert(ready,'Disposable PostgreSQL did not start');
+  assert(ready,'Final disposable PostgreSQL server did not become ready');
+  console.log('PASS: final PostgreSQL process ready for '+id);
   return c;
 }
 async function prepare(id){
