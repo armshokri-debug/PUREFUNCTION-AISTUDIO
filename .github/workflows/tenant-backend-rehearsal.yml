@@ -1,0 +1,115 @@
+name: White-label clean backend rehearsal
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/tenant-backend-rehearsal.yml'
+      - 'scripts/tenants/schema-rehearsal.mjs'
+      - 'scripts/tenants/schema-rehearsal.test.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  clean-backend:
+    if: github.event.pull_request.head.ref == 'feat/white-label-foundation' && github.event.pull_request.head.repo.full_name == 'armshokri-debug/PUREFUNCTION-AISTUDIO'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.2.0
+      - name: Start clean local Supabase in Docker, never production
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          echo "PF_LOCAL_DIR=$RUNNER_TEMP/pf-schema-local" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/pf-schema-local"
+          cd "$RUNNER_TEMP/pf-schema-local"
+          supabase init
+          test ! -d supabase/migrations || test -z "$(find supabase/migrations -name '*.sql' -print -quit)"
+          supabase start
+          supabase status -o json > "$RUNNER_TEMP/pf-local-status.json"
+          echo 'PASS: isolated Supabase Docker started with no production data'
+
+      - name: Install PostgreSQL 17 CLI for schema-only export and restore
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends -qq curl ca-certificates gnupg
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends -qq postgresql-client-17
+          test -x /usr/lib/postgresql/17/bin/pg_dump
+          test -x /usr/lib/postgresql/17/bin/pg_restore
+          echo '/usr/lib/postgresql/17/bin' >> "$GITHUB_PATH"
+
+      - name: Export only current Production app DDL (read-only; absolutely no rows)
+        shell: bash
+        env:
+          SOURCE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          umask 077
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const u = new URL(process.env.SOURCE_DB_URL || 'postgresql://invalid');
+          assert(['postgresql:','postgres:'].includes(u.protocol));
+          assert(u.hostname === 'db.rugwzvztweiffprkxfdc.supabase.co' ||
+            (u.hostname.endsWith('.pooler.supabase.com') &&
+             u.username.includes('rugwzvztweiffprkxfdc')));
+          assert(u.searchParams.get('sslmode') === 'require');
+          NODE
+          PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=60000' \
+            pg_dump --dbname="$SOURCE_DB_URL" --schema-only --format=custom \
+              --schema=public --schema=private --no-owner --lock-wait-timeout=30000 \
+              --file "$RUNNER_TEMP/pf-schema-only.dump"
+          test -s "$RUNNER_TEMP/pf-schema-only.dump"
+          # Export application-owned cross-schema definitions only, not auth or storage objects.
+          PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=60000' \
+            psql "$SOURCE_DB_URL" -X -v ON_ERROR_STOP=1 -At -o "$RUNNER_TEMP/pf-auth-storage.sql" <<'SQL'
+          SELECT pg_get_triggerdef(t.oid)||';'
+          FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+          JOIN pg_namespace n ON n.oid=c.relnamespace
+          JOIN pg_proc p ON p.oid=t.tgfoid JOIN pg_namespace pn ON pn.oid=p.pronamespace
+          WHERE NOT t.tgisinternal AND n.nspname='auth' AND c.relname='users'
+            AND pn.nspname IN ('public','private') ORDER BY t.tgname;
+          SELECT format('CREATE POLICY %I ON storage.objects AS %s FOR %s TO %s%s%s;',
+            policyname,permissive,cmd,
+            (SELECT string_agg(quote_ident(r::text),', ' ORDER BY r::text) FROM unnest(roles) AS x(r)),
+            CASE WHEN qual IS NULL THEN '' ELSE ' USING ('||qual||')' END,
+            CASE WHEN with_check IS NULL THEN '' ELSE ' WITH CHECK ('||with_check||')' END)
+          FROM pg_policies WHERE schemaname='storage' AND tablename='objects'
+          ORDER BY policyname;
+          SELECT format('INSERT INTO storage.buckets (id,name,public,file_size_limit,allowed_mime_types) VALUES (%L,%L,%L,%L,%L::text[]);',
+            id,name,public,file_size_limit,allowed_mime_types)
+          FROM storage.buckets WHERE id IN ('exercise-videos','client-videos','inbody-printouts','message-media')
+          ORDER BY id;
+          SQL
+          echo 'PASS: schema-only DDL and selected bucket configuration exported; no user records or files'
+
+
+      - name: Validate owner-neutral schema and restore to clean local Docker
+        run: node scripts/tenants/schema-rehearsal.mjs "$RUNNER_TEMP/pf-schema-only.dump" "$RUNNER_TEMP/pf-auth-storage.sql" "$RUNNER_TEMP/pf-local-status.json"
+
+      - name: Destroy ephemeral environment and temporary schema
+        if: always()
+        shell: bash
+        run: |
+          if [[ -n "$PF_LOCAL_DIR" && -d "$PF_LOCAL_DIR" ]]; then
+            (cd "$PF_LOCAL_DIR" && supabase stop --no-backup) || true
+            rm -rf "$PF_LOCAL_DIR"
+          fi
+          rm -f "$RUNNER_TEMP/pf-schema-only.dump" "$RUNNER_TEMP/pf-auth-storage.sql" "$RUNNER_TEMP/pf-local-status.json"
