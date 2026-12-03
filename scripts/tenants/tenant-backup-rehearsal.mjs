@@ -1,0 +1,66 @@
+// Two genuinely independent disposable PostgreSQL containers. Real logical dumps
+// and actual restores, plus synthetic binary media. No Supabase credentials,
+// customer records, hosted connections or public artifacts.
+import assert from 'node:assert/strict';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync,existsSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {sealBackup,recoverBackup} from './tenant-backup.mjs';
+const root=mkdtempSync(join(tmpdir(),'tenant-db-backup-'));
+const containers=[];
+const docker=(args,input)=>execFileSync('docker',args,{input,stdio:[input===undefined?'ignore':'pipe','pipe','pipe'],timeout:120000,maxBuffer:32*1024*1024});
+const db=(c,d,sql)=>docker(['exec',c,'psql','-X','-v','ON_ERROR_STOP=1','-U','postgres','-d',d,'-Atc',sql]).toString().trim();
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+async function start(id){
+  const c='pf-tenant-backup-'+id+'-'+randomUUID().slice(0,8);
+  const pw=randomBytes(32).toString('hex');
+  containers.push(c);
+  docker(['run','-d','--name',c,'--network','none','-e','POSTGRES_PASSWORD='+pw,'postgres:17']);
+  let ready=false;
+  for(let i=0;i<60;i++){
+    try { if(db(c,'postgres','SELECT 1')==='1'){ready=true;break;} }catch{}
+    await delay(500);
+  }
+  assert(ready,'Disposable PostgreSQL did not start');
+  return c;
+}
+async function prepare(id){
+  const tenant={tenantId:'gym-'+id,brandName:id+' Gym',appOrigin:'https://app.'+id+'.example',backendOrigin:'https://api.'+id+'.example',supportEmail:'support@'+id+'.example',ownerApprovalRef:'SYNTHETIC-CI-ONLY'};
+  const key=randomBytes(32).toString('hex'),c=await start(id);
+  db(c,'postgres',"CREATE TABLE clients(id text PRIMARY KEY, name text NOT NULL); CREATE TABLE workouts(id text PRIMARY KEY, client_id text REFERENCES clients(id), result integer NOT NULL); INSERT INTO clients VALUES ('client-"+id+"','"+id+" only'); INSERT INTO workouts VALUES ('workout-"+id+"','client-"+id+"',12);");
+  const payload=join(root,id+'-source');mkdirSync(join(payload,'storage'),{recursive:true});
+  const media=randomBytes(65536);
+  // One read-only logical snapshot, from the exact isolated source container.
+  const dump=docker(['exec','-e','PGOPTIONS=-c default_transaction_read_only=on',c,'pg_dump','-U','postgres','-d','postgres','--format=custom','--schema=public','--no-owner']);
+  writeFileSync(join(payload,'db.dump'),dump);
+  writeFileSync(join(payload,'storage','sample.bin'),media);
+  const archive=join(root,id+'-encrypted');
+  await sealBackup({tenant,key,payload,output:archive});
+  rmSync(payload,{recursive:true,force:true});
+  return {tenant,key,c,media,archive,id};
+}
+try{
+  const a=await prepare('alpha'),b=await prepare('beta');
+  const wrong=join(root,'wrong');
+  await assert.rejects(recoverBackup({tenant:a.tenant,key:a.key,archive:b.archive,output:wrong}));
+  await assert.rejects(recoverBackup({tenant:b.tenant,key:a.key,archive:b.archive,output:wrong}));
+  await assert.rejects(recoverBackup({tenant:b.tenant,key:a.key,archive:a.archive,output:wrong}));
+  assert(!existsSync(wrong));
+  console.log('PASS: cross-business archive, wrong key and tenant context substitution denied');
+  for(const x of [a,b]){
+    // Restore into a third/fourth fresh container; no use of the original DB.
+    const target=await start(x.id+'-restore');
+    const output=join(root,x.id+'-recovered');
+    await recoverBackup({tenant:x.tenant,key:x.key,archive:x.archive,output});
+    docker(['exec','-i',target,'pg_restore','-U','postgres','-d','postgres','--exit-on-error','--single-transaction','--no-owner'],readFileSync(join(output,'db.dump')));
+    assert.equal(db(target,'postgres','SELECT id||chr(58)||name FROM clients'),'client-'+x.id+':'+x.id+' only');
+    assert.equal(db(target,'postgres','SELECT client_id||chr(58)||result FROM workouts'),'client-'+x.id+':12');
+    assert.deepEqual(readFileSync(join(output,'storage','sample.bin')),x.media);
+    console.log('PASS: '+x.tenant.tenantId+' database and media restored to separate empty environment with exact synthetic data');
+  }
+}finally{
+  for(const c of containers.reverse())try{docker(['rm','-f','-v',c]);}catch{}
+  rmSync(root,{recursive:true,force:true});
+}

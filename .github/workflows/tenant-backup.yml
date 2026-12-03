@@ -1,0 +1,24 @@
+name: White-label encrypted backup recovery
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/tenant-backup.yml'
+      - 'scripts/tenants/tenant-backup*'
+      - 'scripts/backup/backup-lib.cjs'
+      - 'scripts/tenants/validate-config.mjs'
+permissions:
+  contents: read
+jobs:
+  backup-recovery:
+    if: github.event.pull_request.head.ref == 'feat/white-label-foundation' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Two real isolated PostgreSQL backups and fresh-container recoveries
+        run: node scripts/tenants/tenant-backup-rehearsal.mjs
