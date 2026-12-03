@@ -64,7 +64,19 @@ try{
     const target=await start(x.id+'-restore');
     const output=join(root,x.id+'-recovered');
     await recoverBackup({tenant:x.tenant,key:x.key,archive:x.archive,output});
-    docker(['exec','-i',target,'pg_restore','-U','postgres','-d','postgres','--exit-on-error','--single-transaction','--no-owner'],readFileSync(join(output,'db.dump')));
+    // The standard PostgreSQL template already contains public. Preserve it,
+    // reject a nonempty destination, and omit only its CREATE SCHEMA TOC entry.
+    // Do not drop schemas, use --clean, or suppress any restore error.
+    assert.equal(db(target,'postgres',"SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public'"),'0','Restore destination is not empty');
+    const dump=readFileSync(join(output,'db.dump'));
+    const toc=docker(['exec','-i',target,'pg_restore','--list'],dump).toString().split('\n');
+    const isPublicSchema=line=>/^\d+;\s+\d+\s+\d+\s+SCHEMA - public\s/.test(line);
+    assert.equal(toc.filter(isPublicSchema).length,1,'Expected exactly one public schema definition in synthetic dump');
+    const selected=toc.filter(line=>!isPublicSchema(line)).join('\n');
+    const listPath='/tmp/pf-restore-'+randomUUID()+'.list';
+    docker(['exec','-i',target,'tee',listPath],Buffer.from(selected));
+    docker(['exec','-i',target,'pg_restore','-U','postgres','-d','postgres','--exit-on-error','--single-transaction','--no-owner','--use-list='+listPath],dump);
+    assert.equal(db(target,'postgres',"SELECT count(*) FROM pg_constraint WHERE conrelid='public.workouts'::regclass AND contype='f'"),'1','Foreign key was not restored');
     assert.equal(db(target,'postgres','SELECT id||chr(58)||name FROM clients'),'client-'+x.id+':'+x.id+' only');
     assert.equal(db(target,'postgres','SELECT client_id||chr(58)||result FROM workouts'),'client-'+x.id+':12');
     assert.deepEqual(readFileSync(join(output,'storage','sample.bin')),x.media);
