@@ -1,6 +1,6 @@
 # Independent business deployments — architecture baseline
 
-Status: Phase 1 preflight only. Pure Function's existing production and QA remain unchanged. This branch is not a release or a customer-ready white-label build.
+Status: Phase 1 preflight and Phase 2A offline brand preview. Pure Function's existing production and QA remain unchanged. This branch is not a release or a customer-ready white-label build.
 
 ## Ownership and trust boundary
 
@@ -15,6 +15,17 @@ Status: Phase 1 preflight only. Pure Function's existing production and QA remai
 `node scripts/tenants/validate-config.mjs config/tenant.example.json registry.json`
 
 The example is illustrative; use a JSON array of already approved tenant metadata for registry.json (initially [] for an empty registry). Keep real registry private. This preflight rejects known Pure Function origins, duplicate registered origins and identifiers, non-HTTPS or path-based app origins, reused known email identities, and unexpected fields. Approval references must be checked independently; the string itself is not proof. URL separation alone does not prove database isolation. No remote actions are performed.
+
+## Phase 2A — offline brand preview
+
+From a clean development checkout, with no VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY configured:
+
+```sh
+PF_BRAND_PREVIEW_CONFIG=config/tenant.example.json npm run build
+npm run preview
+```
+
+The existing logo component becomes a local text-brand preview; page title, social title and description are replaced. The HTML no longer references the legacy install icons/manifest and the preview does not register a service worker. This is **not a complete white-label build**: existing UI/report strings, bundled legacy assets, PWA assets, color tokens, backend routing and email remain pending. Never serve a preview from a real app origin or reuse a previously installed service worker. Do not load any customer data. The normal build remains unchanged when the preview environment variable is absent. A production-capable brand/logo/manifest generator and dedicated backend binding are subsequent gates.
 
 ## Release gates (not implemented yet)
 
