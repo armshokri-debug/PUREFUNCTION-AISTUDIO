@@ -1,6 +1,6 @@
 # Independent business deployments — architecture baseline
 
-Status: Phase 1 preflight and Phase 2A offline brand preview. Pure Function's existing production and QA remain unchanged. This branch is not a release or a customer-ready white-label build.
+Status: Phase 1 preflight, Phase 2A offline brand preview, and Phase 2B origin-bound static staging builds. Pure Function's existing production and QA remain unchanged. This branch is not a release or a customer-ready white-label build.
 
 ## Ownership and trust boundary
 
@@ -26,6 +26,16 @@ npm run preview
 ```
 
 The existing logo component becomes a local text-brand preview; page title, social title and description are replaced. The HTML no longer references the legacy install icons/manifest and the preview does not register a service worker. This is **not a complete white-label build**: existing UI/report strings, bundled legacy assets, PWA assets, color tokens, backend routing and email remain pending. Never serve a preview from a real app origin or reuse a previously installed service worker. Do not load any customer data. The normal build remains unchanged when the preview environment variable is absent. A production-capable brand/logo/manifest generator and dedicated backend binding are subsequent gates.
+
+## Phase 2B — independent static staging build
+
+Build from a clean checkout with no legacy VITE_SUPABASE settings and no preview configuration. Set the following environment variables in the local or private CI environment (do not commit real tenant configuration/registry):
+
+- PF_TENANT_STAGING_CONFIG: path to an independently approved tenant metadata JSON.
+- PF_TENANT_STAGING_REGISTRY: path to private existing-tenant registry JSON (array).
+- PF_TENANT_PUBLIC_KEY: that staging backend's publishable key (not secret or service-role key).
+
+Run `npm run build -- --base=/ --outDir dist-staging`. Output is a static frontend candidate for a dedicated HTTPS origin on any compatible static web host. The wrong-origin guard runs before Supabase client initialization. The candidate has no PWA install, explicit staging notice, and permanent deletion/test-client feature flags disabled. This is not a production installer: host/TLS provisioning, backend creation and configuration, email routing, real authorization checks, full branding and PWA assets are not completed. Key format validation is not proof the key belongs to the configured project. Never connect the candidate to real customer data. No deployment or infrastructure changes are performed.
 
 ## Release gates (not implemented yet)
 

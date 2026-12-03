@@ -12,13 +12,14 @@ export function loadBrandPreview(configFile, env = {}) {
 }
 
 const escapeHtml = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-export function renderPreviewHtml(html, brandName) {
+export function renderPreviewHtml(html, brandName, staging = false) {
   const brand = escapeHtml(brandName);
-  const title = brand + ' — Offline brand preview';
+  const title = brand + (staging ? ' — Staging (synthetic data only)' : ' — Offline brand preview');
   return html
-    .replace(/<title>[^<]*<\/title>/, '<title>' + title + '</title>')
+    .replace(/<title>[^<]*<\/title>/, () => '<title>' + title + '</title>')
     .replace(/(<meta property="og:title" content=")[^"]*(")/, (_, a, b) => a + title + b)
-    .replace(/(<meta (?:name="description"|property="og:description") content=")[^"]*(")/g, (_, a, b) => a + 'Offline coaching platform preview. Not for customer data.' + b)
+    .replace(/(<meta (?:name="description"|property="og:description") content=")[^"]*(")/g, (_, a, b) => a + (staging ? 'Staging candidate. Synthetic data only.' : 'Offline coaching platform preview. Not for customer data.') + b)
     .replace(/<link rel="(?:manifest|icon|apple-touch-icon)"[^>]*>\s*/g, '')
-    .replace(/<meta name="(?:apple-mobile-web-app-title|apple-mobile-web-app-capable|mobile-web-app-capable|apple-mobile-web-app-status-bar-style)"[^>]*>\s*/g, '');
+    .replace(/<meta name="(?:apple-mobile-web-app-title|apple-mobile-web-app-capable|mobile-web-app-capable|apple-mobile-web-app-status-bar-style)"[^>]*>\s*/g, '')
+    .replace('<div id="root"></div>', () => (staging ? '<div role="status" style="background:#fff4cf;color:#111827;text-align:center;padding:6px">STAGING — SYNTHETIC DATA ONLY</div>' : '') + '<div id="root"></div>');
 }

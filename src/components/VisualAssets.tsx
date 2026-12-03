@@ -4,6 +4,7 @@ import { WEIGHT_UNIT, formatWeight } from '../lib/units';
 import { WeightInput } from './WeightInput';
 
 declare const __PF_PREVIEW_BRAND__: string;
+declare const __PF_STAGING_ORIGIN__: string;
 
 export const PureFunctionLogo: React.FC<{
   compact?: boolean;
@@ -14,7 +15,7 @@ export const PureFunctionLogo: React.FC<{
   if (__PF_PREVIEW_BRAND__) {
     return <div className={`min-w-0 inline-flex flex-col ${className}`} aria-label={__PF_PREVIEW_BRAND__}>
       <span className={`break-words font-bold ${compact ? 'text-sm' : 'text-xl'} ${darkBg ? 'text-white' : 'text-[#111827]'}`}>{__PF_PREVIEW_BRAND__}</span>
-      <span className={`text-[10px] ${darkBg ? 'text-gray-300' : 'text-gray-500'}`}>Offline brand preview</span>
+      <span className={`text-[10px] ${darkBg ? 'text-gray-300' : 'text-gray-500'}`}>{__PF_STAGING_ORIGIN__ ? 'Staging · synthetic data only' : 'Offline brand preview'}</span>
     </div>;
   }
   const primaryColor = darkBg ? '#FFFFFF' : '#111827';
