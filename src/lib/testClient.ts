@@ -3,7 +3,11 @@ import { EXERCISES_LIBRARY } from '../data/mockData';
 import { createClientProfile } from './clients';
 import { addDays, blankWorkout, defaultBlockFor, startOfWeek, todayISO } from './workouts';
 
-const PRODUCTION_SUPABASE_HOST = 'rugwzvztweiffprkxfdc.supabase.co';
+declare const __PF_STAGING_ORIGIN__: string;
+
+// A staging candidate must never offer automatic sample-account creation.
+// Its bundle does not need the legacy production host comparison.
+const PRODUCTION_SUPABASE_HOST = __PF_STAGING_ORIGIN__ ? '' : 'rugwzvztweiffprkxfdc.supabase.co';
 
 export interface TestClientEnv {
   isCloud: boolean;
@@ -25,6 +29,7 @@ export function canCreateTestClient(
     enableFlag: import.meta.env.VITE_ENABLE_TEST_CLIENT as string | undefined
   }
 ): boolean {
+  if (__PF_STAGING_ORIGIN__) return false;
   const normalizedUrl = (env.supabaseUrl ?? '').trim().toLowerCase();
   if (normalizedUrl.includes(PRODUCTION_SUPABASE_HOST)) {
     return false;
