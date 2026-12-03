@@ -37,6 +37,12 @@ Build from a clean checkout with no legacy VITE_SUPABASE settings and no preview
 
 Run `npm run build -- --base=/ --outDir dist-staging`. Output is a static frontend candidate for a dedicated HTTPS origin on any compatible static web host. The wrong-origin guard runs before Supabase client initialization. The candidate has no PWA install, explicit staging notice, and permanent deletion/test-client feature flags disabled. This is not a production installer: host/TLS provisioning, backend creation and configuration, email routing, real authorization checks, full branding and PWA assets are not completed. Key format validation is not proof the key belongs to the configured project. Never connect the candidate to real customer data. No deployment or infrastructure changes are performed.
 
+## Phase 3A — runtime isolation regression (synthetic backends)
+
+The dedicated `White-label browser isolation` workflow builds two separate static candidates, runs Chromium against distinct application origins in one browser context, and routes requests exclusively to two separate in-memory synthetic Supabase fixtures. It checks correct sign-in, rejection of foreign credentials, independent roster writes and reload, correct publishable key routing, and the wrong-origin guard before any backend request. All unrecognized network destinations are blocked. No live credentials or records are used. This is a genuine browser/runtime test, not a real hosted database or production security acceptance.
+
+**Clean backend bootstrap blocker:** the historical `supabase/migrations/20261025060500_pf2_core_schema.sql` includes the old owner-email seed and broad early coach policies; the current security model is also represented in separately maintained proposals and later live schema. Do not execute the historical migrations as a new customer installer or use a production backup containing rows to seed a different business. A reviewed, owner-neutral, current schema-only baseline with exact Auth hooks, Storage policies, grants, RPCs and dependency ordering is still required, followed by two genuinely independent Supabase deployments with distinct signing keys and cross-instance access tests.
+
 ## Release gates (not implemented yet)
 
 1. Inventory hardcoded brand assets, text, links, mail, install icons, PDF/report names and origin-specific service worker/cache assumptions. Current deployment workflow has a fixed Production URL and publishable key; do not repurpose it for another customer.
