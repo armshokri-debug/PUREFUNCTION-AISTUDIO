@@ -3,11 +3,12 @@
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {createPublicKey,verify} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 import {createClient} from '@supabase/supabase-js';
 import {validateLocalStatus} from './schema-rehearsal.mjs';
 const [mode,statusFile,identityFile,signingKeysFile,foreignFile]=process.argv.slice(2);
 const status=JSON.parse(readFileSync(statusFile,'utf8'));
-const {api,anon,secret}=validateLocalStatus(status);
+const {api,db,anon,secret}=validateLocalStatus(status);
 assert(['exercise','foreign'].includes(mode),'Invalid local rehearsal mode');
 const identity=JSON.parse(readFileSync(identityFile,'utf8'));
 const [jwk]=JSON.parse(readFileSync(signingKeysFile,'utf8'));
@@ -63,6 +64,16 @@ async function main(){
     assert.deepEqual(Buffer.from(await media.arrayBuffer()),binary,'Private member media mismatch');
     assert((await outsider.c.storage.from('client-videos').download(path)).error,'Outsider downloaded private file');
     console.log('PASS: authorized coach upload, assigned member download and outsider Storage refusal');
+    // A channel join acknowledgment precedes the asynchronous PostgreSQL CDC
+    // subscription. Assert the restored publication and wait for the actual
+    // database subscription confirmation before writing the test record.
+    const query=sql=>execFileSync('psql',[db,'-X','-v','ON_ERROR_STOP=1','-tAc',sql],{
+      env:{...process.env,PGOPTIONS:'-c default_transaction_read_only=on -c statement_timeout=5000'},
+      encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:10000
+    }).trim();
+    assert.equal(query("SELECT count(*) FROM pg_publication_tables WHERE pubname='supabase_realtime' AND schemaname='public' AND tablename='workouts'"),'1','Workouts missing from restored Realtime publication');
+    assert.equal(query("SELECT current_setting('wal_level')"),'logical','Logical WAL is required');
+    console.log('PASS: restored workouts publication and logical WAL verified');
     const wid='workout-'+identity.cid;
     await member.c.realtime.setAuth(member.token);
     await outsider.c.realtime.setAuth(outsider.token);
@@ -70,22 +81,54 @@ async function main(){
     const event=new Promise(r=>{resolveEvent=r;});
     const channel=(c,name,callback)=>c.channel(name).on('postgres_changes',{event:'INSERT',schema:'public',table:'workouts',filter:'id=eq.'+wid},callback);
     const m=channel(member.c,'member-'+wid,p=>resolveEvent(p)),o=channel(outsider.c,'outsider-'+wid,()=>foreignEvents++);
-    const ready=ch=>new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>reject(Error('Realtime subscription timeout')),20000);
+    const ready=(ch,label)=>new Promise((resolve,reject)=>{
+      let joined=false,cdc=false,done=false,last='none';
+      const finish=err=>{
+        if(done)return;
+        done=true;clearTimeout(timer);
+        if(err)reject(err);else resolve();
+      };
+      const check=()=>{if(joined&&cdc)finish();};
+      const timer=setTimeout(()=>finish(Error('Realtime PostgreSQL readiness timeout: '+label+'; join='+joined+'; CDC='+cdc+'; last='+last)),45000);
+      // The server emits this system event only after the actual Postgres
+      // changes subscription succeeds. A Phoenix/SUBSCRIBED reply alone is
+      // insufficient. Do not retry writes or skip missing events.
+      ch.on('system',{},msg=>{
+        if(msg.extension!=='postgres_changes')return;
+        if(msg.status==='ok'){cdc=true;last='ok';check();}
+        else if(msg.status==='error'){
+          cdc=false;
+          const detail=String(msg.message||'');
+          last=/permission|privilege|unauthori/i.test(detail)?'permission':
+            /publication|table|relation|filter/i.test(detail)?'publication-or-filter':
+            /jwt|token|signature/i.test(detail)?'authentication':'server-error';
+        }
+      });
       ch.subscribe(s=>{
-        if(s==='SUBSCRIBED'){clearTimeout(timer);resolve();}
-        else if(['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(s)){clearTimeout(timer);reject(Error('Realtime subscription failed'));}
+        if(s==='SUBSCRIBED'){joined=true;check();}
+        else if(['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(s))finish(Error('Realtime channel failed: '+label+'; '+s+'; CDC='+last));
       });
     });
     let timer;
     try{
-      await Promise.all([ready(m),ready(o)]);
+      await Promise.all([ready(m,'member'),ready(o,'outsider')]);
+      console.log('PASS: both Realtime channels confirmed PostgreSQL CDC subscriptions');
       await ok(owner.c.from('workouts').insert({id:wid,client_id:identity.cid,date:'2026-12-03',data:{title:'Synthetic realtime workout',status:'planned',blocks:[]}}));
-      const received=await Promise.race([event,new Promise((_,j)=>{timer=setTimeout(()=>j(Error('Realtime event not received')),20000);})]);
+      assert.equal((await ok(member.c.from('workouts').select('id').eq('id',wid))).length,1,'Member cannot read inserted workout via REST');
+      assert.equal((await ok(outsider.c.from('workouts').select('id').eq('id',wid))).length,0,'Outsider can read inserted workout via REST');
+      const received=await Promise.race([event,new Promise((_,j)=>{timer=setTimeout(()=>j(Error('Realtime event not received after confirmed CDC and REST checks')),20000);})]);
       assert.equal(received.new.id,wid,'Unexpected workout event');
       await new Promise(r=>setTimeout(r,1500));
       assert.equal(foreignEvents,0,'Outsider received private workout event');
       console.log('PASS: real Realtime member receives new workout; outsider receives no matching event');
+    }catch(e){
+      // Only aggregate counts from the disposable local DB. Never log token
+      // claims, connection strings or unrestricted container logs.
+      try{
+        console.error('DIAGNOSTIC: active logical slots='+query("SELECT count(*) FROM pg_replication_slots WHERE slot_type='logical' AND active")+
+          '; registered workout subscriptions='+query("SELECT count(*) FROM realtime.subscription WHERE entity='public.workouts'::regclass"));
+      }catch{console.error('DIAGNOSTIC: replication catalog unavailable');}
+      throw e;
     }finally{
       clearTimeout(timer);
       await Promise.all([member.c.removeChannel(m),outsider.c.removeChannel(o)]);
