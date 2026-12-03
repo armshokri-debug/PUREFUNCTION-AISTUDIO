@@ -67,7 +67,9 @@ async function main(){
   // Match the exact ephemeral CLI container and its published port before using
   // its internal administrator. This never elevates any hosted database role.
   function localAdmin(sql){
-    const container='supabase_db_pf-schema-local';
+    const project=process.env.PF_REHEARSAL_PROJECT || 'pf-schema-local';
+    assert(['pf-schema-local','pf-schema-beta'].includes(project),'Invalid disposable project');
+    const container='supabase_db_'+project;
     assert.equal(invoke('docker',['inspect','--format','{{.Name}}',container]).trim(),'/'+container,'Expected isolated Docker container not found');
     const port=new URL(db).port;
     assert(invoke('docker',['port',container,'5432/tcp']).trim().split('\n').some(line=>line.endsWith(':'+port)),'Docker DB port mismatch');
@@ -150,6 +152,13 @@ async function main(){
     await ok(fresh.auth.signInWithPassword({email:owner,password:pw}));
     assert.equal((await ok(fresh.from('clients').select('id').eq('id',cid))).length,1);
     console.log('PASS: new synthetic Head Coach, linked member, outsider denial and durable fresh login on actual local database');
+    if(process.env.PF_REHEARSAL_EVIDENCE){
+      // Synthetic login credentials never leave the disposable runner.
+      const token=(await ok(a.c.auth.getSession())).session.access_token;
+      const memberToken=(await ok(b.c.auth.getSession())).session.access_token;
+      const outsiderToken=(await ok(x.c.auth.getSession())).session.access_token;
+      writeFileSync(process.env.PF_REHEARSAL_EVIDENCE,JSON.stringify({owner,member,outsider,pw,cid,ownerId:a.id,memberId:b.id,outsiderId:x.id,token,memberToken,outsiderToken}),{mode:0o600,flag:'wx'});
+    }
   } finally {rmSync(tmp,{recursive:true,force:true});}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){

@@ -6,6 +6,8 @@ on:
       - '.github/workflows/tenant-backend-rehearsal.yml'
       - 'scripts/tenants/schema-rehearsal.mjs'
       - 'scripts/tenants/schema-rehearsal.test.mjs'
+      - 'scripts/tenants/local-stack-config*'
+      - 'scripts/tenants/real-backend-isolation.mjs'
 
 permissions:
   contents: read
@@ -14,7 +16,7 @@ jobs:
   clean-backend:
     if: github.event.pull_request.head.ref == 'feat/white-label-foundation' && github.event.pull_request.head.repo.full_name == 'armshokri-debug/PUREFUNCTION-AISTUDIO'
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,7 +39,8 @@ jobs:
           cd "$RUNNER_TEMP/pf-schema-local"
           supabase init
           test ! -d supabase/migrations || test -z "$(find supabase/migrations -name '*.sql' -print -quit)"
-          supabase start
+          node "$GITHUB_WORKSPACE/scripts/tenants/local-stack-config.mjs" "$PWD" pf-schema-local
+          supabase start > "$RUNNER_TEMP/pf-alpha-start.log" 2>&1
           supabase status -o json > "$RUNNER_TEMP/pf-local-status.json"
           echo 'PASS: isolated Supabase Docker started with no production data'
 
@@ -97,12 +100,54 @@ jobs:
             id,name,public,file_size_limit,allowed_mime_types)
           FROM storage.buckets WHERE id IN ('exercise-videos','client-videos','inbody-printouts','message-media')
           ORDER BY id;
+          SELECT format('DO $realtime$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE pubname=''supabase_realtime'' AND schemaname=%L AND tablename=%L) THEN ALTER PUBLICATION supabase_realtime ADD TABLE %I.%I; END IF; END $realtime$;',schemaname,tablename,schemaname,tablename)
+          FROM pg_publication_tables WHERE pubname='supabase_realtime' AND schemaname='public'
+          ORDER BY tablename;
           SQL
           echo 'PASS: schema-only DDL and selected bucket configuration exported; no user records or files'
 
 
-      - name: Validate owner-neutral schema and restore to clean local Docker
-        run: node scripts/tenants/schema-rehearsal.mjs "$RUNNER_TEMP/pf-schema-only.dump" "$RUNNER_TEMP/pf-auth-storage.sql" "$RUNNER_TEMP/pf-local-status.json"
+      - name: Restore and verify Alpha actual Auth, Storage and Realtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export PF_REHEARSAL_PROJECT=pf-schema-local
+          export PF_REHEARSAL_EVIDENCE="$RUNNER_TEMP/pf-alpha-evidence.json"
+          node scripts/tenants/schema-rehearsal.mjs "$RUNNER_TEMP/pf-schema-only.dump" "$RUNNER_TEMP/pf-auth-storage.sql" "$RUNNER_TEMP/pf-local-status.json"
+          node scripts/tenants/real-backend-isolation.mjs exercise "$RUNNER_TEMP/pf-local-status.json" "$PF_REHEARSAL_EVIDENCE" "$PF_LOCAL_DIR/supabase/signing_keys.json"
+          (cd "$PF_LOCAL_DIR" && supabase stop)
+
+      - name: Restore independent Beta with separate signing identity, reject Alpha credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/pf-schema-beta"
+          (
+            cd "$RUNNER_TEMP/pf-schema-beta"
+            supabase init
+            node "$GITHUB_WORKSPACE/scripts/tenants/local-stack-config.mjs" "$PWD" pf-schema-beta
+            supabase start > "$RUNNER_TEMP/pf-beta-start.log" 2>&1
+            supabase status -o json > "$RUNNER_TEMP/pf-beta-status.json"
+          )
+          export PF_REHEARSAL_PROJECT=pf-schema-beta
+          export PF_REHEARSAL_EVIDENCE="$RUNNER_TEMP/pf-beta-evidence.json"
+          node scripts/tenants/schema-rehearsal.mjs "$RUNNER_TEMP/pf-schema-only.dump" "$RUNNER_TEMP/pf-auth-storage.sql" "$RUNNER_TEMP/pf-beta-status.json"
+          node scripts/tenants/real-backend-isolation.mjs exercise "$RUNNER_TEMP/pf-beta-status.json" "$PF_REHEARSAL_EVIDENCE" "$RUNNER_TEMP/pf-schema-beta/supabase/signing_keys.json" "$RUNNER_TEMP/pf-alpha-evidence.json"
+          (cd "$RUNNER_TEMP/pf-schema-beta" && supabase stop --no-backup)
+
+      - name: Restart original Alpha and reject Beta credentials in reverse
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          (
+            cd "$PF_LOCAL_DIR"
+            supabase start > "$RUNNER_TEMP/pf-alpha-restart.log" 2>&1
+            supabase status -o json > "$RUNNER_TEMP/pf-local-status.json"
+          )
+          node scripts/tenants/real-backend-isolation.mjs foreign "$RUNNER_TEMP/pf-local-status.json" "$RUNNER_TEMP/pf-alpha-evidence.json" "$PF_LOCAL_DIR/supabase/signing_keys.json" "$RUNNER_TEMP/pf-beta-evidence.json"
 
       - name: Destroy ephemeral environment and temporary schema
         if: always()
@@ -112,4 +157,8 @@ jobs:
             (cd "$PF_LOCAL_DIR" && supabase stop --no-backup) || true
             rm -rf "$PF_LOCAL_DIR"
           fi
-          rm -f "$RUNNER_TEMP/pf-schema-only.dump" "$RUNNER_TEMP/pf-auth-storage.sql" "$RUNNER_TEMP/pf-local-status.json"
+          if [[ -d "$RUNNER_TEMP/pf-schema-beta" ]]; then
+            (cd "$RUNNER_TEMP/pf-schema-beta" && supabase stop --no-backup) || true
+            rm -rf "$RUNNER_TEMP/pf-schema-beta"
+          fi
+          rm -f "$RUNNER_TEMP/pf-schema-only.dump" "$RUNNER_TEMP/pf-auth-storage.sql" "$RUNNER_TEMP/pf-local-status.json" "$RUNNER_TEMP/pf-beta-status.json" "$RUNNER_TEMP/pf-alpha-evidence.json" "$RUNNER_TEMP/pf-beta-evidence.json" "$RUNNER_TEMP/pf-alpha-start.log" "$RUNNER_TEMP/pf-beta-start.log" "$RUNNER_TEMP/pf-alpha-restart.log"
