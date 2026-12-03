@@ -97,6 +97,61 @@ const RepsInput: React.FC<{ value: string; onCommit: (text: string) => void }> =
     onBlur={() => { if (draft !== value) onCommit(draft); }}
     onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} />;
 };
+/** Replacement must never relabel logged results as a different movement. */
+function canReplaceMovement(workout: Workout, block: WorkoutBlock): boolean {
+  return workout.status === 'planned' && !workout.completedAt &&
+    !block.rpe && !block.pain && !block.clientNote &&
+    !block.loggedSets.some(s => s.completed || s.reps != null ||
+      (s.kg != null && s.kg !== block.loadKg));
+}
+
+const CustomExerciseForm: React.FC<{
+  block?: WorkoutBlock;
+  onSave: (name: string, notes: string, sets: number, reps: string) => boolean;
+  onCancel: () => void;
+}> = ({ block, onSave, onCancel }) => {
+  const [name, setName] = useState(block?.name ?? '');
+  const [notes, setNotes] = useState(block?.notes ?? '');
+  const [sets, setSets] = useState(String(block?.sets ?? 3));
+  const [reps, setReps] = useState(block?.reps ?? '8-10');
+  const [error, setError] = useState('');
+  return <form className="my-3 space-y-2 rounded-xl border border-gray-200 bg-gray-50 p-3" onSubmit={(e) => {
+    e.preventDefault();
+    try {
+      customWorkoutBlock(name);
+      const n = Number(sets);
+      const prescription = reps.trim();
+      if (!Number.isInteger(n) || n < 1 || n > 20 || !prescription || prescription.length > 80) {
+        throw new Error('Enter 1–20 sets and a repetition or duration target.');
+      }
+      if (!onSave(name, notes, n, prescription)) setError('Workout changed. Close this form and try again.');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Invalid exercise');
+    }
+  }}>
+    <p className="text-xs font-semibold text-gray-700">Workout only · Video optional · Shared library unchanged</p>
+    <label className="block text-xs font-medium text-gray-600">Exercise name
+      <input aria-label="Custom exercise name" value={name} onChange={e => setName(e.target.value)} maxLength={120} required className={numInput} />
+    </label>
+    <label className="block text-xs font-medium text-gray-600">Instructions
+      <textarea aria-label="Custom exercise instructions" value={notes} onChange={e => setNotes(e.target.value)} rows={2} className={numInput} />
+    </label>
+    <div className="grid grid-cols-2 gap-2">
+      <label className="block text-xs font-medium text-gray-600">Sets
+        <input aria-label="Custom exercise sets" value={sets} onChange={e => setSets(e.target.value)} inputMode="numeric" className={numInput} />
+      </label>
+      <label className="block text-xs font-medium text-gray-600">Reps or duration
+        <input aria-label="Custom exercise reps or duration" value={reps} onChange={e => setReps(e.target.value)} placeholder="8-10 or 30s" className={numInput} />
+      </label>
+    </div>
+    {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
+    <div className="flex flex-wrap gap-2">
+      <button type="submit" className="min-h-[44px] rounded-lg bg-[#111827] px-3 text-sm font-semibold text-white">{block ? 'Save replacement' : 'Add custom exercise'}</button>
+      <button type="button" onClick={onCancel} className="min-h-[44px] px-3 text-sm text-gray-600">Cancel</button>
+    </div>
+  </form>;
+};
+
 function savedWorkoutDate(clientId: string, fallback: string): string {
   try {
     const value = sessionStorage.getItem(`pf.workout.date.${clientId}`);
@@ -127,6 +182,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
   };
   const [resultWorkoutId, setResultWorkoutId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [customEditor, setCustomEditor] = useState<{clientId: string; date: string; workoutId?: string; blockId?: string} | null>(null);
   const [videoPreviewId, setVideoPreviewId] = useState<string | null>(null);
   const [bodyPart, setBodyPart] = useState('All');
   const [isDragOver, setIsDragOver] = useState(false);
@@ -232,6 +288,30 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
     } catch (error) {
       flash(error instanceof Error ? error.message : 'Invalid exercise name', true);
     }
+  };
+
+  const saveCustomEditor = (name: string, notes: string, sets: number, reps: string): boolean => {
+    if (!customEditor || customEditor.clientId !== client.id || customEditor.date !== selectedDate) return false;
+    const latest = latestClientRef.current;
+    const existing = workoutOn(latest, selectedDate);
+    if (existing?.id !== customEditor.workoutId) return false;
+    const fresh = customWorkoutBlock(name);
+    if (customEditor.blockId) {
+      const current = existing?.blocks.find(b => b.id === customEditor.blockId);
+      if (!existing || !current || !canReplaceMovement(existing, current)) return false;
+      const replacement: WorkoutBlock = {
+        ...fresh, id: current.id, supersetWithPrevious: current.supersetWithPrevious,
+        sets, reps, notes, loadKg: current.loadKg, restSec: current.restSec,
+        loggedSets: resizeSets([], sets, current.loadKg || null)
+      };
+      saveWorkout({...existing, blocks: existing.blocks.map(b => b.id === current.id ? replacement : b)});
+    } else {
+      const base = existing ?? blankWorkout(selectedDate);
+      saveWorkout({...base, blocks: [...base.blocks, {...fresh, sets, reps, notes, loggedSets: resizeSets([], sets, null)}]});
+    }
+    setCustomEditor(null);
+    flash('Custom movement saved in this workout only');
+    return true;
   };
 
   const moveBlock = (index: number, dir: -1 | 1) => {
@@ -644,6 +724,14 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                         className="w-full text-base sm:text-xs text-gray-700 bg-gray-50 border border-gray-100 rounded-lg px-3 py-2 focus:outline-none focus:border-gray-300"
                       />
 
+                      {canReplaceMovement(workout, b) && (
+                        <button type="button" aria-label={`Edit or replace ${b.name} in this workout`} onClick={() => setCustomEditor({clientId:client.id,date:selectedDate,workoutId:workout.id,blockId:b.id})}
+                          className="mt-2 min-h-[44px] rounded-lg px-2 text-xs font-semibold text-gray-700 hover:bg-gray-100">Edit / replace in this workout</button>
+                      )}
+                      {customEditor?.clientId === client.id && customEditor.date === selectedDate && customEditor.workoutId === workout.id && customEditor.blockId === b.id && (
+                        <CustomExerciseForm key={b.id} block={b} onSave={saveCustomEditor} onCancel={() => setCustomEditor(null)} />
+                      )}
+
                       {/* Client results */}
                       {(done.length > 0 || b.pain || b.clientNote) && (
                         <div className="mt-2.5 text-xs text-[#111827] bg-[#F9FAFB] rounded-lg px-3 py-2">
@@ -723,6 +811,13 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
             </span>
           </div>
 
+          <button type="button" onClick={() => setCustomEditor({clientId:client.id,date:selectedDate,workoutId:workout?.id})}
+            className="mb-3 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#FFC809] px-3 text-sm font-semibold text-[#111827]">
+            <Plus className="w-4 h-4" /> Custom Exercise
+          </button>
+          {customEditor?.clientId === client.id && customEditor.date === selectedDate && !customEditor.blockId && (
+            <CustomExerciseForm key={`${client.id}:${selectedDate}`} onSave={saveCustomEditor} onCancel={() => setCustomEditor(null)} />
+          )}
           <div className="relative mb-3">
             <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input

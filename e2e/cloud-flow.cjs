@@ -380,6 +380,29 @@ const today = iso(new Date());
   await R.getByRole('heading', { name: 'Romanian Deadlift' }).waitFor({ timeout: 8000 }).catch(() => {});
   ok(await R.getByRole('heading', { name: 'Romanian Deadlift' }).isVisible(), 'coach change appears live on the client’s phone');
 
+  // Workout-only custom prescription, optional video, and isolated replacement.
+  const libraryBeforeCustom = JSON.stringify(mock.db.exercises);
+  await C.getByRole('button', {name:'Custom Exercise',exact:true}).click();
+  await C.getByLabel('Custom exercise name', {exact:true}).fill('QA no-video balance drill');
+  await C.getByLabel('Custom exercise instructions', {exact:true}).fill('Hold steady and breathe slowly.');
+  await C.getByLabel('Custom exercise sets', {exact:true}).fill('2');
+  await C.getByLabel('Custom exercise reps or duration', {exact:true}).fill('30s');
+  await C.getByRole('button', {name:'Add custom exercise',exact:true}).click();
+  await C.getByText('All changes saved', {exact:true}).waitFor();
+  await R.getByRole('heading', {name:'QA no-video balance drill',exact:true}).waitFor();
+  const customRow = mock.db.workouts.find(x => x.id===w.id).data.blocks.find(b=>b.name==='QA no-video balance drill');
+  ok(customRow?.exerciseId.startsWith('manual:') && customRow.sets===2 && customRow.reps==='30s' && customRow.notes==='Hold steady and breathe slowly.', 'custom exercise prescription and instructions saved without a library entry');
+  ok(await R.getByText('Hold steady and breathe slowly.', {exact:true}).isVisible() && await R.getByText('2 × 30s', {exact:false}).isVisible(), 'client sees custom exercise instructions and duration');
+  await C.getByRole('button', {name:'Edit or replace QA no-video balance drill in this workout',exact:true}).click();
+  await C.getByLabel('Custom exercise name', {exact:true}).fill('QA replacement balance drill');
+  await C.getByRole('button', {name:'Save replacement',exact:true}).click();
+  await C.getByText('All changes saved', {exact:true}).waitFor();
+  await R.getByRole('heading', {name:'QA replacement balance drill',exact:true}).waitFor();
+  ok(mock.db.workouts.find(x=>x.id===w.id).data.blocks.find(b=>b.id===customRow.id)?.name==='QA replacement balance drill' && JSON.stringify(mock.db.exercises)===libraryBeforeCustom, 'workout-only replacement leaves the shared library untouched');
+  await R.reload();
+  await R.getByRole('heading', {name:'QA replacement balance drill',exact:true}).waitFor();
+  ok(await R.getByText('Hold steady and breathe slowly.', {exact:true}).isVisible(), 'custom exercise survives client reload');
+
   // client logs and finishes
   const postsBefore = mock.log.filter((l) => l.startsWith('POST /rest/v1/workouts')).length;
   await R.locator('[aria-label="Complete set 1"]').first().click();
