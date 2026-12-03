@@ -3,7 +3,7 @@
 // Skips: no account yet, workout already done, reminders turned off for the client,
 // and duplicate rows/runs for the same client on the same date.
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
-import { APP_URL, sendEmail } from '../_shared/email.ts';
+import { APP_URL, EMAIL_BRAND, sendEmail } from '../_shared/email.ts';
 import { handleDailyReminders } from './handler.ts';
 import { readReminderRows } from './read-rows.ts';
 
@@ -14,6 +14,7 @@ Deno.serve(async (req) => {
 
   return handleDailyReminders(req, {
     appUrl: APP_URL,
+    brand: EMAIL_BRAND,
     coachTimezone: Deno.env.get('COACH_TIMEZONE'),
     remindersEnabled: Deno.env.get('DAILY_REMINDERS_ENABLED'),
     sendEmail,

@@ -1,0 +1,33 @@
+name: White-label browser isolation
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/tenant-isolation.yml'
+      - 'e2e/tenant-isolation.cjs'
+      - 'e2e/mock-supabase.cjs'
+      - 'scripts/tenants/**'
+      - 'src/**'
+      - 'vite.config.ts'
+      - 'index.html'
+
+permissions:
+  contents: read
+
+jobs:
+  two-business-browser:
+    if: github.event.pull_request.head.ref == 'feat/white-label-foundation' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - run: npx playwright install --with-deps chromium
+      - name: Two real browser builds and isolated synthetic backends (no live credentials)
+        run: node e2e/tenant-isolation.cjs

@@ -1,5 +1,16 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
+declare const __PF_STAGING_ORIGIN__: string;
+
+// Reject a candidate copied to another origin BEFORE Supabase initializes.
+if (__PF_STAGING_ORIGIN__ && (typeof window === 'undefined' || window.location.origin !== __PF_STAGING_ORIGIN__)) {
+  if (typeof document !== 'undefined') {
+    const root = document.getElementById('root');
+    if (root) root.textContent = 'Staging build blocked: wrong application origin.';
+  }
+  throw new Error('Staging build blocked: wrong application origin.');
+}
+
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 

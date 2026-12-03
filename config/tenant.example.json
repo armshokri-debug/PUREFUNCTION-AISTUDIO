@@ -1,0 +1,8 @@
+{
+  "tenantId": "demo-gym",
+  "brandName": "Demo Gym",
+  "appOrigin": "https://app.demo.example",
+  "backendOrigin": "https://api.demo.example",
+  "supportEmail": "support@demo.example",
+  "ownerApprovalRef": "EXAMPLE-NOT-A-REAL-APPROVAL"
+}

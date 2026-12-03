@@ -9,8 +9,10 @@ createRoot(document.getElementById('root')!).render(
   </SessionProvider>
 );
 
-// Offline shell + installability. Production only, so development never serves stale files.
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
+declare const __PF_PREVIEW_BRAND__: string;
+
+// Offline shell + installability. Never install an unfinished brand preview.
+if (!__PF_PREVIEW_BRAND__ && 'serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {
       /* not available (private mode, http): the app works without it */

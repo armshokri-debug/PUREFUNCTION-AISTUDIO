@@ -1,0 +1,34 @@
+name: White-label portable server package
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/tenant-package.yml'
+      - 'scripts/tenants/**'
+      - 'src/**'
+      - 'public/**'
+      - 'vite.config.ts'
+      - 'index.html'
+permissions:
+  contents: read
+jobs:
+  portable-package:
+    if: github.event.pull_request.head.ref == 'feat/white-label-foundation' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - name: Install nginx for loopback-only rehearsal
+        run: |
+          if ! command -v nginx >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends nginx
+          fi
+      - name: Build two portable packages and serve on real local nginx
+        run: node scripts/tenants/verify-nginx-install.mjs

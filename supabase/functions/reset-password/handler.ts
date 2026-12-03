@@ -29,6 +29,7 @@ function recoveryAppUrl(configured: string, origin: string | null): string {
 
 export interface ResetPasswordDeps {
   appUrl: string;
+  brand?: string;
   generateRecoveryLink: (email: string) => Promise<{ hashedToken?: string; error?: unknown }>;
   sendEmail: (to: string, subject: string, html: string, options?: SendEmailOptions) => Promise<SendResult>;
   cooldown?: CooldownTracker;
@@ -76,14 +77,14 @@ export async function handleResetPassword(req: Request, deps: ResetPasswordDeps)
       }
     }
     if (!error && hashedToken) {
-      const link = new URL(recoveryAppUrl(deps.appUrl, req.headers.get('Origin')));
+      const link = new URL(deps.brand ? deps.appUrl : recoveryAppUrl(deps.appUrl, req.headers.get('Origin')));
       link.searchParams.set('reset', hashedToken);
       // Distinguish each request in mail clients that group identical subjects
       // or hide repeated message content. No token or account data in the subject.
       const requestedAt = new Date(now).toISOString();
       const r = await deps.sendEmail(
         recipient,
-        `Reset your Pure Function password — ${requestedAt}`,
+        `Reset your ${deps.brand ?? 'Pure Function'} password — ${requestedAt}`,
         layout(
           'Reset your password',
           [
@@ -91,7 +92,7 @@ export async function handleResetPassword(req: Request, deps: ResetPasswordDeps)
             'Tap the button to choose a new password. The link works once and expires in 1 hour.',
             'If you didn’t ask for this, ignore this email.'
           ],
-          { text: 'Choose a new password', url: link.toString() }
+          { text: 'Choose a new password', url: link.toString() }, deps.brand
         )
       );
       if (!r.ok) {
