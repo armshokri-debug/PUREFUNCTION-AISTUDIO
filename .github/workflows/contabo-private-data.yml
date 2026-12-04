@@ -1,0 +1,60 @@
+name: Contabo private data snapshot
+on:
+  push:
+    branches: [ops/pf-schema-export-20261204]
+    paths: ['.github/workflows/contabo-private-data.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pf-contabo-private-data
+  cancel-in-progress: false
+jobs:
+  transfer:
+    if: github.repository == 'armshokri-debug/PUREFUNCTION-AISTUDIO' && github.ref == 'refs/heads/ops/pf-schema-export-20261204'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Prepare tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends age
+          docker pull postgres:17.6-bookworm
+      - name: Export selected tables read only and deliver encrypted snapshot
+        shell: bash
+        env:
+          SOURCE_URL: ${{ secrets.SUPABASE_DB_URL }}
+          INTAKE_KEY: ${{ secrets.PF_CONTABO_MIGRATION_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp=$(mktemp -d "$RUNNER_TEMP/pf-private-XXXXXXXX")
+          trap 'rm -rf -- "$tmp"' EXIT
+          cd "$tmp"
+          test -n "$INTAKE_KEY" || { echo 'STOP: missing intake secret'; exit 1; }
+          printf '%s\n' "$INTAKE_KEY" > receiver
+          unset INTAKE_KEY
+          ssh-keygen -y -P '' -f receiver >/dev/null 2>&1 || { echo 'STOP: invalid intake key'; exit 1; }
+          printf '%s\n' '66.94.122.150 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINnh1yjuoN4MHxY6GVNUzLzuf+eGZcgWKoQX7MIHv7RD' > known_hosts
+          export PGDATABASE=$(node -e 'try {const u=new URL(process.env.SOURCE_URL); const ref="rugwzvztweiffprkxfdc"; const pool=u.hostname.endsWith(".pooler.supabase.com") && u.username==="postgres."+ref; const direct=u.hostname==="db."+ref+".supabase.co" && u.username==="postgres"; if(!["postgresql:","postgres:"].includes(u.protocol)||!(pool||direct)||u.port!=="5432"||u.pathname!=="/postgres"||!u.password) throw 0; u.search=""; u.searchParams.set("sslmode","verify-full"); u.searchParams.set("sslrootcert","system"); u.searchParams.set("connect_timeout","20"); process.stdout.write(u.toString());} catch {console.error("STOP: invalid source connection configuration");process.exit(1);}')
+          unset SOURCE_URL
+          test -n "$PGDATABASE"
+          export PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=120000'
+          if ! docker run --rm --network host --env PGDATABASE --env PGOPTIONS --entrypoint pg_dump postgres:17.6-bookworm --data-only --format=custom --no-owner --no-privileges --strict-names -t 'public.*' -t 'private.*' -t auth.users -t auth.identities -t storage.objects -t storage.buckets > source.dump 2> dump.log; then
+            if grep -qi 'certificate\|SSL' dump.log; then echo 'STOP: verified source TLS failed'; elif grep -qi 'password authentication failed' dump.log; then echo 'STOP: source credential rejected'; else echo 'STOP: selected table export failed'; fi
+            exit 1
+          fi
+          unset PGDATABASE PGOPTIONS
+          test -s source.dump
+          if ! docker run --rm -i --entrypoint pg_restore postgres:17.6-bookworm --list < source.dump > source.toc 2> restore.log; then echo 'STOP: invalid archive'; exit 1; fi
+          for name in 'auth users' 'auth identities' 'public clients' 'public workouts' 'private settings' 'storage objects' 'storage buckets'; do
+            grep -F "TABLE DATA $name " source.toc >/dev/null || { echo 'STOP: mandatory data table absent'; exit 1; }
+          done
+          sha256sum source.dump source.toc > SHA256SUMS
+          tar -cf - source.dump source.toc SHA256SUMS | age -r age1rk0hlre34f2c7kdj9ecnjcuzzkdpddehku240yq496msakq3py4q5ngxn7 -o source.tar.age
+          rm -f source.dump source.toc SHA256SUMS
+          test -s source.tar.age
+          echo 'PASS: selected data snapshot encrypted locally; no artifact upload'
+          ssh -4 -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$tmp/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=6 -i "$tmp/receiver" armin@66.94.122.150 pf-migrate-v1 < source.tar.age
+          echo 'PASS: encrypted snapshot delivered to restricted Contabo intake; no database import'
