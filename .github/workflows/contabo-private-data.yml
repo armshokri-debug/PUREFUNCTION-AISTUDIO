@@ -79,13 +79,35 @@ jobs:
             else echo 'STOP: unclassified database failure (private log not published)'
             fi
           }
-          if ! docker run --rm --network host --env PF_DB_URI --env PGOPTIONS -v "$tmp/ca.pem:/pf-ca.pem:ro" --entrypoint sh postgres:17.6-bookworm -c 'exec psql --dbname="$PF_DB_URI" -XAt -v ON_ERROR_STOP=1 -c "SHOW transaction_read_only"' > preflight.out 2> preflight.log; then
+          # Poolers may ignore startup defaults. Assert the server-side transaction mode.
+          if ! docker run --rm --network host --env PF_DB_URI --env PGOPTIONS -v "$tmp/ca.pem:/pf-ca.pem:ro" --entrypoint sh postgres:17.6-bookworm -c 'exec psql --dbname="$PF_DB_URI" -XqAt -v ON_ERROR_STOP=1 -c "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" -c "SET LOCAL statement_timeout = 120000" -c "SHOW transaction_read_only" -c "ROLLBACK"' > preflight.out 2> preflight.log; then
             diagnose preflight.log
             exit 1
           fi
           test "$(cat preflight.out)" = on || { echo 'STOP: source not read-only'; exit 1; }
-          echo 'PASS: source TLS hostname verified and connection read-only'
-          if ! docker run --rm --network host --env PF_DB_URI --env PGOPTIONS -v "$tmp/ca.pem:/pf-ca.pem:ro" --entrypoint sh postgres:17.6-bookworm -c 'exec pg_dump --dbname="$PF_DB_URI" "$@"' pg_dump --data-only --format=custom --no-owner --no-privileges --strict-names -t 'public.*' -t 'private.*' -t auth.users -t auth.identities -t storage.objects -t storage.buckets > source.dump 2> dump.log; then
+          echo 'PASS: source TLS hostname verified and explicit transaction is read-only'
+          receiver_ssh=(ssh -4 -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$tmp/known_hosts" -o GlobalKnownHostsFile=/dev/null
+            -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=6
+            -i "$tmp/receiver" armin@66.94.122.150 pf-migrate-v1)
+          # An empty stream exercises the same forced command without publishing a snapshot.
+          probe_rc=0
+          "${receiver_ssh[@]}" </dev/null > intake.out 2> intake.log || probe_rc=$?
+          if [[ "$probe_rc" == 1 ]] && grep -Fxq 'STOP: intake already completed' intake.out; then
+            echo 'STOP: restricted intake already contains a snapshot; preserve and verify it on Contabo'
+            exit 1
+          fi
+          if [[ "$probe_rc" != 1 ]] || ! grep -Fxq 'STOP: invalid intake size' intake.out; then
+            if grep -Fq 'Permission denied (publickey)' intake.log; then
+              echo 'STOP: restricted intake key rejected or expired'
+            else
+              echo 'STOP: restricted intake did not pass the empty-upload probe'
+            fi
+            exit 1
+          fi
+          echo 'PASS: pinned, restricted intake is reachable and empty'
+          # pg_dump 17 starts its own REPEATABLE READ, READ ONLY transaction before reading data.
+          if ! docker run --rm --network host --env PF_DB_URI --env PGOPTIONS -v "$tmp/ca.pem:/pf-ca.pem:ro" --entrypoint sh postgres:17.6-bookworm -c 'exec pg_dump --dbname="$PF_DB_URI" "$@"' pg_dump --data-only --format=custom --no-owner --no-privileges --strict-names --exclude-table='public.messages' -t 'public.*' -t 'private.*' -t auth.users -t auth.identities -t storage.objects -t storage.buckets > source.dump 2> dump.log; then
             diagnose dump.log
             exit 1
           fi
@@ -100,5 +122,5 @@ jobs:
           rm -f source.dump source.toc SHA256SUMS
           test -s source.tar.age
           echo 'PASS: selected data snapshot encrypted locally; no artifact upload'
-          ssh -4 -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$tmp/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=6 -i "$tmp/receiver" armin@66.94.122.150 pf-migrate-v1 < source.tar.age
+          "${receiver_ssh[@]}" < source.tar.age
           echo 'PASS: encrypted snapshot delivered to restricted Contabo intake; no database import'
