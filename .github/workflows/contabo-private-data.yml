@@ -37,15 +37,17 @@ jobs:
           unset INTAKE_KEY
           ssh-keygen -y -P '' -f receiver >/dev/null 2>&1 || { echo 'STOP: invalid intake key'; exit 1; }
           printf '%s\n' '66.94.122.150 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINnh1yjuoN4MHxY6GVNUzLzuf+eGZcgWKoQX7MIHv7RD' > known_hosts
-          export PGDATABASE=$(node -e 'try {const u=new URL(process.env.SOURCE_URL); const ref="rugwzvztweiffprkxfdc"; const pool=u.hostname.endsWith(".pooler.supabase.com") && u.username==="postgres."+ref; const direct=u.hostname==="db."+ref+".supabase.co" && u.username==="postgres"; if(!["postgresql:","postgres:"].includes(u.protocol)||!(pool||direct)||u.port!=="5432"||u.pathname!=="/postgres"||!u.password) throw 0; u.search=""; u.searchParams.set("sslmode","verify-full"); u.searchParams.set("sslrootcert","system"); u.searchParams.set("connect_timeout","20"); process.stdout.write(u.toString());} catch {console.error("STOP: invalid source connection configuration");process.exit(1);}')
+          export PF_DB_URI=$(node -e 'try {const u=new URL(process.env.SOURCE_URL); const ref="rugwzvztweiffprkxfdc"; const pool=u.hostname.endsWith(".pooler.supabase.com") && u.username==="postgres."+ref; const direct=u.hostname==="db."+ref+".supabase.co" && u.username==="postgres"; if(!["postgresql:","postgres:"].includes(u.protocol)||!(pool||direct)||u.port!=="5432"||u.pathname!=="/postgres"||!u.password) throw 0; u.search=""; u.searchParams.set("sslmode","verify-full"); u.searchParams.set("sslrootcert","/pf-ca.pem"); u.searchParams.set("connect_timeout","20"); process.stdout.write(u.toString());} catch {console.error("STOP: invalid source connection configuration");process.exit(1);}')
           unset SOURCE_URL
-          test -n "$PGDATABASE"
+          test -n "$PF_DB_URI"
+          curl --proto "=https" --tlsv1.2 --fail --silent --show-error --location --max-time 30 https://supabase.com/prod-ca-2021.crt -o ca.pem
+          test "$(openssl x509 -in ca.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d : | tr A-F a-f)" = 807025ad50d4ed219d2c9c7d299c004f824eb00cf7f65afef607d07b72e6cafa || { echo "STOP: source CA fingerprint not verified"; exit 1; }
           export PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=120000'
-          if ! docker run --rm --network host --env PGDATABASE --env PGOPTIONS --entrypoint pg_dump postgres:17.6-bookworm --data-only --format=custom --no-owner --no-privileges --strict-names -t 'public.*' -t 'private.*' -t auth.users -t auth.identities -t storage.objects -t storage.buckets > source.dump 2> dump.log; then
-            if grep -qi 'certificate\|SSL' dump.log; then echo 'STOP: verified source TLS failed'; elif grep -qi 'password authentication failed' dump.log; then echo 'STOP: source credential rejected'; else echo 'STOP: selected table export failed'; fi
+          if ! docker run --rm --network host --env PF_DB_URI --env PGOPTIONS -v "$tmp/ca.pem:/pf-ca.pem:ro" --entrypoint sh postgres:17.6-bookworm -c 'exec pg_dump --dbname="$PF_DB_URI" "$@"' pg_dump --data-only --format=custom --no-owner --no-privileges --strict-names -t 'public.*' -t 'private.*' -t auth.users -t auth.identities -t storage.objects -t storage.buckets > source.dump 2> dump.log; then
+            if grep -qi 'certificate\|SSL' dump.log; then echo 'STOP: verified source TLS failed'; elif grep -qi 'password authentication failed' dump.log; then echo 'STOP: source credential rejected'; elif grep -qi 'permission denied' dump.log; then echo 'STOP: source permission denied'; elif grep -qi 'server version mismatch' dump.log; then echo 'STOP: pg_dump version mismatch'; elif grep -qi 'connection refused\|could not connect\|timeout\|could not translate host' dump.log; then echo 'STOP: database network connection failed'; elif grep -qi 'row-level security' dump.log; then echo 'STOP: source RLS prevents dump'; else echo 'STOP: unclassified export failure (private log not published)'; fi
             exit 1
           fi
-          unset PGDATABASE PGOPTIONS
+          unset PF_DB_URI PGOPTIONS
           test -s source.dump
           if ! docker run --rm -i --entrypoint pg_restore postgres:17.6-bookworm --list < source.dump > source.toc 2> restore.log; then echo 'STOP: invalid archive'; exit 1; fi
           for name in 'auth users' 'auth identities' 'public clients' 'public workouts' 'private settings' 'storage objects' 'storage buckets'; do
