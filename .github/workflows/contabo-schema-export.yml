@@ -1,0 +1,62 @@
+name: Contabo schema export (one-time, encrypted)
+on:
+  push:
+    branches: [ops/pf-schema-export-20261204]
+    paths: ['.github/workflows/contabo-schema-export.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pf-contabo-schema-export
+  cancel-in-progress: false
+jobs:
+  export:
+    if: github.repository == 'armshokri-debug/PUREFUNCTION-AISTUDIO' && github.ref == 'refs/heads/ops/pf-schema-export-20261204'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Install pinned CLI and encryption tool
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends age
+          npm install --prefix "$RUNNER_TEMP/pf-cli" --no-audit --no-fund --save-exact supabase@2.122.1
+          "$RUNNER_TEMP/pf-cli/node_modules/.bin/supabase" --version
+          docker info >/dev/null
+      - name: Read-only export and encrypt before upload
+        shell: bash
+        env:
+          SOURCE_URL: ${{ secrets.SUPABASE_DB_URL }}
+          AGE_RECIPIENT: age1xdlyn9a6ql797d225r0njs9fl89mx265yyx54a67es9tc8z5yp5qgnyd0e
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp=$(mktemp -d "$RUNNER_TEMP/pf-schema-XXXXXXXX")
+          trap 'rm -rf -- "$tmp"' EXIT
+          cli="$RUNNER_TEMP/pf-cli/node_modules/.bin/supabase"
+          url=$(node -e 'try { const u=new URL(process.env.SOURCE_URL); const ref="rugwzvztweiffprkxfdc"; const pool=u.hostname.endsWith(".pooler.supabase.com") && u.username==="postgres."+ref; const direct=u.hostname==="db."+ref+".supabase.co" && u.username==="postgres"; if(u.protocol!=="postgresql:" && u.protocol!=="postgres:") throw 0; if(!(pool||direct)||u.port!=="5432"||u.pathname!=="/postgres"||!u.password) throw 0; if(!["verify-full","verify-ca"].includes(u.searchParams.get("sslmode"))) u.searchParams.set("sslmode","require"); process.stdout.write(u.toString()); } catch { console.error("STOP: Missing or invalid Production connection configuration"); process.exit(1); }')
+          unset SOURCE_URL
+          cd "$tmp"
+          dump() {
+            if ! "$cli" db dump --db-url "$url" "$@" > dump.log 2>&1; then
+              if grep -qi 'password authentication failed' dump.log; then echo 'STOP: Saved database credential rejected'; else echo 'STOP: Schema export failed; no plaintext logs published'; fi
+              return 1
+            fi
+          }
+          dump --role-only -f roles.sql
+          dump -f schema.sql
+          unset url
+          test -s roles.sql
+          test -s schema.sql
+          sha256sum roles.sql schema.sql > SHA256SUMS
+          tar -cf - roles.sql schema.sql SHA256SUMS | age -r "$AGE_RECIPIENT" -o "$RUNNER_TEMP/pf-schema-export.tar.age"
+          test -s "$RUNNER_TEMP/pf-schema-export.tar.age"
+          echo 'PASS: schema and roles exported and encrypted; no application rows exported'
+      - name: Upload encrypted bundle only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pf-contabo-schema-encrypted
+          path: ${{ runner.temp }}/pf-schema-export.tar.age
+          if-no-files-found: error
+          retention-days: 1
