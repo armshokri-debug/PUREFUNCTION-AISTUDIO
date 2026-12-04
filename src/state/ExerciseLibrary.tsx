@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { Exercise } from '../types';
-import { EXERCISES_LIBRARY } from '../data/mockData';
+import { EXERCISES_LIBRARY } from '../data/coreExercises';
 import { usePersistentState } from '../lib/storage';
 import { useSession } from '../cloud/Session';
 import { stableStringify, supabase } from '../cloud/supabase';

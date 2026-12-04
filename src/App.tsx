@@ -5,7 +5,8 @@ import { AuthScreen, LoadingScreen, NewPasswordScreen, ResetCompleteScreen, NoAc
 import { refCodeFromUrl } from './cloud/referrals';
 
 // Keep the signed-out route independent of the workout, nutrition and coach workspace graph.
-const LocalApp = lazy(() => import('./WorkspaceApp').then(m => ({ default: m.LocalApp })));
+// Keep seeded demo clients out of the signed-in workspace download.
+const LocalApp = lazy(() => import('./LocalApp'));
 const CloudApp = lazy(() => import('./WorkspaceApp').then(m => ({ default: m.CloudApp })));
 const ReferralLanding = lazy(() => import('./components/ReferralLanding').then(m => ({ default: m.ReferralLanding })));
 
