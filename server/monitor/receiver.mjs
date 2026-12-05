@@ -206,8 +206,9 @@ function readBody(request, limit) {
     request.on('data', (chunk) => {
       size += chunk.length;
       if (size > limit) {
+        // Stop collecting but keep the socket; the handler answers and closes.
+        request.pause();
         finish({ tooLarge: true });
-        request.destroy();
         return;
       }
       chunks.push(chunk);
@@ -266,12 +267,19 @@ export function createMonitorReceiver(options) {
     return current;
   }
 
-  function allow(key, eventCount) {
+  /** One request is counted once, whatever its event volume. */
+  function allowRequest(key) {
     const bucket = bucketFor(key);
     if (bucket.requests + 1 > limits.maxRequestsPerWindow) return false;
-    if (bucket.events + eventCount > limits.maxEventsPerWindow) return false;
     bucket.requests += 1;
-    bucket.events += eventCount;
+    return true;
+  }
+
+  /** The event volume has its own window, so a large batch cannot slip through. */
+  function allowEvents(key, count) {
+    const bucket = bucketFor(key);
+    if (bucket.events + count > limits.maxEventsPerWindow) return false;
+    bucket.events += count;
     return true;
   }
 
@@ -316,15 +324,18 @@ export function createMonitorReceiver(options) {
       send(response, 401, { error: 'unauthorized' });
       return;
     }
-    if (!allow(address, 0)) {
+    if (!allowRequest(address)) {
       counters.rateLimited += 1;
       send(response, 429, { error: 'rate-limited' }, { 'retry-after': '60' });
       return;
     }
     const read = await readBody(request, limits.maxBodyBytes);
     if (read.tooLarge) {
+      // Refuse the rest of an oversized upload, answer, then close the socket.
       counters.rejected += 1;
-      send(response, 413, { error: 'too-large' });
+      request.pause();
+      response.on('finish', () => request.destroy());
+      send(response, 413, { error: 'too-large' }, { connection: 'close' });
       return;
     }
     if (!read.body) {
@@ -346,7 +357,7 @@ export function createMonitorReceiver(options) {
       send(response, 400, { error: validated.reason ?? 'invalid-payload' });
       return;
     }
-    if (!allow(address, validated.events.length)) {
+    if (!allowEvents(address, validated.events.length)) {
       counters.rateLimited += 1;
       send(response, 429, { error: 'rate-limited' }, { 'retry-after': '60' });
       return;
