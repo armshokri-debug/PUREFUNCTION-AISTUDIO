@@ -4,8 +4,13 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  // Short commit stamp carried by error monitoring events; "dev" outside CI.
+  const release = (process.env.GITHUB_SHA ?? '').slice(0, 7) || 'dev';
   return {
     plugins: [react(), tailwindcss()],
+    define: {
+      __PF_BUILD__: JSON.stringify(release)
+    },
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),

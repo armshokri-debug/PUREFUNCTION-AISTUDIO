@@ -18,6 +18,9 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --legacy-peer-deps
+      # A skipped strict flag still compiles, so the settings are checked directly.
+      - run: node scripts/check-strict.cjs --self-test
+      - run: node scripts/check-strict.cjs
       - run: npx playwright install --with-deps chromium
       - run: node --check scripts/backup/isolated-restore-rehearsal.cjs
       - run: npm run lint

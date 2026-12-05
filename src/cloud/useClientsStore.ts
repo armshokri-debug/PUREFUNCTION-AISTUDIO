@@ -7,6 +7,7 @@ import { workoutResults } from './workoutResults';
 import { isVersionConflictCode } from './versionConflict';
 import { syncRetryDelay } from './syncRetry';
 import { readCloudRows } from './readCloudRows';
+import { reportError } from '../lib/monitoring';
 
 export type SyncState = 'saved' | 'saving' | 'error' | 'offline';
 
@@ -132,6 +133,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
         ]);
       } catch (e) {
         if (cancelled) return;
+        reportError(e, 'sync');
         setLoadError(e instanceof Error ? e.message : 'Unable to load complete records. Please reload.');
         setSync('error');
         setLoaded(true);
@@ -289,6 +291,8 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
         } while (again.current && mounted.current && !blocked.current);
       } catch (e) {
         failed = true;
+        // A machine code only: never the record, the note or the workout content.
+        reportError(e, isCoach ? 'sync' : 'save');
         conflict = (isVersionConflictCode((e as { code?: string }).code) || ['42501', '23505', '23503'].includes((e as { code?: string }).code ?? ''));
         if (!conflict) retryDelay = syncRetryDelay(e, retryAttempts.current);
         if (conflict) blocked.current = true;
@@ -417,7 +421,10 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
         setRosterRevision(revision => revision + 1);
       }
       return true;
-    } catch { return false; }
+    } catch (error) {
+      reportError(error, 'sync');
+      return false;
+    }
     finally { rosterChecking.current = false; }
   }, [profile?.id, isCoach, loaded, hasPendingChanges]);
 

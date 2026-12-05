@@ -40,6 +40,8 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --legacy-peer-deps
+      - run: node scripts/check-strict.cjs --self-test
+      - run: node scripts/check-strict.cjs
       - run: npm run lint
       - run: npm test
       - run: npx playwright install --with-deps chromium

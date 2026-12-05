@@ -4,6 +4,7 @@ import { isCloud, supabase, supabaseUrl } from './supabase';
 import { clearPendingRecovery, hasPendingRecovery, markPendingRecovery } from './recoveryGate';
 import { clearPendingInvite, hasPendingInvite, markPendingInvite, getPendingCoachInvite, markPendingCoachInvite, type PendingCoachInvite } from './inviteGate';
 import { signInWithGoogleEmailFallback } from '../../supabase/functions/_shared/google-email-alias';
+import { reportAuthFailure, reportError, reportFailure, reportHttpFailure } from '../lib/monitoring';
 
 export interface Profile {
   id: string;
@@ -108,6 +109,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       .maybeSingle();
     if (request !== profileRequest.current || resetPending.current || resetCompleted.current) return null;
     if (error || !data || !['coach', 'client'].includes(data.role)) {
+      reportFailure({ category: 'auth', code: error ? error.code : 'profile-missing', kind: 'AuthError' });
       setProfile(null);
       setStatus('no-access');
       return null;
@@ -128,6 +130,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const { data: ready, error: gateError } = await supabase.rpc('pf_my_password_ready');
       if (request !== profileRequest.current || resetPending.current || invitePending.current || resetCompleted.current) return null;
       if (gateError) {
+        reportFailure({ category: 'auth', code: gateError.code, kind: 'AuthError' });
         setProfile(null);
         setStatus('no-access');
         return 'Could not check account activation. Please try again.';
@@ -346,7 +349,10 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const { data, error } = await signInWithGoogleEmailFallback(email, (address) =>
         authClient.auth.signInWithPassword({ email: address, password })
       );
-      if (error) return friendlyAuthError(error.message);
+      if (error) {
+        reportAuthFailure(error.message);
+        return friendlyAuthError(error.message);
+      }
       resetPending.current = false;
       resetCompleted.current = false;
       clearPendingRecovery();
@@ -361,7 +367,10 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         window.history.replaceState(null, '', url.toString());
       }
       return await loadProfile(data.session, portal);
-    } catch { return 'No connection. Check your internet and try again.'; }
+    } catch (error) {
+      reportError(error, 'auth');
+      return 'No connection. Check your internet and try again.';
+    }
     finally { loginPending.current = false; }
   };
 
@@ -382,9 +391,13 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         msg?: string;
         verificationRequired?: boolean;
       };
-      if (!res.ok) return (body.error || body.message || body.msg || '').trim() || 'Could not create the account. Try again.';
+      if (!res.ok) {
+        reportHttpFailure('auth', res.status, 'AuthError');
+        return (body.error || body.message || body.msg || '').trim() || 'Could not create the account. Try again.';
+      }
       if (body.verificationRequired) return null;
-    } catch {
+    } catch (error) {
+      reportError(error, 'auth');
       return 'No connection. Check your internet and try again.';
     }
     return signIn(cleanEmail, password, portal);
@@ -400,8 +413,13 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         body: JSON.stringify({ action: 'resend', email: cleanEmail })
       });
       const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string; msg?: string };
-      return res.ok ? null : (body.error || body.message || body.msg || '').trim() || 'Could not request verification. Try again.';
-    } catch { return 'No connection. Check your internet and try again.'; }
+      if (res.ok) return null;
+      reportHttpFailure('auth', res.status, 'AuthError');
+      return (body.error || body.message || body.msg || '').trim() || 'Could not request verification. Try again.';
+    } catch (error) {
+      reportError(error, 'auth');
+      return 'No connection. Check your internet and try again.';
+    }
   };
 
   const forgotPassword = async (email: string) => {
@@ -415,8 +433,11 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         body: JSON.stringify({ email: cleanEmail })
       });
       const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string; msg?: string };
-      return res.ok ? null : (body.error || body.message || body.msg || '').trim() || 'Could not send the email. Try again.';
-    } catch {
+      if (res.ok) return null;
+      reportHttpFailure('auth', res.status, 'AuthError');
+      return (body.error || body.message || body.msg || '').trim() || 'Could not send the email. Try again.';
+    } catch (error) {
+      reportError(error, 'auth');
       return 'No connection. Check your internet and try again.';
     }
   };
@@ -449,7 +470,8 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       clearPendingInvite();
       setNotice(null);
       return await loadProfile(after.data.session, coach ? 'coach' : 'client');
-    } catch {
+    } catch (error) {
+      reportError(error, 'auth');
       return 'Could not complete your invitation. Check your connection and try again.';
     }
   };
@@ -476,7 +498,8 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         : null);
       setStatus('reset-complete');
       return null;
-    } catch {
+    } catch (error) {
+      reportError(error, 'auth');
       return 'Could not save the password. Check your connection and try again.';
     }
   };
