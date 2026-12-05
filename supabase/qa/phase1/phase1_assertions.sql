@@ -104,8 +104,16 @@ begin
   then raise exception 'insert is not audited'; end if;
   if not exists (select 1 from private.audit_events where subject='workouts' and action='update' and client_id='client-a')
   then raise exception 'update is not audited'; end if;
-  if exists (select 1 from private.audit_events where subject='workouts' and changed_fields && array['data'])
-  then raise exception 'audit recorded a value instead of a field name'; end if;
+  if exists (select 1 from private.audit_events
+             where changed_fields && array['planned','completed','Synthetic','Synthetic A']::text[])
+  then raise exception 'audit recorded a document value instead of a field name'; end if;
+  -- Every recorded change is a column name of the audited table.
+  if exists (select 1 from private.audit_events a, unnest(a.changed_fields) f
+             where f <> 'created' and f <> 'deleted'
+               and not exists (select 1 from information_schema.columns c
+                               where c.table_schema='public' and c.table_name=a.subject
+                                 and c.column_name=f))
+  then raise exception 'audit recorded something that is not a column name'; end if;
   if exists (select 1 from private.audit_events where actor_id is null)
   then raise exception 'an audit row has no actor'; end if;
 end $audit$;
