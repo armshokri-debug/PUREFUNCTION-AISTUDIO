@@ -408,6 +408,8 @@ const today = iso(new Date());
   const beforeCoach = JSON.parse(JSON.stringify(mock.db.workouts.find(x => x.id === w.id).data));
   await C.getByRole('combobox', {name:'Workout status'}).selectOption('planned');
   await C.getByText('All changes saved', {exact:true}).waitFor();
+  const resultRpcCount = mock.log.filter(l => l.startsWith('POST /rest/v1/rpc/save_workout_results_secure')).length;
+  mock.deliveryOnlyWorkoutIds.add(w.id);
   await C.getByRole('button', {name:'Log workout results',exact:true}).click();
   await C.getByRole('button', {name:'Complete set 2',exact:true}).first().click();
   const coachSet = C.getByRole('spinbutton', {name:'Set 2 reps',exact:true}).first();
@@ -415,6 +417,9 @@ const today = iso(new Date());
   await C.getByRole('button', {name:'Mark workout complete',exact:true}).click();
   await C.getByRole('button', {name:/^Finish workout \(/}).click();
   await C.getByText('All changes saved', {exact:true}).waitFor();
+  mock.deliveryOnlyWorkoutIds.delete(w.id);
+  ok(mock.log.filter(l => l.startsWith('POST /rest/v1/rpc/save_workout_results_secure')).length === resultRpcCount + 1,
+    'delivering coach uses secure results RPC when direct workout update returns no rows');
   const coachSaved = mock.db.workouts.find(x => x.id === w.id).data;
   ok(coachSaved.status === 'completed' && !!coachSaved.completedAt && coachSaved.blocks[0].loggedSets[1].reps === 9 && coachSaved.blocks[0].loggedSets[1].completed, 'coach can log actual set results and mark workout complete');
   ok(coachSaved.blocks[0].sets === beforeCoach.blocks[0].sets && coachSaved.blocks[0].reps === beforeCoach.blocks[0].reps && coachSaved.sessionRpe === 7 && coachSaved.clientFeedback === 'Felt strong', 'coach logging preserves prescription and existing session feedback');
