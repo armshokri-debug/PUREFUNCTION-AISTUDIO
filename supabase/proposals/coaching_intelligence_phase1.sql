@@ -330,7 +330,8 @@ BEGIN
     -- The original author is immutable; only the update actor moves.
     NEW.author_id := OLD.author_id;
     NEW.updated_by := actor;
-    IF NEW.status = 'completed' AND OLD.status IS DISTINCT FROM 'completed' THEN
+    -- The session status lives inside the JSONB document, not in a column.
+    IF (NEW.data ->> 'status') = 'completed' AND (OLD.data ->> 'status') IS DISTINCT FROM 'completed' THEN
       NEW.delivered_by := actor;
     ELSE
       NEW.delivered_by := OLD.delivered_by;
