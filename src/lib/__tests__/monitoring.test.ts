@@ -125,6 +125,9 @@ describe('closed code allowlist', () => {
     expect(monitorCodeFromHttp(0)).toBe('network');
     expect(monitorCodeFromHttp('0')).toBe('network');
     expect(monitorCodeFromHttp(-1)).toBe('unknown');
+    expect(monitorCodeFromHttp(null)).toBe('unknown');
+    expect(monitorCodeFromHttp(false)).toBe('unknown');
+    expect(monitorCodeFromHttp('')).toBe('unknown');
     reportHttpFailure('auth', 0);
     const snapshot = monitorSnapshot();
     expect(snapshot).toHaveLength(1);
@@ -438,7 +441,7 @@ describe('receiver failures never become a retry storm', () => {
       expect(monitorDeliveryState()).toMatchObject({ pending: 1, inFlight: true });
       expect(monitorDeliveryState().skipped).toBeGreaterThan(0);
 
-      await vi.advanceTimersByTimeAsync(DELIVERY_TIMEOUT_MS);
+      await vi.advanceTimersByTimeAsync(DELIVERY_TIMEOUT_MS - DELIVERY_INTERVAL_MS);
       expect(monitorDeliveryState()).toMatchObject({
         attempted: 1,
         failed: 1,
@@ -533,7 +536,7 @@ describe('account isolation', () => {
       pending.resolve?.(new Response(null, { status: 204 }));
       await Promise.resolve();
       await Promise.resolve();
-      expect(monitorDeliveryState()).toMatchObject({ delivered: 0, failed: 0, inFlight: false });
+      expect(monitorDeliveryState()).toMatchObject({ delivered: 0, failed: 1, inFlight: false });
     } finally {
       globalThis.fetch = original;
     }
@@ -683,5 +686,33 @@ describe('stress', () => {
     expect(typeof dispose).toBe('function');
     expect(() => dispose()).not.toThrow();
     expect(installGlobalErrorMonitoring()).toBeTypeOf('function');
+  });
+});
+
+describe('page-wide transport budget', () => {
+  it('cannot reset the interval or rolling minute cap by changing accounts', async () => {
+    const { deliveries } = collect();
+    for (let i = 0; i < 30; i++) {
+      reportFailure({ category: 'sync', code: '42501' });
+      flushMonitorEvents();
+      startMonitorSession();
+    }
+    expect(deliveries).toHaveLength(1);
+    for (let i = 1; i < 30; i++) {
+      await advance();
+      reportFailure({ category: 'sync', code: '42501' });
+      flushMonitorEvents();
+      startMonitorSession();
+    }
+    expect(deliveries).toHaveLength(DELIVERY_LIMIT_PER_WINDOW);
+    await vi.advanceTimersByTimeAsync(60_000);
+    reportFailure({ category: 'sync', code: '42501' });
+    flushMonitorEvents();
+    expect(deliveries).toHaveLength(DELIVERY_LIMIT_PER_WINDOW + 1);
+  });
+  it('rejects credentials and query strings in endpoint configuration', () => {
+    expect(enableEndpointSink('https://user:pass@example.test/events')).toBe(false);
+    expect(enableEndpointSink('https://example.test/events?token=secret')).toBe(false);
+    expect(enableEndpointSink('https://example.test/events#secret')).toBe(false);
   });
 });

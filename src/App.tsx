@@ -1,9 +1,9 @@
-import React, { lazy, Suspense, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useState } from 'react';
 import { useSession } from './cloud/Session';
 import { isCoachSignup } from '../supabase/functions/_shared/app-url';
 import { AuthScreen, LoadingScreen, NewPasswordScreen, ResetCompleteScreen, NoAccessScreen, AcceptInvitationScreen, CoachInviteSessionScreen } from './cloud/AuthScreen';
 import { refCodeFromUrl } from './cloud/referrals';
-import { reportError, setMonitorContext, startMonitorSession } from './lib/monitoring';
+import { reportError } from './lib/monitoring';
 
 // Keep the signed-out route independent of the workout, nutrition and coach workspace graph.
 const LocalApp = lazy(() => import('./LocalApp'));
@@ -27,10 +27,6 @@ export default function App() {
 function EntryRoute() {
   const { status, profile } = useSession();
   const [coachSignup, setCoachSignup] = useState(() => isCoachSignup(window.location.search));
-  // Which workspace the next failure belongs to; never which person it is.
-  useEffect(() => { setMonitorContext({ role: profile?.role ?? 'unknown' }); }, [profile?.role]);
-  // An account change ends the monitoring session, including a same-role switch.
-  useEffect(() => { startMonitorSession(); }, [profile?.id]);
   const continueSession = () => {
     const url = new URL(window.location.href);
     url.searchParams.delete('coach');

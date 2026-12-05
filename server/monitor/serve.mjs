@@ -12,6 +12,7 @@ const ingestToken = process.env.MONITOR_INGEST_TOKEN ?? '';
 try {
   const receiver = createMonitorReceiver({
     adminToken,
+    allowedOrigins: (process.env.MONITOR_ALLOWED_ORIGINS ?? '').split(',').map((value) => value.trim()).filter(Boolean),
     ...(ingestToken ? { ingestToken } : {})
   });
   const listening = await receiver.listen(Number.isInteger(port) ? port : 8099, host);

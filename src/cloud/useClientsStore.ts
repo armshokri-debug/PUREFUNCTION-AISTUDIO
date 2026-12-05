@@ -7,7 +7,7 @@ import { workoutResults } from './workoutResults';
 import { isVersionConflictCode } from './versionConflict';
 import { syncRetryDelay } from './syncRetry';
 import { readCloudRows } from './readCloudRows';
-import { reportError } from '../lib/monitoring';
+import { monitorSessionGeneration, reportError } from '../lib/monitoring';
 
 export type SyncState = 'saved' | 'saving' | 'error' | 'offline';
 
@@ -119,6 +119,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
       blocked.current = true;
       let clientRows: ClientRow[];
       let workoutRows: WorkoutRow[];
+      const monitorGeneration = monitorSessionGeneration();
       try {
         const sb = supabase!;
         [clientRows, workoutRows] = await Promise.all([
@@ -133,7 +134,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
         ]);
       } catch (e) {
         if (cancelled) return;
-        reportError(e, 'sync');
+        if (monitorGeneration === monitorSessionGeneration()) reportError(e, 'sync');
         setLoadError(e instanceof Error ? e.message : 'Unable to load complete records. Please reload.');
         setSync('error');
         setLoaded(true);
@@ -195,6 +196,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     // no awaits, so starting it inline would clear the lock before assigning it.
     const run = Promise.resolve().then(async (): Promise<boolean> => {
       setSync('saving');
+      const monitorGeneration = monitorSessionGeneration();
       let failed = false;
       let conflict = false;
       let retryDelay: number | null = null;
@@ -292,7 +294,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
       } catch (e) {
         failed = true;
         // A machine code only: never the record, the note or the workout content.
-        reportError(e, isCoach ? 'sync' : 'save');
+        if (monitorGeneration === monitorSessionGeneration()) reportError(e, isCoach ? 'sync' : 'save');
         conflict = (isVersionConflictCode((e as { code?: string }).code) || ['42501', '23505', '23503'].includes((e as { code?: string }).code ?? ''));
         if (!conflict) retryDelay = syncRetryDelay(e, retryAttempts.current);
         if (conflict) blocked.current = true;
@@ -406,6 +408,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     if (!supabase || !profile || !isCoach || !loaded || blocked.current || rosterChecking.current ||
         inflightFlush.current || timer.current || hasPendingChanges(current.current)) return false;
     rosterChecking.current = true;
+    const monitorGeneration = monitorSessionGeneration();
     try {
       const sb = supabase;
       const rows = await readCloudRows<{id: string}>((after, size, count) => {
@@ -422,7 +425,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
       }
       return true;
     } catch (error) {
-      reportError(error, 'sync');
+      if (monitorGeneration === monitorSessionGeneration()) reportError(error, 'sync');
       return false;
     }
     finally { rosterChecking.current = false; }

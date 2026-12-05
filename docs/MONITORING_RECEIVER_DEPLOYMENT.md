@@ -39,3 +39,9 @@ The app posts with `credentials: 'omit'`, `referrerPolicy: 'no-referrer'` and `k
 - No stack, screen name or request id in an event, which limits diagnosis.
 - The receiver was tested on loopback with synthetic payloads, not on a real host through a real proxy.
 - The app's own transport is still unverified against a real Contabo endpoint.
+
+## Final independent acceptance constraints
+
+- Configure `MONITOR_ALLOWED_ORIGINS` with the exact approved frontend origins (for example `https://app.pure-function.com` or the GitHub Pages origin, without a path). Browser JSON POST preflights are supported only on `/events`; admin responses never enable CORS. Origin validation is not authentication; non-browser clients may forge or omit Origin.
+- Reverse proxy must expose only `/events` (POST/OPTIONS) publicly, reject oversized bodies, impose a global and per-client rate limit, and disable request/response-body and access logging for this path. Keep `/admin/events` reachable only via a private or SSH-tunnel path and the separate bearer token. The receiver deliberately trusts only its socket peer (not arbitrary forwarded IP headers); behind a proxy its default budget is shared, so the proxy's independent limits are essential. Do not configure production until approved.
+- Retention age is based on server receipt time, not browser-supplied event timestamps. A periodic sweep removes expired records even while idle. In-memory data can still disappear on restart. Client delivery limits are rolling and survive account transitions; cancelled in-flight batches are classified as unconfirmed/failed (the receiver may already have accepted them), never retried. No guarantee of lossless telemetry.

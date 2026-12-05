@@ -247,3 +247,32 @@ describe('abuse prevention and retention', () => {
     expect(text).not.toContain('authorization');
   });
 });
+
+describe('browser delivery and trusted retention clock', () => {
+  it('allows only explicitly approved browser origins and never exposes admin CORS', async () => {
+    const origin = 'https://app.example.test';
+    const { url } = await start({ allowedOrigins: [origin] });
+    const preflight = await fetch(url + '/events', { method: 'OPTIONS', headers: { origin, 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' } });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get('access-control-allow-origin')).toBe(origin);
+    const accepted = await fetch(url + '/events', { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ version: MONITOR_VERSION, events: [event()] }) });
+    expect(accepted.status).toBe(204);
+    expect(accepted.headers.get('access-control-allow-origin')).toBe(origin);
+    const denied = await fetch(url + '/events', { method: 'POST', headers: { origin: 'https://other.example.test', 'content-type': 'application/json' }, body: JSON.stringify({ version: MONITOR_VERSION, events: [event()] }) });
+    expect(denied.status).toBe(403);
+    expect(denied.headers.get('access-control-allow-origin')).toBeNull();
+    const adminView = await fetch(url + '/admin/events', { headers: { origin, authorization: 'Bearer ' + ADMIN } });
+    expect(adminView.headers.get('access-control-allow-origin')).toBeNull();
+  });
+  it('expires retained records by receipt time even if a client supplies a future timestamp', async () => {
+    let clock = 100_000;
+    const { receiver, url } = await start({ now: () => clock, retentionMs: 1000 });
+    expect((await post(url, { version: MONITOR_VERSION, events: [event({ firstSeen: 999999999, lastSeen: 999999999 })] })).status).toBe(204);
+    clock += 500;
+    expect((await post(url, { version: MONITOR_VERSION, events: [event({ firstSeen: 1, lastSeen: 2 })] })).status).toBe(204);
+    clock += 500;
+    expect(receiver.snapshot().events).toHaveLength(1);
+    clock += 500;
+    expect(receiver.snapshot().events).toHaveLength(0);
+  });
+});

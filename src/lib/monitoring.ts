@@ -175,6 +175,7 @@ export function monitorCodeFromSql(value: unknown): MonitorSqlCode | 'unknown' {
  * network failure rather than an HTTP code; 2xx/3xx is not a failure at all.
  */
 export function monitorCodeFromHttp(status: unknown): MonitorHttpCode | 'network' | 'unknown' {
+  if (typeof status !== 'number' && (typeof status !== 'string' || !/^\d{1,3}$/.test(status))) return 'unknown';
   const value = Number(status);
   if (!Number.isInteger(value)) return 'unknown';
   if (value === 0) return 'network';
@@ -262,10 +263,9 @@ let generation = 0;
 let installed: (() => void) | null = null;
 
 let timer: ReturnType<typeof setTimeout> | null = null;
-let windowStart = 0;
-let windowDeliveries = 0;
-let lastAttemptAt = 0;
-let inFlight: { controller: AbortController; generation: number } | null = null;
+const attemptTimes: number[] = [];
+let lastAttemptAt = -Infinity;
+let inFlight: { controller: AbortController; generation: number; cancel: () => void } | null = null;
 
 let paused = false;
 let consecutiveFailures = 0;
@@ -345,6 +345,7 @@ function record(category: MonitorCategory, code: MonitorCode, kind: MonitorKind)
   const existing = records.get(key);
   if (existing) {
     if (existing.count < MAX_MONITOR_COUNT) existing.count += 1;
+    else droppedEvents += 1;
     existing.lastSeen = now;
     existing.online = isOnline();
   } else {
@@ -394,11 +395,8 @@ function flush(): void {
     return;
   }
   const now = Date.now();
-  if (now - windowStart >= DELIVERY_WINDOW_MS) {
-    windowStart = now;
-    windowDeliveries = 0;
-  }
-  if (now - lastAttemptAt < DELIVERY_INTERVAL_MS || windowDeliveries >= DELIVERY_LIMIT_PER_WINDOW) {
+  while (attemptTimes.length && now - attemptTimes[0] >= DELIVERY_WINDOW_MS) attemptTimes.shift();
+  if (now - lastAttemptAt < DELIVERY_INTERVAL_MS || attemptTimes.length >= DELIVERY_LIMIT_PER_WINDOW) {
     skippedBatches += 1;
     return;
   }
@@ -426,7 +424,7 @@ function flush(): void {
   }
   if (!batch.length) return;
   const occurrences = batch.reduce((sum, event) => sum + event.count, 0);
-  windowDeliveries += 1;
+  attemptTimes.push(now);
   lastAttemptAt = now;
   attemptedEvents += occurrences;
   if (timer !== null) {
@@ -461,17 +459,13 @@ function clearRecords(): void {
  */
 function rotate(): void {
   flush();
-  if (inFlight) {
-    inFlight.controller.abort();
-    inFlight = null;
-  }
+  // Abort before advancing generation so an unconfirmed attempt is counted once.
+  inFlight?.cancel();
   generation += 1;
   clearRecords();
   paused = false;
   consecutiveFailures = 0;
-  windowStart = 0;
-  windowDeliveries = 0;
-  lastAttemptAt = 0;
+  // Rate budgets belong to the page, not to an account; rotation cannot reset them.
 }
 
 /* ---------------- public API ---------------- */
@@ -500,9 +494,9 @@ export function setMonitorContext(next: { role?: MonitorRole; build?: MonitorBui
     const nextRole = next.role === undefined ? role : isMonitorRole(next.role) ? next.role : 'unknown';
     const nextBuild = next.build === undefined ? build : isMonitorBuild(next.build) ? next.build : build;
     if (nextRole === role && nextBuild === build) return;
+    rotate();
     role = nextRole;
     build = nextBuild;
-    rotate();
   } catch {
     /* monitoring never interrupts the app */
   }
@@ -513,13 +507,17 @@ export function setMonitorContext(next: { role?: MonitorRole; build?: MonitorBui
  * signed-in account changes, so a same-role switch (coach to coach) is isolated
  * and an old response can never be counted against the new account.
  */
-export function startMonitorSession(): void {
+export function startMonitorSession(next: { role?: MonitorRole } = {}): void {
   try {
     rotate();
+    if (next.role !== undefined) role = isMonitorRole(next.role) ? next.role : 'unknown';
   } catch {
     /* monitoring never interrupts the app */
   }
 }
+
+/** Local-only generation: use to discard results from a previous workspace. */
+export function monitorSessionGeneration(): number { return generation; }
 
 /** Records a failure described by allowlisted machine values only. */
 export function reportFailure(input: {
@@ -553,10 +551,10 @@ export function reportHttpFailure(
 /** Records a thrown value: its class and allowlisted code, never its message. */
 export function reportError(error: unknown, category: MonitorCategory = 'unknown'): void {
   try {
-    const network = isNetworkFailure(error);
+    const code = isNetworkFailure(error) ? 'network' : monitorCodeFromError(error);
     record(
-      network ? 'network' : resolveCategory(category),
-      network ? 'network' : monitorCodeFromError(error),
+      code === 'network' ? 'network' : resolveCategory(category),
+      code,
       kindFromError(error)
     );
   } catch {
@@ -646,7 +644,7 @@ export function enableEndpointSink(
     const allowed =
       parsed.protocol === 'https:' ||
       (options.allowInsecureLoopback === true && parsed.protocol === 'http:' && loopback);
-    if (!allowed) return false;
+    if (!allowed || parsed.username || parsed.password || parsed.search || parsed.hash) return false;
     const endpoint = parsed.toString();
     setMonitorSink((batch) => postBatch(endpoint, batch, generation));
     return true;
@@ -663,7 +661,6 @@ function postBatch(endpoint: string, batch: readonly MonitorDelivery[], sentIn: 
     return;
   }
   const controller = new AbortController();
-  inFlight = { controller, generation: sentIn };
   let done = false;
   let timeout: ReturnType<typeof setTimeout> | null = null;
   const finish = (ok: boolean): void => {
@@ -672,7 +669,12 @@ function postBatch(endpoint: string, batch: readonly MonitorDelivery[], sentIn: 
     if (timeout !== null) clearTimeout(timeout);
     if (inFlight && inFlight.controller === controller) inFlight = null;
     recordDeliveryResult(ok, occurrences, sentIn);
+    if (sentIn === generation) schedule();
   };
+  inFlight = { controller, generation: sentIn, cancel: () => {
+    controller.abort();
+    finish(false);
+  } };
   // The timeout ends the attempt even when the transport ignores the signal.
   timeout = setTimeout(() => {
     controller.abort();
@@ -684,6 +686,7 @@ function postBatch(endpoint: string, batch: readonly MonitorDelivery[], sentIn: 
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ version: MONITOR_VERSION, events: batch }),
       credentials: 'omit',
+      redirect: 'error',
       referrerPolicy: 'no-referrer',
       keepalive: true,
       signal: controller.signal
@@ -755,6 +758,8 @@ export function flushMonitorEvents(): void {
       timer = null;
     }
     flush();
+    // A refused manual flush must not cancel the sole scheduled attempt.
+    if (!paused && !inFlight && pending.size && attemptTimes.length < DELIVERY_LIMIT_PER_WINDOW) schedule();
   } catch {
     /* monitoring never interrupts the app */
   }
@@ -763,15 +768,12 @@ export function flushMonitorEvents(): void {
 /** Clears events, receiver, bounds and context. Tests and diagnostics only. */
 export function resetMonitor(): void {
   try {
-    if (inFlight) {
-      inFlight.controller.abort();
-      inFlight = null;
-    }
+    inFlight?.cancel();
     sink = null;
     release = defaultRelease();
     role = 'unknown';
     build = 'demo';
-    generation = 0;
+    generation += 1;
     clearRecords();
     paused = false;
     consecutiveFailures = 0;
@@ -780,9 +782,8 @@ export function resetMonitor(): void {
     failedEvents = 0;
     droppedEvents = 0;
     skippedBatches = 0;
-    windowStart = 0;
-    windowDeliveries = 0;
-    lastAttemptAt = 0;
+    attemptTimes.length = 0;
+    lastAttemptAt = -Infinity;
   } catch {
     /* monitoring never interrupts the app */
   }

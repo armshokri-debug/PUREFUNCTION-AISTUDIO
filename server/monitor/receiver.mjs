@@ -215,6 +215,8 @@ function readBody(request, limit) {
     });
     request.on('end', () => finish({ body: Buffer.concat(chunks).toString('utf8') }));
     request.on('error', () => finish({ failed: true }));
+    request.on('aborted', () => finish({ failed: true }));
+    request.on('close', () => finish({ failed: true }));
   });
 }
 
@@ -248,6 +250,12 @@ export function createMonitorReceiver(options) {
     retentionMs: options?.retentionMs ?? DEFAULTS.retentionMs
   };
   const now = typeof options?.now === 'function' ? options.now : () => Date.now();
+  const allowedOrigins = new Set(options?.allowedOrigins ?? []);
+  for (const origin of allowedOrigins) {
+    const parsed = new URL(origin);
+    if (parsed.origin !== origin || !['https:', 'http:'].includes(parsed.protocol)) throw new Error('invalid allowed origin');
+    if (parsed.protocol === 'http:' && !['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname)) throw new Error('insecure allowed origin');
+  }
 
   const events = [];
   const buckets = new Map();
@@ -285,7 +293,7 @@ export function createMonitorReceiver(options) {
 
   function prune() {
     const cutoff = now() - limits.retentionMs;
-    while (events.length > 0 && events[0].lastSeen < cutoff) {
+    while (events.length > 0 && events[0].receivedAt <= cutoff) {
       events.shift();
       counters.dropped += 1;
     }
@@ -311,9 +319,35 @@ export function createMonitorReceiver(options) {
       send(response, 200, {
         version: MONITOR_VERSION,
         counters: { ...counters, retained: events.length },
-        events
+        events: events.map((item) => item.event)
       });
       return;
+    }
+    if (path === '/events') {
+      const origin = request.headers.origin;
+      if (origin !== undefined) {
+        if (typeof origin !== 'string' || !allowedOrigins.has(origin)) {
+          counters.rejected += 1;
+          send(response, 403, { error: 'origin-not-allowed' });
+          return;
+        }
+        response.setHeader('access-control-allow-origin', origin);
+        response.setHeader('vary', 'Origin');
+      }
+      if (request.method === 'OPTIONS') {
+        if (origin === undefined || request.headers['access-control-request-method'] !== 'POST') {
+          send(response, 403, { error: 'preflight-not-allowed' });
+          return;
+        }
+        response.writeHead(204, {
+          'access-control-allow-methods': 'POST',
+          'access-control-allow-headers': 'content-type',
+          'access-control-max-age': '300',
+          'cache-control': 'no-store'
+        });
+        response.end();
+        return;
+      }
     }
     if (request.method !== 'POST' || path !== '/events') {
       send(response, 404, { error: 'not-found' });
@@ -362,7 +396,8 @@ export function createMonitorReceiver(options) {
       send(response, 429, { error: 'rate-limited' }, { 'retry-after': '60' });
       return;
     }
-    for (const event of validated.events) events.push(event);
+    const receivedAt = now();
+    for (const event of validated.events) events.push({ event, receivedAt });
     counters.accepted += validated.events.length;
     prune();
     response.writeHead(204, { 'cache-control': 'no-store' });
@@ -378,6 +413,9 @@ export function createMonitorReceiver(options) {
   server.headersTimeout = 10_000;
   server.requestTimeout = 15_000;
   server.keepAliveTimeout = 5_000;
+  const retentionTimer = setInterval(prune, Math.min(limits.retentionMs, 60_000));
+  retentionTimer.unref();
+  server.once('close', () => clearInterval(retentionTimer));
 
   return {
     server,
@@ -397,7 +435,7 @@ export function createMonitorReceiver(options) {
     },
     snapshot() {
       prune();
-      return { version: MONITOR_VERSION, counters: { ...counters, retained: events.length }, events: events.map((event) => ({ ...event })) };
+      return { version: MONITOR_VERSION, counters: { ...counters, retained: events.length }, events: events.map((item) => ({ ...item.event })) };
     }
   };
 }

@@ -4,7 +4,7 @@ import { isCloud, supabase, supabaseUrl } from './supabase';
 import { clearPendingRecovery, hasPendingRecovery, markPendingRecovery } from './recoveryGate';
 import { clearPendingInvite, hasPendingInvite, markPendingInvite, getPendingCoachInvite, markPendingCoachInvite, type PendingCoachInvite } from './inviteGate';
 import { signInWithGoogleEmailFallback } from '../../supabase/functions/_shared/google-email-alias';
-import { monitorCodeFromSql, reportAuthFailure, reportError, reportFailure, reportHttpFailure } from '../lib/monitoring';
+import { monitorCodeFromSql, reportAuthFailure, reportError, reportFailure, reportHttpFailure, setMonitorContext, startMonitorSession } from '../lib/monitoring';
 
 export interface Profile {
   id: string;
@@ -58,7 +58,20 @@ function friendlyAuthError(message: string): string {
 
 export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [status, setStatus] = useState<SessionStatus>(isCloud ? 'loading' : 'local');
-  const [session, setSession] = useState<Session | null>(null);
+  const [session, setSessionState] = useState<Session | null>(null);
+  // Identity stays inside the auth provider; the monitor only sees a generation.
+  const monitorIdentity = React.useRef<string | null>(null);
+  const observeMonitorIdentity = useCallback((next: Session | null) => {
+    const id = next?.user.id ?? null;
+    if (monitorIdentity.current !== id) {
+      monitorIdentity.current = id;
+      startMonitorSession({ role: 'unknown' });
+    }
+  }, []);
+  const setSession = useCallback((next: Session | null) => {
+    observeMonitorIdentity(next);
+    setSessionState(next);
+  }, [observeMonitorIdentity]);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -76,7 +89,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     // Never show the workspace while recovery is pending, even after page refresh.
     if (resetPending.current) {
       setSession(s);
-      setProfile(null);
+      setMonitorContext({ role: 'unknown' }); setProfile(null);
       if (s) setStatus('reset');
       else {
         resetPending.current = false;
@@ -87,7 +100,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     if (invitePending.current) {
       setSession(s);
-      setProfile(null);
+      setMonitorContext({ role: 'unknown' }); setProfile(null);
       if (s) setStatus('invite');
       else {
         invitePending.current = false;
@@ -98,7 +111,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     if (resetCompleted.current) return null;
     if (!s) {
-      setProfile(null);
+      setMonitorContext({ role: 'unknown' }); setProfile(null);
       setStatus('signed-out');
       return null;
     }
@@ -110,7 +123,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (request !== profileRequest.current || resetPending.current || resetCompleted.current) return null;
     if (error || !data || !['coach', 'client'].includes(data.role)) {
       reportFailure({ category: 'auth', code: error ? monitorCodeFromSql(error.code) : 'profile-missing', kind: 'AuthError' });
-      setProfile(null);
+      setMonitorContext({ role: 'unknown' }); setProfile(null);
       setStatus('no-access');
       return null;
     }
@@ -118,7 +131,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       // Authenticate credentials first, then use the server-owned profile role.
       // Never mount a workspace for a mismatched portal, even briefly.
       ++profileRequest.current;
-      setProfile(null); setSession(null); setStatus('signed-out');
+      setMonitorContext({ role: 'unknown' }); setProfile(null); setSession(null); setStatus('signed-out');
       await supabase.auth.signOut({ scope: 'local' });
       return portal === 'coach'
         ? 'This is a client account. Choose “I’m a client” to sign in.'
@@ -131,7 +144,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (request !== profileRequest.current || resetPending.current || invitePending.current || resetCompleted.current) return null;
       if (gateError) {
         reportFailure({ category: 'auth', code: monitorCodeFromSql(gateError.code), kind: 'AuthError' });
-        setProfile(null);
+        setMonitorContext({ role: 'unknown' }); setProfile(null);
         setStatus('no-access');
         return 'Could not check account activation. Please try again.';
       }
@@ -139,7 +152,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         invitePending.current = true;
         markPendingInvite();
         setSession(s);
-        setProfile(null);
+        setMonitorContext({ role: 'unknown' }); setProfile(null);
         setStatus('invite');
         return null;
       }
@@ -164,9 +177,10 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         : next
     );
     setSession(s);
+    setMonitorContext({ role: next.role });
     setStatus('ready');
     return null;
-  }, []);
+  }, [setSession]);
 
   useEffect(() => {
     if (!supabase) return;
@@ -186,7 +200,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         invitePending.current = true;
         clearPendingInvite();
         ++profileRequest.current;
-        setProfile(null);
+        setMonitorContext({ role: 'unknown' }); setProfile(null);
         setStatus('loading');
         const url = new URL(window.location.href);
         url.searchParams.delete('invite');
@@ -234,7 +248,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         resetPending.current = true;
         markPendingRecovery();
         ++profileRequest.current;
-        setProfile(null);
+        setMonitorContext({ role: 'unknown' }); setProfile(null);
         setStatus('loading');
         const url = new URL(window.location.href);
         url.searchParams.delete('reset');
@@ -257,7 +271,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (invitePending.current) {
         if (data.session) {
           setSession(data.session);
-          setProfile(null);
+          setMonitorContext({ role: 'unknown' }); setProfile(null);
           setStatus('invite');
         } else {
           invitePending.current = false;
@@ -270,7 +284,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (resetPending.current) {
         if (data.session) {
           setSession(data.session);
-          setProfile(null);
+          setMonitorContext({ role: 'unknown' }); setProfile(null);
           setStatus('reset');
         } else {
           resetPending.current = false;
@@ -289,7 +303,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (event === 'SIGNED_OUT') {
         ++profileRequest.current;
         setSession(null);
-        setProfile(null);
+        setMonitorContext({ role: 'unknown' }); setProfile(null);
         if (resetCompleted.current) {
           setStatus('reset-complete');
           return;
@@ -306,7 +320,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         markPendingRecovery();
         ++profileRequest.current;
         setSession(s);
-        setProfile(null);
+        setMonitorContext({ role: 'unknown' }); setProfile(null);
         setStatus('reset');
         return;
       }
@@ -314,13 +328,13 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setSession(s);
       if (invitePending.current) {
         ++profileRequest.current;
-        setProfile(null);
+        setMonitorContext({ role: 'unknown' }); setProfile(null);
         if (s) setStatus('invite');
         return;
       }
       if (resetPending.current) {
         ++profileRequest.current;
-        setProfile(null);
+        setMonitorContext({ role: 'unknown' }); setProfile(null);
         if (s) setStatus('reset');
         return;
       }
@@ -337,7 +351,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       active = false;
       sub.subscription.unsubscribe();
     };
-  }, [loadProfile]);
+  }, [loadProfile, setSession]);
 
   const signIn = async (email: string, password: string, portal: Profile['role']) => {
     const authClient = supabase;
@@ -366,6 +380,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         url.searchParams.delete('coach');
         window.history.replaceState(null, '', url.toString());
       }
+      observeMonitorIdentity(data.session);
       return await loadProfile(data.session, portal);
     } catch (error) {
       reportError(error, 'auth');
@@ -490,7 +505,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       resetPending.current = false;
       clearPendingRecovery();
       ++profileRequest.current;
-      setProfile(null);
+      setMonitorContext({ role: 'unknown' }); setProfile(null);
       setSession(null);
       const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' });
       setNotice(signOutError
@@ -513,7 +528,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     clearPendingInvite();
     ++profileRequest.current;
     setSession(null);
-    setProfile(null);
+    setMonitorContext({ role: 'unknown' }); setProfile(null);
     setStatus('signed-out');
     await supabase.auth.signOut();
   };
