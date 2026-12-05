@@ -29,22 +29,22 @@ DROP POLICY IF EXISTS "phase1 client topic write" ON realtime.messages;
 CREATE POLICY "phase1 client topic write" ON realtime.messages FOR INSERT TO authenticated
   WITH CHECK (false);
 
--- Send each change to that client's private topic only.
+-- Send each change to that client's private topic only. The row is read as JSON
+-- because `clients` has `id` where the other tables have `client_id`, and a
+-- record field that does not exist fails the whole statement at compile time.
 CREATE OR REPLACE FUNCTION private.pf_broadcast_client_change() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $f$
-DECLARE target text; payload jsonb;
+DECLARE row jsonb; target text;
 BEGIN
-  IF TG_OP = 'DELETE' THEN
-    target := CASE TG_TABLE_NAME WHEN 'clients' THEN OLD.id ELSE OLD.client_id END;
-    payload := jsonb_build_object('table', TG_TABLE_NAME, 'operation', TG_OP,
-                                 'record', NULL, 'old_record', to_jsonb(OLD));
-  ELSE
-    target := CASE TG_TABLE_NAME WHEN 'clients' THEN NEW.id ELSE NEW.client_id END;
-    payload := jsonb_build_object('table', TG_TABLE_NAME, 'operation', TG_OP,
-                                 'record', to_jsonb(NEW), 'old_record', NULL);
-  END IF;
+  IF TG_OP = 'DELETE' THEN row := to_jsonb(OLD); ELSE row := to_jsonb(NEW); END IF;
+  target := row ->> 'client_id';
+  IF target IS NULL AND TG_TABLE_NAME = 'clients' THEN target := row ->> 'id'; END IF;
   IF target IS NULL THEN RETURN NULL; END IF;
-  PERFORM realtime.send(payload, 'change', 'client:' || target, true);
+  PERFORM realtime.send(
+    jsonb_build_object('table', TG_TABLE_NAME, 'operation', TG_OP,
+                       'record', CASE WHEN TG_OP = 'DELETE' THEN NULL ELSE row END,
+                       'old_record', CASE WHEN TG_OP = 'DELETE' THEN row ELSE NULL END),
+    'change', 'client:' || target, true);
   RETURN NULL;
 END;
 $f$;
