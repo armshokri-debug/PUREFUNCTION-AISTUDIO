@@ -194,6 +194,7 @@ jobs:
           END $pub$;
           SQL
           psql "$local_db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1.sql
+          psql "$local_db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1_realtime.sql
           # The schema-only app export excludes Storage policies. Restore just
           # the approved expressions for the supported private buckets.
           awk '/^CREATE POLICY / && / ON storage.objects /' supabase/qa/phase1/baseline_fixture.sql |
@@ -201,6 +202,11 @@ jobs:
           psql "$local_db" -X -c "NOTIFY pgrst,'reload schema'" >/dev/null
           npx playwright install --with-deps chromium
           node --import tsx scripts/migration/phase1-supabase-acceptance.mjs "$RUNNER_TEMP/pf-local-status.json"
+          psql "$local_db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1_realtime_rollback.sql
+          test "$(psql "$local_db" -X -Atc "select count(*) from pg_trigger where tgname in ('clients_live','workouts_live','coach_messages_live','referrals_live')")" = '0'
+          psql "$local_db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1_realtime.sql
+          test "$(psql "$local_db" -X -Atc "select count(*) from pg_trigger where tgname in ('clients_live','workouts_live','coach_messages_live','referrals_live')")" = '4'
+          echo 'PASS live delivery rollback and reapplication on the isolated stack'
 
       - name: Remove isolated Supabase and private temporary files
         if: always()

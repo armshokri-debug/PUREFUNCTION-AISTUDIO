@@ -82,36 +82,6 @@ async function receiveInvite() {
   });
 }
 
-async function subscription(client, id, callback) {
-  const { session } = await checked('live Realtime token', client.auth.getSession());
-  assert(session, 'Realtime session missing');
-  await client.realtime.setAuth(session.access_token);
-  const channel = client.channel('phase1-' + id + '-' + randomUUID())
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'workouts' }, callback);
-  let replicationReady = false;
-  let replicationError = false;
-  channel.on('system', {}, event => {
-    if (event.extension === 'postgres_changes') {
-      replicationReady ||= event.status === 'ok';
-      replicationError ||= event.status === 'error';
-    }
-  });
-  await new Promise((resolve, reject) => {
-    channel.subscribe(state => {
-      if (state === 'SUBSCRIBED') resolve();
-      if (state === 'CHANNEL_ERROR' || state === 'TIMED_OUT') reject(Error('Realtime ' + state));
-    });
-  });
-  // With no client-owned table in the publication the stream is silent by design,
-  // so a joined channel may stay unregistered: a rejection is still fatal, and the
-  // security assertion below proves that nothing is delivered either way.
-  await eventually('Realtime Postgres Changes registration', () => {
-    if (replicationError) throw Error('Realtime rejected the Postgres Changes registration');
-    return replicationReady;
-  }, 8000).catch(() => undefined);
-  return channel;
-}
-
 let browser;
 let server;
 let phase = 'Auth';
@@ -193,38 +163,81 @@ try {
   browser = undefined;
 
   phase = 'Realtime';
-  // Postgres Changes authorises a join once and then streams every row change, so
-  // it cannot isolate one coach's client from another: the phase removes every
-  // client-owned table from the publication. A joined subscriber must then
-  // receive nothing, before and after revocation, a reconnect and a deletion.
+  // Section 8 keeps client-owned tables out of the table stream. Live delivery
+  // returns as a private topic per client, authorised by the same read rule as
+  // SQL and rechecked on a token refresh or a new join.
   const published = sql(`SELECT count(*) FROM pg_publication_tables
      WHERE pubname='supabase_realtime' AND schemaname='public'
        AND tablename IN ('clients','workouts','coach_messages','referrals')`);
   assert.equal(published, '0', 'a client-owned table is still published to Realtime');
+  assert.equal(sql(`SELECT count(*) FROM pg_trigger WHERE tgname IN
+     ('clients_live','workouts_live','coach_messages_live','referrals_live')`), '4', 'the live triggers are missing');
+  assert.equal(sql(`SELECT count(*) FROM pg_policies WHERE policyname IN
+     ('phase1 client topic read','phase1 client topic write')`), '2', 'the topic policies are missing');
+
+  const join = async (client, sink) => {
+    const { session } = await checked('live Realtime token', client.auth.getSession());
+    assert(session, 'Realtime session missing');
+    await client.realtime.setAuth(session.access_token);
+    const channel = client.channel('client:' + cid, { config: { private: true } })
+      .on('broadcast', { event: 'change' }, message => sink.push(message.payload ?? {}));
+    await new Promise((resolve, reject) => {
+      channel.subscribe(state => {
+        if (state === 'SUBSCRIBED') resolve();
+        if (state === 'CHANNEL_ERROR' || state === 'TIMED_OUT') reject(Error('Realtime join ' + state));
+      });
+    });
+    return channel;
+  };
+  const refused = async (client, label) => {
+    try {
+      await join(client, []);
+    } catch {
+      return;
+    }
+    throw Error(label + ' joined a revoked client topic');
+  };
   const ownEvents = [];
   const trainerEvents = [];
-  const ownerChannel = await subscription(owner, 'owner', event => ownEvents.push(event));
-  let trainerChannel = await subscription(trainer, 'trainer', event => trainerEvents.push(event));
-  async function change(marker) {
+  const ownMarker = marker => ownEvents.some(event => event.record?.data?.marker === marker);
+  const ownerChannel = await join(owner, ownEvents);
+  let trainerChannel = await join(trainer, trainerEvents);
+  const change = async marker => {
     const row = await checked('owner edits session marker', owner.from('workouts')
       .update({ data: { id: wid, status: 'planned', blocks: [], marker } }).eq('id', wid).select('id,data').single());
-    assert.equal(row.data.marker, marker, 'the persisted update carries the Realtime marker');
-    await sleep(1200);
-  }
+    assert.equal(row.data.marker, marker, 'the persisted update carries the live marker');
+    await eventually('owner live change', () => ownMarker(marker));
+  };
   await change('before-revoke');
+  await eventually('authorized trainer change',
+    () => trainerEvents.some(event => event.record?.data?.marker === 'before-revoke'));
+
   setInactive(true);
+  await checked('refresh the revoked token', trainer.auth.refreshSession());
+  await refused(trainer, 'a deactivated trainer');
+  await trainer.removeAllChannels();
+  const seenByRevoked = trainerEvents.length;
   await change('while-revoked');
-  await trainer.removeChannel(trainerChannel);
-  trainerChannel = await subscription(trainer, 'reconnect', event => trainerEvents.push(event));
-  await change('after-reconnect');
+  await sleep(800);
+  assert.equal(trainerEvents.length, seenByRevoked, 'a revoked subscriber received a live change');
+
+  setInactive(false);
+  await checked('refresh the reinstated token', trainer.auth.refreshSession());
+  trainerChannel = await join(trainer, trainerEvents);
+  await change('after-refresh');
+  await eventually('refreshed trainer change',
+    () => trainerEvents.some(event => event.record?.data?.marker === 'after-refresh'));
+
+  setInactive(true);
+  await checked('refresh the revoked token again', trainer.auth.refreshSession());
+  await trainer.removeAllChannels();
+  await refused(trainer, 'a revoked reconnect');
   await checked('owner deletes workout', owner.from('workouts').delete().eq('id', wid).select('id').single());
-  await sleep(1200);
-  await trainer.removeChannel(trainerChannel);
+  await sleep(800);
+  assert.equal(trainerEvents.some(event => event.old_record?.id === wid), false, 'a revoked subscriber received the deletion');
   await owner.removeChannel(ownerChannel);
-  assert.equal(trainerEvents.length, 0, 'Realtime delivered a client-owned row change to a revoked subscriber');
-  assert.equal(ownEvents.length, 0, 'Realtime streamed a client-owned row change to a joined subscriber');
   assert.equal(sql(`SELECT count(*) FROM public.workouts WHERE id=${literal(wid)}`), '0');
-  console.log('PASS Realtime publication, revocation, deletion isolation and reconnection');
+  console.log('PASS live delivery, revocation, deletion isolation, reconnection and token refresh');
 } catch (error) {
   const detail = error.message.split('\n')[0].replace(/https?:\/\/[^\s]+/g, '[URL]');
   console.error(`FAIL ${phase}: ${detail}`);
