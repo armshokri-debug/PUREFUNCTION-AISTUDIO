@@ -4,6 +4,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { chromium } from 'playwright';
 import { createClient } from '@supabase/supabase-js';
+import { liveSignalProblem } from '../../src/cloud/liveSync.ts';
 import { createClientProfile } from '../../src/lib/clients.ts';
 
 const status = JSON.parse(readFileSync(process.argv[2], 'utf8'));
@@ -247,8 +248,18 @@ try {
   const clientPage = await clientContext.newPage();
   const clientTopic = 'realtime:user:' + clientUser.user.id;
   let clientJoin = 'not sent';
+  let clientSocketClosed = false;
+  let browserWorkoutSignals = 0;
+  const browserSignalProblems = new Set();
+  const inspectBrowserSignal = message => {
+    if (message?.event !== 'change') return;
+    const problem = liveSignalProblem(message.payload);
+    if (problem) browserSignalProblems.add(problem);
+    else if (message.payload.table === 'workouts') browserWorkoutSignals += 1;
+  };
   clientPage.on('websocket', socket => {
     if (new URL(socket.url()).pathname !== '/realtime/v1/websocket') return;
+    socket.on('close', () => { clientSocketClosed = true; });
     let joinRef;
     socket.on('framesent', ({ payload }) => {
       if (typeof payload !== 'string') return;
@@ -259,8 +270,21 @@ try {
       }
     });
     socket.on('framereceived', ({ payload }) => {
+      if (Buffer.isBuffer(payload) && payload[0] === 4 && payload[4] === 1) {
+        const topicEnd = 5 + payload[1];
+        const eventEnd = topicEnd + payload[2];
+        if (payload.toString('utf8', 5, topicEnd) !== clientTopic) return;
+        try {
+          inspectBrowserSignal({ event: payload.toString('utf8', topicEnd, eventEnd),
+            payload: JSON.parse(payload.toString('utf8', eventEnd + payload[3])) });
+        } catch {
+          browserSignalProblems.add('invalid broadcast JSON');
+        }
+        return;
+      }
       if (typeof payload !== 'string') return;
       const [, ref, topic, event, reply] = JSON.parse(payload);
+      if (topic === clientTopic && event === 'broadcast') inspectBrowserSignal(reply);
       if (topic === clientTopic && event === 'phx_reply' && ref === joinRef) {
         clientJoin = reply?.status === 'ok' ? 'joined' : 'refused';
       }
@@ -300,13 +324,20 @@ try {
   assert.equal(clientRead[0]?.data?.marker, 'coach-to-client', 'the client did not read the coach change');
   console.log('PASS coach to client: one authorized signal and one authorized re-read');
   // The client's own page must show that change in place, without a reload.
+  const beforeBrowserUpdate = browserWorkoutSignals;
+  const beforeGuestUpdate = clientSignals.length;
   const browserRead = clientPage.waitForResponse(response =>
     new URL(response.url()).pathname === '/rest/v1/workouts' && response.request().method() === 'GET',
-  { timeout: 15000 });
+  { timeout: 15000 }).catch(() => {
+    throw Error('browser workout read missing; private join=' + clientJoin + ', socket closed=' + clientSocketClosed +
+      ', new browser workout signals=' + (browserWorkoutSignals - beforeBrowserUpdate) +
+      ', new SDK signals=' + (clientSignals.length - beforeGuestUpdate) +
+      ', signal validation=' + ([...browserSignalProblems].join(' ') || 'no reported problems'));
+  });
   const [workoutResponse] = await Promise.all([browserRead, checked('coach sets a visible exercise', trainer.from('workouts')
     .update({ data: { id: wid, status: 'planned', marker: 'visible', blocks: [{
       id: 'live-block', exerciseId: 'live', name: 'Synthetic live exercise', sets: 1, reps: '5',
-      loadKg: 0, restSec: 60, notes: '', loggedSets: [] }] } }).eq('id', wid))]);
+      loadKg: 0, restSec: 60, notes: '', loggedSets: [] }] } }).eq('id', wid).select('id,data').single())]);
   assert(workoutResponse.ok(), 'client browser workout refresh failed');
   await clientPage.getByText('Synthetic live exercise', { exact: true }).first().waitFor({ timeout: 20000 });
   assert.equal(clientNavigations, 0, 'the client page navigated instead of refreshing in place');
