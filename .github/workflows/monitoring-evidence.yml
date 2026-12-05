@@ -1,0 +1,27 @@
+name: Monitoring evidence
+
+# Temporary: prints the new guard and monitoring test results in full so they can
+# be read from the job log. Removed before the pull request is ready.
+on:
+  push:
+    branches: ['feat/error-monitoring-20261205']
+
+permissions:
+  contents: read
+
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - run: node scripts/check-strict.cjs --self-test
+      - run: node scripts/check-strict.cjs
+      - run: npx vitest run src/lib/__tests__/monitoring.test.ts --reporter=verbose
