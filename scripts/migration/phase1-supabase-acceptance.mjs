@@ -40,7 +40,11 @@ const literal = s => "'" + s.replaceAll("'", "''") + "'";
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const checked = async (label, request) => {
   const { data, error } = await request;
-  if (error) throw Error(`${label}: ${error.code ?? error.statusCode ?? error.status ?? 'request failed'}`);
+  if (error) {
+    // A schema error must name its column here, without any address or payload.
+    const detail = String(error.message ?? '').replace(/https?:\/\/\S+/g, '[URL]').slice(0, 200);
+    throw Error(`${label}: ${error.code ?? error.statusCode ?? error.status ?? 'request failed'}${detail ? ' (' + detail + ')' : ''}`);
+  }
   return data;
 };
 function sql(query) {

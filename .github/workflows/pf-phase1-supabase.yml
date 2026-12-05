@@ -195,6 +195,15 @@ jobs:
           SQL
           psql "$local_db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1.sql
           psql "$local_db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1_realtime.sql
+          # Print the exact trigger error once, without failing the job, so a
+          # regression names its column in the log.
+          psql "$local_db" -X -q <<'SQL' 2>&1 | head -n 20 || true
+          insert into public.clients (id, email, data) values ('rt-probe','rt-probe@example.test','{}'::jsonb);
+          insert into public.workouts (id, client_id, date, data)
+            values ('rt-probe-w','rt-probe','2034-01-01','{"id":"rt-probe-w"}'::jsonb);
+          delete from public.workouts where id = 'rt-probe-w';
+          delete from public.clients where id = 'rt-probe';
+          SQL
           # The schema-only app export excludes Storage policies. Restore just
           # the approved expressions for the supported private buckets.
           awk '/^CREATE POLICY / && / ON storage.objects /' supabase/qa/phase1/baseline_fixture.sql |
