@@ -3,6 +3,7 @@ import {
   DELIVERY_FAILURE_LIMIT,
   DELIVERY_INTERVAL_MS,
   DELIVERY_LIMIT_PER_WINDOW,
+  DELIVERY_TIMEOUT_MS,
   MAX_MONITOR_COUNT,
   MAX_MONITOR_RECORDS,
   MONITOR_CODES,
@@ -16,6 +17,7 @@ import {
   monitorDeliveryState,
   monitorRelease,
   monitorSnapshot,
+  recordDeliveryResult,
   reportAuthFailure,
   reportError,
   reportFailure,
@@ -25,6 +27,7 @@ import {
   setMonitorContext,
   setMonitorRelease,
   setMonitorSink,
+  startMonitorSession,
   type MonitorDelivery
 } from '../monitoring';
 
@@ -42,23 +45,39 @@ const FORBIDDEN: readonly string[] = [
   '100 kg'
 ];
 
+function occurrencesOf(batch: readonly MonitorDelivery[]): number {
+  return batch.reduce((sum, event) => sum + event.count, 0);
+}
+
+/** A receiver that records every batch and confirms it, like a real 2xx answer. */
 function collect(): { deliveries: MonitorDelivery[][] } {
   const deliveries: MonitorDelivery[][] = [];
   setMonitorSink((batch) => {
     deliveries.push(batch.map((event) => ({ ...event })));
+    recordDeliveryResult(true, occurrencesOf(batch));
   });
   return { deliveries };
 }
 
-function withinList(...codes: readonly string[]): readonly string[] {
-  return codes;
+/** Fires the scheduled flush exactly one interval later, under fake timers. */
+async function advance(): Promise<void> {
+  await vi.advanceTimersByTimeAsync(DELIVERY_INTERVAL_MS);
 }
+
+/** Also asks for a manual flush, to prove it is bounded the same way. */
+async function deliver(): Promise<void> {
+  await advance();
+  flushMonitorEvents();
+}
+
+beforeEach(() => {
+  resetMonitor();
+  vi.useFakeTimers();
+});
 
 afterEach(() => {
   vi.useRealTimers();
 });
-
-beforeEach(() => resetMonitor());
 
 describe('closed code allowlist', () => {
   it('keeps only recognised SQL and HTTP machine codes', () => {
@@ -68,7 +87,6 @@ describe('closed code allowlist', () => {
     reportHttpFailure('auth', 503);
     reportHttpFailure('auth', 418);
     reportHttpFailure('auth', 200);
-    flushMonitorEvents();
     const codes = monitorSnapshot()
       .map((record) => record.code)
       .sort();
@@ -77,11 +95,10 @@ describe('closed code allowlist', () => {
 
   it('drops every value that is not an allowlisted code', () => {
     collect();
-    for (const raw of withinList('alex@example.com', 'eyJhbGciOiJIUzI1NiJ9', 'XX000', '42501 ', 'pgrst000')) {
+    for (const raw of ['alex@example.com', 'eyJhbGciOiJIUzI1NiJ9', 'XX000', '42501 ', 'pgrst000']) {
       reportFailure({ category: 'sync', code: raw });
     }
     reportFailure({ category: 'sync', code: '42501' });
-    flushMonitorEvents();
     const snapshot = monitorSnapshot();
     expect(snapshot.map((record) => record.code).sort()).toEqual(['42501', 'unknown']);
     expect(snapshot.every((record) => isMonitorCode(record.code))).toBe(true);
@@ -104,12 +121,23 @@ describe('closed code allowlist', () => {
     expect(monitorCodeFromHttp('nope')).toBe('unknown');
   });
 
+  it('treats status 0 as a network failure, never as an HTTP code', () => {
+    expect(monitorCodeFromHttp(0)).toBe('network');
+    expect(monitorCodeFromHttp('0')).toBe('network');
+    expect(monitorCodeFromHttp(-1)).toBe('unknown');
+    reportHttpFailure('auth', 0);
+    const snapshot = monitorSnapshot();
+    expect(snapshot).toHaveLength(1);
+    expect(snapshot[0]).toMatchObject({ category: 'network', code: 'network' });
+  });
+
   it('holds every allowed code and no other value', () => {
     expect(MONITOR_CODES.length).toBeGreaterThan(30);
     expect(MONITOR_CODES.every((code) => isMonitorCode(code))).toBe(true);
     expect(isMonitorCode('unknown')).toBe(true);
     expect(isMonitorCode('alex@example.com')).toBe(false);
     expect(isMonitorCode(42)).toBe(false);
+    expect(MONITOR_VERSION).toBe(3);
   });
 });
 
@@ -125,7 +153,7 @@ describe('release identification', () => {
   });
 
   it('replaces anything that is not a commit hash', () => {
-    for (const value of withinList('main', 'v1.2.3', 'abc123', 'deadbeef-1', 'team@example.com', '0'.repeat(41))) {
+    for (const value of ['main', 'v1.2.3', 'abc123', 'deadbeef-1', 'team@example.com', '0'.repeat(41)]) {
       setMonitorRelease(value);
       expect(monitorRelease()).toBe('dev');
     }
@@ -135,36 +163,42 @@ describe('release identification', () => {
     expect(monitorRelease()).toBe('dev');
   });
 
-  it('stamps the release on every record', () => {
+  it('stamps the release on every record and starts a new record when it changes', () => {
     setMonitorRelease('abcdef1');
     reportFailure({ category: 'sync', code: '42501' });
     expect(monitorSnapshot()[0].release).toBe('abcdef1');
+    setMonitorRelease('abcdef2');
+    reportFailure({ category: 'sync', code: '42501' });
+    const snapshot = monitorSnapshot();
+    expect(snapshot.map((record) => record.release).sort()).toEqual(['abcdef1', 'abcdef2']);
+    expect(snapshot.every((record) => record.count === 1)).toBe(true);
   });
 });
 
-describe('counts and duplicate prevention', () => {
-  it('counts repeats once and delivers exact deltas', () => {
+describe('counts, deltas and dropped events', () => {
+  it('counts repeats once and delivers exact deltas', async () => {
     const { deliveries } = collect();
     reportFailure({ category: 'save', code: 'write-failed' });
     reportFailure({ category: 'save', code: 'write-failed' });
-    flushMonitorEvents();
+    await deliver();
     expect(deliveries).toHaveLength(1);
-    expect(deliveries[0]).toHaveLength(1);
     expect(deliveries[0][0]).toMatchObject({ count: 2, total: 2 });
 
     reportFailure({ category: 'save', code: 'write-failed' });
-    flushMonitorEvents();
+    await deliver();
     expect(deliveries).toHaveLength(2);
     expect(deliveries[1][0]).toMatchObject({ count: 1, total: 3 });
-
-    flushMonitorEvents();
-    expect(deliveries).toHaveLength(2);
+    expect(monitorDeliveryState()).toMatchObject({
+      attempted: 3,
+      delivered: 3,
+      failed: 0,
+      dropped: 0,
+      pending: 0
+    });
 
     const snapshot = monitorSnapshot();
     expect(snapshot).toHaveLength(1);
     expect(snapshot[0].count).toBe(3);
-    const delivered = deliveries.flat().reduce((sum, event) => sum + event.count, 0);
-    expect(delivered).toBe(snapshot[0].count);
   });
 
   it('keeps different failures apart and never merges roles', () => {
@@ -191,57 +225,119 @@ describe('counts and duplicate prevention', () => {
     expect(storage?.count).toBe(MAX_MONITOR_COUNT);
   });
 
-  it('keeps totals exact through a high-frequency sweep', () => {
+  it('keeps attempted, delivered, failed and dropped separate', async () => {
     const { deliveries } = collect();
-    const codes = withinList('42501', '23505', 'write-failed', 'read-failed', 'offline', 'network', 'http-4xx', 'http-503', 'other', 'profile-missing', 'unknown');
+    reportFailure({ category: 'sync', code: '42501' });
+    await deliver();
+    expect(monitorDeliveryState()).toMatchObject({ attempted: 1, delivered: 1 });
+
+    setMonitorSink(() => {
+      throw new Error('receiver exploded');
+    });
+    reportFailure({ category: 'save', code: 'write-failed' });
+    await deliver();
+    expect(monitorDeliveryState()).toMatchObject({ attempted: 2, delivered: 1, failed: 1 });
+
+    // Nothing new: no attempt, no drop.
+    flushMonitorEvents();
+    expect(monitorDeliveryState()).toMatchObject({ attempted: 2, delivered: 1, failed: 1, dropped: 0 });
+
+    // A session change inside the interval cannot deliver: the pending delta drops.
+    setMonitorSink((batch) => {
+      deliveries.push(batch.map((event) => ({ ...event })));
+      recordDeliveryResult(true, occurrencesOf(batch));
+    });
+    reportFailure({ category: 'sync', code: '42501' });
+    startMonitorSession();
+    expect(monitorDeliveryState()).toMatchObject({
+      attempted: 2,
+      delivered: 1,
+      failed: 1,
+      dropped: 1,
+      pending: 0
+    });
+  });
+
+  it('keeps totals exact through a high-frequency sweep', async () => {
+    const { deliveries } = collect();
+    const codes = [
+      '42501',
+      '23505',
+      'write-failed',
+      'read-failed',
+      'offline',
+      'network',
+      'http-4xx',
+      'http-503',
+      'other',
+      'profile-missing',
+      'unknown'
+    ];
     const repeats = 300;
     for (let index = 0; index < codes.length * repeats; index += 1) {
       reportFailure({ category: 'save', code: codes[index % codes.length] });
     }
-    flushMonitorEvents();
+    await deliver();
     const snapshot = monitorSnapshot();
     expect(snapshot).toHaveLength(codes.length);
     expect(snapshot.every((record) => record.count === repeats)).toBe(true);
-    const delivered = deliveries.flat().reduce((sum, event) => sum + event.count, 0);
-    expect(delivered).toBe(codes.length * repeats);
     expect(deliveries).toHaveLength(1);
+    expect(occurrencesOf(deliveries[0])).toBe(codes.length * repeats);
+    expect(monitorDeliveryState()).toMatchObject({ attempted: codes.length * repeats, delivered: codes.length * repeats });
   });
 });
 
-describe('bounded delivery', () => {
-  it('never delivers per event and coalesces a burst', () => {
+describe('bounded delivery on every path', () => {
+  it('never delivers per event and coalesces a burst', async () => {
     const { deliveries } = collect();
     for (let index = 0; index < 100; index += 1) {
       reportFailure({ category: 'sync', code: '42501' });
     }
     expect(deliveries).toHaveLength(0);
-    flushMonitorEvents();
+    await deliver();
     expect(deliveries).toHaveLength(1);
     expect(deliveries[0][0].count).toBe(100);
   });
 
-  it('caps scheduled deliveries inside one minute', () => {
-    vi.useFakeTimers();
+  it('rate-limits manual flushes as well', async () => {
+    const { deliveries } = collect();
+    reportFailure({ category: 'sync', code: '42501' });
+    flushMonitorEvents();
+    expect(deliveries).toHaveLength(1);
+
+    reportFailure({ category: 'sync', code: '42501' });
+    flushMonitorEvents();
+    flushMonitorEvents();
+    expect(deliveries).toHaveLength(1);
+    expect(monitorDeliveryState().skipped).toBeGreaterThanOrEqual(2);
+
+    await deliver();
+    expect(deliveries).toHaveLength(2);
+  });
+
+  it('caps deliveries inside one minute', async () => {
     const { deliveries } = collect();
     for (let step = 0; step < 30; step += 1) {
       reportFailure({ category: 'network', code: 'offline' });
-      vi.advanceTimersByTime(DELIVERY_INTERVAL_MS);
+      await advance();
     }
     expect(deliveries).toHaveLength(DELIVERY_LIMIT_PER_WINDOW);
     expect(monitorDeliveryState().skipped).toBe(30 - DELIVERY_LIMIT_PER_WINDOW);
-    expect(monitorDeliveryState().attempts).toBe(DELIVERY_LIMIT_PER_WINDOW);
   });
 
   it('keeps events in memory without a receiver', () => {
     reportFailure({ category: 'storage', code: 'quota' });
     flushMonitorEvents();
     expect(monitorSnapshot()).toHaveLength(1);
-    expect(monitorDeliveryState().attempts).toBe(0);
+    expect(monitorDeliveryState()).toMatchObject({ attempted: 0, delivered: 0, pending: 1 });
   });
 
-  it('accepts only an https receiver', () => {
+  it('accepts only an https receiver, or an explicit loopback for tests', () => {
     expect(enableEndpointSink('http://example.test/events')).toBe(false);
     expect(enableEndpointSink('not a url')).toBe(false);
+    expect(enableEndpointSink('http://127.0.0.1:8080/events')).toBe(false);
+    expect(enableEndpointSink('http://127.0.0.1:8080/events', { allowInsecureLoopback: true })).toBe(true);
+    setMonitorSink(null);
     expect(enableEndpointSink('https://example.test/events')).toBe(true);
     setMonitorSink(null);
   });
@@ -259,15 +355,16 @@ describe('receiver failures never become a retry storm', () => {
       expect(enableEndpointSink('https://example.test/events')).toBe(true);
       for (let index = 0; index < 6; index += 1) {
         reportFailure({ category: 'save', code: 'write-failed' });
-        flushMonitorEvents();
-        await Promise.resolve();
-        await Promise.resolve();
+        await deliver();
       }
       const state = monitorDeliveryState();
       expect(calls).toBe(DELIVERY_FAILURE_LIMIT);
-      expect(state.attempts).toBe(DELIVERY_FAILURE_LIMIT);
-      expect(state.failures).toBe(DELIVERY_FAILURE_LIMIT);
-      expect(state.paused).toBe(true);
+      expect(state).toMatchObject({
+        attempted: DELIVERY_FAILURE_LIMIT,
+        delivered: 0,
+        failed: DELIVERY_FAILURE_LIMIT,
+        paused: true
+      });
       expect(state.skipped).toBeGreaterThan(0);
     } finally {
       globalThis.fetch = original;
@@ -285,12 +382,10 @@ describe('receiver failures never become a retry storm', () => {
       enableEndpointSink('https://example.test/events');
       for (let index = 0; index < 5; index += 1) {
         reportFailure({ category: 'sync', code: '40001' });
-        flushMonitorEvents();
-        await Promise.resolve();
-        await Promise.resolve();
+        await deliver();
       }
       expect(calls).toBe(DELIVERY_FAILURE_LIMIT);
-      expect(monitorDeliveryState().paused).toBe(true);
+      expect(monitorDeliveryState()).toMatchObject({ failed: DELIVERY_FAILURE_LIMIT, paused: true });
     } finally {
       globalThis.fetch = original;
     }
@@ -306,17 +401,54 @@ describe('receiver failures never become a retry storm', () => {
     try {
       enableEndpointSink('https://example.test/events');
       reportFailure({ category: 'sync', code: '40001' });
-      flushMonitorEvents();
-      await Promise.resolve();
-      await Promise.resolve();
+      await deliver();
       expect(calls).toBe(1);
-      expect(monitorDeliveryState()).toMatchObject({ attempts: 1, failures: 0, paused: false });
+      expect(monitorDeliveryState()).toMatchObject({
+        attempted: 1,
+        delivered: 1,
+        failed: 0,
+        paused: false,
+        inFlight: false
+      });
     } finally {
       globalThis.fetch = original;
     }
   });
 
-  it('counts a throwing receiver and keeps the events', () => {
+  it('bounds concurrency and ends a timed-out request', async () => {
+    const original: typeof fetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = () => {
+      calls += 1;
+      return new Promise<Response>(() => undefined);
+    };
+    try {
+      enableEndpointSink('https://example.test/events');
+      reportFailure({ category: 'sync', code: '40001' });
+      await deliver();
+      expect(calls).toBe(1);
+      expect(monitorDeliveryState()).toMatchObject({ attempted: 1, inFlight: true });
+
+      // A second attempt is refused while one request is in flight.
+      reportFailure({ category: 'sync', code: '40001' });
+      await deliver();
+      expect(calls).toBe(1);
+      expect(monitorDeliveryState()).toMatchObject({ pending: 1, inFlight: true });
+      expect(monitorDeliveryState().skipped).toBeGreaterThan(0);
+
+      await vi.advanceTimersByTimeAsync(DELIVERY_TIMEOUT_MS);
+      expect(monitorDeliveryState()).toMatchObject({
+        attempted: 1,
+        failed: 1,
+        delivered: 0,
+        inFlight: false
+      });
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('counts a throwing receiver and keeps the events', async () => {
     setMonitorSink(() => {
       throw new Error('receiver exploded');
     });
@@ -324,7 +456,7 @@ describe('receiver failures never become a retry storm', () => {
       reportFailure({ category: 'save', code: 'write-failed' });
       flushMonitorEvents();
     }).not.toThrow();
-    expect(monitorDeliveryState().failures).toBe(1);
+    expect(monitorDeliveryState()).toMatchObject({ attempted: 1, failed: 1 });
     expect(monitorSnapshot()[0].count).toBe(1);
   });
 
@@ -345,41 +477,71 @@ describe('receiver failures never become a retry storm', () => {
   });
 });
 
-describe('workspace isolation', () => {
-  it('delivers the previous workspace and clears it before switching role', () => {
+describe('account isolation', () => {
+  it('delivers the previous workspace and clears it before switching role', async () => {
     setMonitorContext({ role: 'coach', build: 'cloud' });
     const { deliveries } = collect();
     reportFailure({ category: 'sync', code: '42501' });
-    flushMonitorEvents();
+    await deliver();
     expect(deliveries).toHaveLength(1);
     expect(deliveries[0][0]).toMatchObject({ role: 'coach', build: 'cloud' });
 
     setMonitorContext({ role: 'client', build: 'cloud' });
-    expect(deliveries).toHaveLength(1);
     expect(monitorSnapshot()).toHaveLength(0);
 
     reportFailure({ category: 'sync', code: '42501' });
-    flushMonitorEvents();
+    await deliver();
     expect(deliveries).toHaveLength(2);
     expect(deliveries[1][0].role).toBe('client');
     expect(deliveries[1][0].count).toBe(1);
   });
 
-  it('never aggregates the same failure across roles', () => {
-    setMonitorContext({ role: 'coach' });
+  it('isolates a same-role account switch', async () => {
+    setMonitorContext({ role: 'coach', build: 'cloud' });
+    const { deliveries } = collect();
     reportFailure({ category: 'sync', code: '42501' });
-    setMonitorContext({ role: 'client' });
+    await deliver();
+    expect(deliveries).toHaveLength(1);
+
+    startMonitorSession();
+    expect(monitorSnapshot()).toHaveLength(0);
     reportFailure({ category: 'sync', code: '42501' });
-    const snapshot = monitorSnapshot();
-    expect(snapshot).toHaveLength(1);
-    expect(snapshot[0]).toMatchObject({ role: 'client', count: 1 });
-    expect(JSON.stringify(snapshot)).not.toContain('coach');
+    await deliver();
+    expect(deliveries).toHaveLength(2);
+    expect(deliveries[1][0]).toMatchObject({ role: 'coach', count: 1 });
+    expect(monitorSnapshot()[0].count).toBe(1);
+    expect(monitorDeliveryState().generation).toBe(1);
   });
 
-  it('clears a signed-out workspace without carrying it over', () => {
+  it('ignores a response that belongs to an older session', async () => {
+    const original: typeof fetch = globalThis.fetch;
+    const pending: { resolve: ((response: Response) => void) | null } = { resolve: null };
+    globalThis.fetch = () =>
+      new Promise<Response>((resolve) => {
+        pending.resolve = resolve;
+      });
+    try {
+      enableEndpointSink('https://example.test/events');
+      reportFailure({ category: 'sync', code: '42501' });
+      await deliver();
+      expect(monitorDeliveryState()).toMatchObject({ inFlight: true, attempted: 1 });
+
+      startMonitorSession();
+      expect(monitorDeliveryState().generation).toBe(1);
+      pending.resolve?.(new Response(null, { status: 204 }));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(monitorDeliveryState()).toMatchObject({ delivered: 0, failed: 0, inFlight: false });
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('clears a signed-out workspace without carrying it over', async () => {
     setMonitorContext({ role: 'coach' });
     const { deliveries } = collect();
     reportFailure({ category: 'sync', code: '42501' });
+    await deliver();
     setMonitorContext({ role: 'unknown' });
     expect(deliveries).toHaveLength(1);
     expect(monitorSnapshot()).toHaveLength(0);
@@ -390,7 +552,7 @@ describe('workspace isolation', () => {
     expect(snapshot[0]).toMatchObject({ role: 'unknown', category: 'network', code: 'offline' });
   });
 
-  it('delivers and clears on a build change only', () => {
+  it('delivers and clears on a build change only', async () => {
     setMonitorContext({ role: 'coach', build: 'cloud' });
     const { deliveries } = collect();
     reportFailure({ category: 'sync', code: '42501' });
@@ -404,7 +566,7 @@ describe('workspace isolation', () => {
 });
 
 describe('privacy: adversarial inputs', () => {
-  it('cannot retain an email, token, note or workout value', () => {
+  it('cannot retain an email, token, note or workout value', async () => {
     const { deliveries } = collect();
     reportError(
       new Error(
@@ -412,15 +574,12 @@ describe('privacy: adversarial inputs', () => {
       ),
       'save'
     );
-    reportError(
-      { code: 'alex@example.com', status: 418, message: 'coach.a@qa.invalid DragPass123' },
-      'sync'
-    );
+    reportError({ code: 'alex@example.com', status: 418, message: 'coach.a@qa.invalid DragPass123' }, 'sync');
     reportAuthFailure('DragPass123 rejected for alex@example.com');
     setMonitorRelease('team@example.com');
     reportFailure({ category: 'save', code: 'eyJhbGciOiJIUzI1NiJ9', kind: 'FancyError' });
     reportFailure({ category: 'unknown', code: 'left AIC', kind: 'Client A' });
-    flushMonitorEvents();
+    await deliver();
 
     const text = JSON.stringify(monitorSnapshot()) + JSON.stringify(deliveries);
     for (const secret of FORBIDDEN) expect(text).not.toContain(secret);
@@ -483,33 +642,38 @@ describe('privacy: adversarial inputs', () => {
     reportHttpFailure('unknown', 500);
     reportHttpFailure('auth', 429, 'AuthError');
     reportHttpFailure('auth', 99999);
+    reportHttpFailure('auth', 0);
     reportNetworkChange(false);
     reportNetworkChange(true);
     const snapshot = monitorSnapshot();
     expect(snapshot.map((record) => record.code).sort()).toEqual([
       'http-429',
       'http-500',
+      'network',
       'offline',
       'online',
       'unknown'
     ]);
-    expect(monitorDeliveryState().failures).toBe(0);
-    expect(MONITOR_VERSION).toBe(2);
   });
 });
 
 describe('stress', () => {
-  it('absorbs a very high frequency of identical failures', () => {
+  it('absorbs a very high frequency of identical failures', async () => {
     const { deliveries } = collect();
     for (let index = 0; index < 20000; index += 1) {
       reportError(new Error('Failed to fetch'), 'network');
     }
-    flushMonitorEvents();
+    await deliver();
     const snapshot = monitorSnapshot();
     expect(snapshot).toHaveLength(1);
     expect(snapshot[0].count).toBe(MAX_MONITOR_COUNT);
     expect(deliveries).toHaveLength(1);
     expect(deliveries[0][0].count).toBe(MAX_MONITOR_COUNT);
+    expect(monitorDeliveryState()).toMatchObject({
+      attempted: MAX_MONITOR_COUNT,
+      delivered: MAX_MONITOR_COUNT,
+      pending: 0
+    });
   });
 
   it('installs once and disposes safely without a browser document', () => {

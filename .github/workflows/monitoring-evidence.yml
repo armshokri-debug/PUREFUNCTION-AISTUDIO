@@ -1,0 +1,44 @@
+name: Monitoring evidence
+
+# Temporary: verifies the production base-path bundle and its install checks,
+# then prints the guard, monitoring and receiver results last so they stay
+# readable at the end of the job log. Removed before the pull request is ready.
+on:
+  push:
+    branches: ['feat/error-monitoring-20261205']
+
+permissions:
+  contents: read
+
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - run: npx playwright install --with-deps chromium
+      # The exact production build from deploy.yml: base path and publishable key.
+      - name: Production base-path build
+        run: npx vite build --base=/${{ github.event.repository.name }}/ --outDir dist-production
+        env:
+          VITE_SUPABASE_URL: https://rugwzvztweiffprkxfdc.supabase.co
+          VITE_SUPABASE_ANON_KEY: sb_publishable_Z0naU2LSCJJNEUFWqkoyHg_0AJo4yiw
+      - name: Production base-path install checks
+        run: |
+          npx vite build --base=/${{ github.event.repository.name }}/ --outDir dist-base
+          node e2e/pwa.cjs dist-base /${{ github.event.repository.name }}/
+      - name: Strict guard self-test
+        run: node scripts/check-strict.cjs --self-test
+      - name: Strict guard on the repository settings
+        run: node scripts/check-strict.cjs
+      - name: Receiver container image builds
+        run: docker build --tag pure-function-monitor server/monitor
+      - name: Monitoring, receiver and pipeline tests
+        run: npx vitest run src/lib/__tests__/monitoring.test.ts server/monitor --reporter=verbose

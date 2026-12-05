@@ -2,25 +2,30 @@
  * Central failure monitoring
  *
  * One place records *what failed* and never *what it contained*. Every field is
- * a closed, allowlisted machine value: an email address, a client name, a coach
- * note, a workout value, a token or a password has no value it can become, even
- * inside a thrown object's `code`.
+ * a closed, allowlisted machine value, so an email address, a client name, a
+ * coach note, a workout value, a token or a password has no value it can become
+ * even inside a thrown object's code.
  *
- * Delivery is bounded and best effort. It never throws into a save, a sign-in or
- * a render, never blocks the interface and never retries in a loop: one delivery
- * per second at most, a hard cap per minute, and a receiver that fails three
- * times is paused for the session.
+ * Delivery is bounded on every path, manual flushes and account transitions
+ * included: one attempt per second, 20 per minute, one request in flight with an
+ * 8-second timeout, and a receiver that fails three times is paused for the
+ * session instead of being retried.
+ *
+ * Counts stay honest: attempted, delivered, failed and dropped occurrences are
+ * separate numbers, and a delivery carries deltas that add up to the session
+ * total.
+ *
+ * Sessions are isolated: a workspace or account change flushes under the same
+ * limits, aborts the request in flight, drops anything still pending and makes
+ * every older response stale, so nothing from one account reaches another.
  *
  * No network by default. Events stay in memory until a receiver is installed
  * explicitly through `setMonitorSink`, or the https-only `enableEndpointSink`
  * which only starts when the owner sets `VITE_ERROR_ENDPOINT`.
- *
- * Switching workspace clears everything: a coach's failures are never counted,
- * stored or delivered as a client's, and nothing survives the account switch.
  * ======================================================================== */
 
 /** Bumped whenever the event shape or a code changes. */
-export const MONITOR_VERSION = 2;
+export const MONITOR_VERSION = 3;
 
 /* ---------------- closed allowlists ---------------- */
 
@@ -41,9 +46,8 @@ const SQL_BY_STATE = {
   PT429: 'PT429'
 } as const;
 
-/** Known failure statuses. A 2xx/3xx status is never a recorded failure. */
+/** Known failure statuses. Status 0 is not one of them: it means no response. */
 const HTTP_BY_STATUS = {
-  0: 'http-0',
   400: 'http-400',
   401: 'http-401',
   403: 'http-403',
@@ -112,6 +116,10 @@ const CODE_SET: ReadonlySet<string> = new Set<string>([
   'http-error',
   ...FIXED_CODES
 ]);
+const CATEGORY_SET: ReadonlySet<string> = new Set<string>(CATEGORIES);
+const ROLE_SET: ReadonlySet<string> = new Set<string>(ROLES);
+const BUILD_SET: ReadonlySet<string> = new Set<string>(BUILDS);
+const KIND_SET: ReadonlySet<string> = new Set<string>(KINDS);
 
 /** Every code monitoring can hold; anything else becomes "unknown". */
 export const MONITOR_CODES: readonly MonitorCode[] = [
@@ -122,11 +130,6 @@ export const MONITOR_CODES: readonly MonitorCode[] = [
   'http-error',
   ...FIXED_CODES
 ];
-
-const CATEGORY_SET: ReadonlySet<string> = new Set<string>(CATEGORIES);
-const ROLE_SET: ReadonlySet<string> = new Set<string>(ROLES);
-const BUILD_SET: ReadonlySet<string> = new Set<string>(BUILDS);
-const KIND_SET: ReadonlySet<string> = new Set<string>(KINDS);
 
 /** A release is a short or full commit hash, or the literal "dev". */
 const RELEASE_PATTERN = /^(?:[0-9a-f]{7,40}|dev)$/;
@@ -167,10 +170,15 @@ export function monitorCodeFromSql(value: unknown): MonitorSqlCode | 'unknown' {
   return 'unknown';
 }
 
-/** Recognises a known failure status; a 2xx/3xx status is never a failure code. */
-export function monitorCodeFromHttp(status: unknown): MonitorHttpCode | 'unknown' {
+/**
+ * Recognises a known failure status. Status 0 is a missing response, so it is a
+ * network failure rather than an HTTP code; 2xx/3xx is not a failure at all.
+ */
+export function monitorCodeFromHttp(status: unknown): MonitorHttpCode | 'network' | 'unknown' {
   const value = Number(status);
-  if (!Number.isInteger(value) || value < 100 || value >= 600) return 'unknown';
+  if (!Number.isInteger(value)) return 'unknown';
+  if (value === 0) return 'network';
+  if (value < 100 || value >= 600) return 'unknown';
   for (const [raw, code] of Object.entries(HTTP_BY_STATUS)) {
     if (Number(raw) === value) return code;
   }
@@ -232,11 +240,13 @@ interface Stored extends MonitorRecord {
 export const MAX_MONITOR_RECORDS = 25;
 /** Highest count a single failure reports, so a loop cannot inflate it. */
 export const MAX_MONITOR_COUNT = 999;
-/** At most one scheduled delivery per second. */
+/** At most one delivery attempt per second, manual flushes included. */
 export const DELIVERY_INTERVAL_MS = 1000;
-/** Hard cap on deliveries inside one minute. */
+/** Hard cap on delivery attempts inside one minute. */
 export const DELIVERY_LIMIT_PER_WINDOW = 20;
 export const DELIVERY_WINDOW_MS = 60_000;
+/** One attempt in flight, aborted after this long. */
+export const DELIVERY_TIMEOUT_MS = 8000;
 /** A receiver that fails this many times in a row is paused for the session. */
 export const DELIVERY_FAILURE_LIMIT = 3;
 
@@ -248,16 +258,22 @@ let sink: MonitorSink | null = null;
 let release = defaultRelease();
 let build: MonitorBuild = 'demo';
 let role: MonitorRole = 'unknown';
+let generation = 0;
 let installed: (() => void) | null = null;
 
 let timer: ReturnType<typeof setTimeout> | null = null;
 let windowStart = 0;
 let windowDeliveries = 0;
-let attempts = 0;
-let failures = 0;
-let consecutiveFailures = 0;
-let skipped = 0;
+let lastAttemptAt = 0;
+let inFlight: { controller: AbortController; generation: number } | null = null;
+
 let paused = false;
+let consecutiveFailures = 0;
+let attemptedEvents = 0;
+let deliveredEvents = 0;
+let failedEvents = 0;
+let droppedEvents = 0;
+let skippedBatches = 0;
 
 function resolveRelease(value: unknown): string {
   if (typeof value !== 'string') return 'dev';
@@ -305,16 +321,18 @@ function kindFromError(error: unknown): MonitorKind {
 /* ---------------- recording ---------------- */
 
 function fingerprint(values: {
+  release: string;
+  build: MonitorBuild;
   role: MonitorRole;
   category: MonitorCategory;
   code: MonitorCode;
   kind: MonitorKind;
 }): string {
-  return `${values.role}|${values.category}|${values.code}|${values.kind}`;
+  return `${values.release}|${values.build}|${values.role}|${values.category}|${values.code}|${values.kind}`;
 }
 
 function schedule(): void {
-  if (!sink || paused || timer !== null || !pending.size) return;
+  if (!sink || paused || inFlight || timer !== null || !pending.size) return;
   timer = setTimeout(() => {
     timer = null;
     flush();
@@ -323,7 +341,7 @@ function schedule(): void {
 
 function record(category: MonitorCategory, code: MonitorCode, kind: MonitorKind): void {
   const now = Date.now();
-  const key = fingerprint({ role, category, code, kind });
+  const key = fingerprint({ release, build, role, category, code, kind });
   const existing = records.get(key);
   if (existing) {
     if (existing.count < MAX_MONITOR_COUNT) existing.count += 1;
@@ -340,6 +358,11 @@ function record(category: MonitorCategory, code: MonitorCode, kind: MonitorKind)
         }
       }
       if (oldestKey !== null) {
+        const dropped = records.get(oldestKey);
+        if (dropped) {
+          const left = dropped.count - dropped.sent;
+          if (left > 0) droppedEvents += left;
+        }
         records.delete(oldestKey);
         pending.delete(oldestKey);
       }
@@ -362,11 +385,12 @@ function record(category: MonitorCategory, code: MonitorCode, kind: MonitorKind)
   schedule();
 }
 
+/** One delivery attempt, under every bound: paused, in flight, interval, minute cap. */
 function flush(): void {
   const target = sink;
   if (!target || !pending.size) return;
-  if (paused) {
-    skipped += 1;
+  if (paused || inFlight) {
+    skippedBatches += 1;
     return;
   }
   const now = Date.now();
@@ -374,8 +398,8 @@ function flush(): void {
     windowStart = now;
     windowDeliveries = 0;
   }
-  if (windowDeliveries >= DELIVERY_LIMIT_PER_WINDOW) {
-    skipped += 1;
+  if (now - lastAttemptAt < DELIVERY_INTERVAL_MS || windowDeliveries >= DELIVERY_LIMIT_PER_WINDOW) {
+    skippedBatches += 1;
     return;
   }
   const batch: MonitorDelivery[] = [];
@@ -401,29 +425,53 @@ function flush(): void {
     stored.sent = stored.count;
   }
   if (!batch.length) return;
+  const occurrences = batch.reduce((sum, event) => sum + event.count, 0);
   windowDeliveries += 1;
-  attempts += 1;
-  try {
-    target(batch);
-  } catch {
-    recordDeliveryResult(false);
-  }
-}
-
-function clearRecords(): void {
-  records.clear();
-  pending.clear();
-  paused = false;
-  attempts = 0;
-  failures = 0;
-  consecutiveFailures = 0;
-  skipped = 0;
-  windowStart = 0;
-  windowDeliveries = 0;
+  lastAttemptAt = now;
+  attemptedEvents += occurrences;
   if (timer !== null) {
     clearTimeout(timer);
     timer = null;
   }
+  try {
+    target(batch);
+  } catch {
+    recordDeliveryResult(false, occurrences);
+  }
+}
+
+/** Records are per session: anything unsent when they clear is a dropped occurrence. */
+function clearRecords(): void {
+  for (const stored of records.values()) {
+    const left = stored.count - stored.sent;
+    if (left > 0) droppedEvents += left;
+  }
+  records.clear();
+  pending.clear();
+  if (timer !== null) {
+    clearTimeout(timer);
+    timer = null;
+  }
+}
+
+/**
+ * Ends the current workspace session: attempts a bounded delivery, aborts the
+ * request in flight, drops what is still pending and makes every older response
+ * stale, so nothing from this account can reach the next one.
+ */
+function rotate(): void {
+  flush();
+  if (inFlight) {
+    inFlight.controller.abort();
+    inFlight = null;
+  }
+  generation += 1;
+  clearRecords();
+  paused = false;
+  consecutiveFailures = 0;
+  windowStart = 0;
+  windowDeliveries = 0;
+  lastAttemptAt = 0;
 }
 
 /* ---------------- public API ---------------- */
@@ -443,19 +491,31 @@ export function setMonitorRelease(value: unknown): void {
 }
 
 /**
- * Sets the workspace the next events describe. A change of role or build
- * delivers what the previous workspace collected and then clears it, so events
- * are never counted, stored or delivered across an account switch.
+ * Sets the workspace the next events describe. A change of role or build ends
+ * the session, so events are never counted, stored or delivered across an
+ * account switch.
  */
 export function setMonitorContext(next: { role?: MonitorRole; build?: MonitorBuild }): void {
   try {
     const nextRole = next.role === undefined ? role : isMonitorRole(next.role) ? next.role : 'unknown';
     const nextBuild = next.build === undefined ? build : isMonitorBuild(next.build) ? next.build : build;
     if (nextRole === role && nextBuild === build) return;
-    flushMonitorEvents();
     role = nextRole;
     build = nextBuild;
-    clearRecords();
+    rotate();
+  } catch {
+    /* monitoring never interrupts the app */
+  }
+}
+
+/**
+ * Ends the current session without changing role or build: call it when the
+ * signed-in account changes, so a same-role switch (coach to coach) is isolated
+ * and an old response can never be counted against the new account.
+ */
+export function startMonitorSession(): void {
+  try {
+    rotate();
   } catch {
     /* monitoring never interrupts the app */
   }
@@ -475,14 +535,16 @@ export function reportFailure(input: {
   }
 }
 
-/** HTTP failures keep an allowlisted status; the bodies are dropped. */
+/** HTTP failures keep an allowlisted status; status 0 is a network failure. */
 export function reportHttpFailure(
   category: MonitorCategory,
   status: unknown,
   kind: MonitorKind | string = 'Unknown'
 ): void {
   try {
-    record(resolveCategory(category), monitorCodeFromHttp(status), resolveKind(kind));
+    const code = monitorCodeFromHttp(status);
+    if (code === 'network') record('network', 'network', resolveKind(kind));
+    else record(resolveCategory(category), code, resolveKind(kind));
   } catch {
     /* monitoring never interrupts the app */
   }
@@ -540,18 +602,24 @@ export function setMonitorSink(next: MonitorSink | null): void {
 }
 
 /**
- * Called by a receiver once it knows the outcome. A rejection or a non-2xx
- * response counts as one failure; three in a row pause delivery for the
- * session instead of retrying, which is what prevents a retry storm.
+ * Called by a receiver once it knows the outcome. A rejection, a timeout or a
+ * non-2xx response counts as one failure; three in a row pause delivery for the
+ * session instead of retrying. A result from an older session is ignored.
  */
-export function recordDeliveryResult(ok: boolean): void {
+export function recordDeliveryResult(
+  ok: boolean,
+  occurrences: number,
+  generationAtSend: number = generation
+): void {
   try {
+    if (generationAtSend !== generation) return;
     if (ok) {
+      deliveredEvents += occurrences;
       consecutiveFailures = 0;
       paused = false;
       return;
     }
-    failures += 1;
+    failedEvents += occurrences;
     consecutiveFailures += 1;
     if (consecutiveFailures >= DELIVERY_FAILURE_LIMIT) paused = true;
   } catch {
@@ -561,36 +629,69 @@ export function recordDeliveryResult(ok: boolean): void {
 
 /**
  * Optional receiver for an owner-approved endpoint: https only, no cookies, no
- * referrer. Every request is attempted once; a rejection or non-2xx answer is
- * counted and never retried, and three in a row pause delivery.
+ * referrer, one request in flight and an 8-second timeout. A loopback http URL
+ * is accepted only with the explicit test option.
  */
-export function enableEndpointSink(url: string): boolean {
+export function enableEndpointSink(
+  url: string,
+  options: { allowInsecureLoopback?: boolean } = {}
+): boolean {
   try {
     const parsed = new URL(url);
-    if (parsed.protocol !== 'https:') return false;
+    const loopback =
+      parsed.hostname === '127.0.0.1' ||
+      parsed.hostname === 'localhost' ||
+      parsed.hostname === '::1' ||
+      parsed.hostname === '[::1]';
+    const allowed =
+      parsed.protocol === 'https:' ||
+      (options.allowInsecureLoopback === true && parsed.protocol === 'http:' && loopback);
+    if (!allowed) return false;
     const endpoint = parsed.toString();
-    setMonitorSink((batch) => {
-      void sendBatch(endpoint, batch);
-    });
+    setMonitorSink((batch) => postBatch(endpoint, batch, generation));
     return true;
   } catch {
     return false;
   }
 }
 
-async function sendBatch(endpoint: string, batch: readonly MonitorDelivery[]): Promise<void> {
+function postBatch(endpoint: string, batch: readonly MonitorDelivery[], sentIn: number): void {
+  const occurrences = batch.reduce((sum, event) => sum + event.count, 0);
+  if (inFlight) {
+    // The bound is one request at a time; this attempt never leaves the device.
+    droppedEvents += occurrences;
+    return;
+  }
+  const controller = new AbortController();
+  inFlight = { controller, generation: sentIn };
+  let done = false;
+  let timeout: ReturnType<typeof setTimeout> | null = null;
+  const finish = (ok: boolean): void => {
+    if (done) return;
+    done = true;
+    if (timeout !== null) clearTimeout(timeout);
+    if (inFlight && inFlight.controller === controller) inFlight = null;
+    recordDeliveryResult(ok, occurrences, sentIn);
+  };
+  // The timeout ends the attempt even when the transport ignores the signal.
+  timeout = setTimeout(() => {
+    controller.abort();
+    finish(false);
+  }, DELIVERY_TIMEOUT_MS);
   try {
-    const response = await fetch(endpoint, {
+    void fetch(endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ version: MONITOR_VERSION, events: batch }),
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
-      keepalive: true
-    });
-    recordDeliveryResult(response.ok);
+      keepalive: true,
+      signal: controller.signal
+    })
+      .then((response) => finish(response.ok))
+      .catch(() => finish(false));
   } catch {
-    recordDeliveryResult(false);
+    finish(false);
   }
 }
 
@@ -613,26 +714,40 @@ export function monitorSnapshot(): MonitorRecord[] {
 }
 
 export interface MonitorDeliveryState {
-  attempts: number;
-  failures: number;
-  consecutiveFailures: number;
+  /** occurrences handed to a receiver */
+  attempted: number;
+  /** occurrences a receiver confirmed with a 2xx answer */
+  delivered: number;
+  /** occurrences in a batch that was rejected, timed out or threw */
+  failed: number;
+  /** occurrences discarded before delivery: session changes and dropped records */
+  dropped: number;
+  /** occurrences still waiting in memory */
+  pending: number;
+  /** flushes refused by a bound */
   skipped: number;
   paused: boolean;
-  deliveriesInWindow: number;
+  inFlight: boolean;
+  generation: number;
 }
 
 export function monitorDeliveryState(): MonitorDeliveryState {
+  let waiting = 0;
+  for (const stored of records.values()) waiting += stored.count - stored.sent;
   return {
-    attempts,
-    failures,
-    consecutiveFailures,
-    skipped,
+    attempted: attemptedEvents,
+    delivered: deliveredEvents,
+    failed: failedEvents,
+    dropped: droppedEvents,
+    pending: waiting,
+    skipped: skippedBatches,
     paused,
-    deliveriesInWindow: windowDeliveries
+    inFlight: inFlight !== null,
+    generation
   };
 }
 
-/** Delivers pending events now, still under the pause and per-minute bounds. */
+/** Delivers pending events now, under the same bounds as a scheduled flush. */
 export function flushMonitorEvents(): void {
   try {
     if (timer !== null) {
@@ -648,11 +763,26 @@ export function flushMonitorEvents(): void {
 /** Clears events, receiver, bounds and context. Tests and diagnostics only. */
 export function resetMonitor(): void {
   try {
+    if (inFlight) {
+      inFlight.controller.abort();
+      inFlight = null;
+    }
     sink = null;
     release = defaultRelease();
     role = 'unknown';
     build = 'demo';
+    generation = 0;
     clearRecords();
+    paused = false;
+    consecutiveFailures = 0;
+    attemptedEvents = 0;
+    deliveredEvents = 0;
+    failedEvents = 0;
+    droppedEvents = 0;
+    skippedBatches = 0;
+    windowStart = 0;
+    windowDeliveries = 0;
+    lastAttemptAt = 0;
   } catch {
     /* monitoring never interrupts the app */
   }
