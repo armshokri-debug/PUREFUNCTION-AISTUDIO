@@ -3,7 +3,6 @@
 // so the migration can be verified from CI logs on a device with no local shell.
 // Exits non-zero whenever tsc reports an error, which is what makes the log readable.
 import { spawnSync } from 'node:child_process';
-import path from 'node:path';
 
 const onlyCode = process.env.AUDIT_CODE ?? '';
 const detailCap = Number(process.env.AUDIT_LIMIT ?? 120);
@@ -29,9 +28,11 @@ console.log(`tsc: ${(version.stdout ?? '').trim()} | ${strictFlags}`);
 try {
   const config = JSON.parse(resolved.stdout);
   const files = config.files ?? [];
-  const spot = ['src/WorkspaceApp.tsx', 'src/components/BodyFigure.tsx', 'src/lib/workouts.ts'];
-  const present = spot.map((file) => `${file}=${files.includes(path.resolve(file)) ? 'yes' : 'NO'}`);
-  console.log(`files checked: ${files.length} | spot-check: ${present.join(' ')}`);
+  const named = (needle) => files.filter((file) => file.includes(needle));
+  const sample = [...named('WorkspaceApp'), ...named('BodyFigure'), ...named('workouts')];
+  console.log(`files checked: ${files.length}`);
+  console.log(`spot-check: ${sample.length ? sample.slice(0, 4).join(' ') : 'none of the expected files'}`);
+  console.log(`first files: ${files.slice(0, 2).join(' ')}`);
 } catch {
   console.log('files checked: unavailable');
 }
@@ -51,8 +52,12 @@ const outOfScope = spawnSync(
 const outOfScopeErrors = `${outOfScope.stdout ?? ''}\n${outOfScope.stderr ?? ''}`
   .split('\n')
   .filter((line) => /^(.+?)\(\d+,\d+\): error TS\d+:/.test(line));
-console.log(`scripts/migration/invite-flow-integration.ts (outside app lint scope): ${outOfScopeErrors.length} error(s)`);
+console.log(`scripts/migration/invite-flow-integration.ts (outside app lint scope): exit ${outOfScope.status}, ${outOfScopeErrors.length} error(s)`);
 for (const line of outOfScopeErrors.slice(0, 20)) console.log(`  ${line}`);
+const rawOutOfScope = `${outOfScope.stdout ?? ''}${outOfScope.stderr ?? ''}`.split('\n').filter((line) => line.trim());
+if (!outOfScopeErrors.length) {
+  for (const line of rawOutOfScope.slice(0, 5)) console.log(`  raw: ${line}`);
+}
 const output = `${run.stdout ?? ''}\n${run.stderr ?? ''}`;
 const errors = [];
 for (const line of output.split('\n')) {

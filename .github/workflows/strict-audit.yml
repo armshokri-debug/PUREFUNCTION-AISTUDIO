@@ -23,4 +23,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --legacy-peer-deps
+      # The exact production build from deploy.yml (bundling only: no server, database,
+      # deploy or smoke call). Proves the release bundle still builds under strict types.
+      - name: Production build parity
+        run: npx vite build --base=/${{ github.event.repository.name }}/ --outDir dist-production
+        env:
+          VITE_SUPABASE_URL: https://rugwzvztweiffprkxfdc.supabase.co
+          VITE_SUPABASE_ANON_KEY: sb_publishable_Z0naU2LSCJJNEUFWqkoyHg_0AJo4yiw
       - run: node scripts/strict-audit.mjs
