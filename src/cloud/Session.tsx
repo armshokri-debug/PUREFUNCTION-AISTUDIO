@@ -4,7 +4,7 @@ import { isCloud, supabase, supabaseUrl } from './supabase';
 import { clearPendingRecovery, hasPendingRecovery, markPendingRecovery } from './recoveryGate';
 import { clearPendingInvite, hasPendingInvite, markPendingInvite, getPendingCoachInvite, markPendingCoachInvite, type PendingCoachInvite } from './inviteGate';
 import { signInWithGoogleEmailFallback } from '../../supabase/functions/_shared/google-email-alias';
-import { reportAuthFailure, reportError, reportFailure, reportHttpFailure } from '../lib/monitoring';
+import { monitorCodeFromSql, reportAuthFailure, reportError, reportFailure, reportHttpFailure } from '../lib/monitoring';
 
 export interface Profile {
   id: string;
@@ -109,7 +109,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       .maybeSingle();
     if (request !== profileRequest.current || resetPending.current || resetCompleted.current) return null;
     if (error || !data || !['coach', 'client'].includes(data.role)) {
-      reportFailure({ category: 'auth', code: error ? error.code : 'profile-missing', kind: 'AuthError' });
+      reportFailure({ category: 'auth', code: error ? monitorCodeFromSql(error.code) : 'profile-missing', kind: 'AuthError' });
       setProfile(null);
       setStatus('no-access');
       return null;
@@ -130,7 +130,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const { data: ready, error: gateError } = await supabase.rpc('pf_my_password_ready');
       if (request !== profileRequest.current || resetPending.current || invitePending.current || resetCompleted.current) return null;
       if (gateError) {
-        reportFailure({ category: 'auth', code: gateError.code, kind: 'AuthError' });
+        reportFailure({ category: 'auth', code: monitorCodeFromSql(gateError.code), kind: 'AuthError' });
         setProfile(null);
         setStatus('no-access');
         return 'Could not check account activation. Please try again.';
