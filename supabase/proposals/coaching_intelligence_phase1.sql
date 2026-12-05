@@ -304,6 +304,13 @@ CREATE POLICY "client trainers owner update" ON public.client_trainers FOR UPDAT
   USING ((SELECT private.pf_is_org_owner(private.pf_org_of_client(client_id))))
   WITH CHECK ((SELECT private.pf_is_org_owner(private.pf_org_of_client(client_id))));
 
+/* A policy without a table privilege is dead code: grant the operations each
+ * role needs, then let RLS restrict the rows. */
+GRANT SELECT ON public.organizations, public.locations, public.org_members,
+  public.client_trainers TO authenticated;
+GRANT UPDATE ON public.organizations TO authenticated;
+GRANT INSERT, UPDATE ON public.locations, public.org_members, public.client_trainers TO authenticated;
+
 /* ---------------- server-enforced attribution ---------------- */
 
 CREATE OR REPLACE FUNCTION private.pf_attribution() RETURNS trigger
