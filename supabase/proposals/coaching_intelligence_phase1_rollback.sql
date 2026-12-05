@@ -33,6 +33,25 @@ BEGIN
   EXECUTE replace(def, phase_guard, 'IF auth.uid() IS NULL OR p_client_id IS DISTINCT FROM private.my_client_id() THEN');
 END $guard$;
 
+
+DO $transfer$
+DECLARE def text := pg_get_functiondef('public.pf_transfer_team_client(text,uuid,uuid)'::regprocedure);
+        assignments text := $old$DELETE FROM public.coach_client_assignments WHERE client_id=p_client_id AND coach_id=current_owner;
+ INSERT INTO public.coach_client_assignments(coach_id,client_id,assignment_role)
+ VALUES(p_new_coach_id,p_client_id,'primary')
+ ON CONFLICT (coach_id,client_id) DO UPDATE SET assignment_role='primary', revoked_at=NULL;$old$;
+        ownership text := $old$IF NOT private.pf_is_org_owner(private.pf_org_of_client(p_client_id)) THEN
+  RAISE EXCEPTION 'Transfer requires the client organization owner' USING ERRCODE='42501';
+ END IF;
+ UPDATE public.clients SET coach_id=p_new_coach_id WHERE id=p_client_id;$old$;
+BEGIN
+  IF length(def)-length(replace(def, assignments, '')) <> length(assignments)
+     OR length(def)-length(replace(def, ownership, '')) <> length(ownership) THEN
+    RAISE EXCEPTION 'Phase 1 transfer definition differs from approved baseline' USING ERRCODE='55000';
+  END IF;
+  EXECUTE replace(replace(def, assignments, $new$DELETE FROM public.coach_client_assignments WHERE client_id=p_client_id;
+ INSERT INTO public.coach_client_assignments(coach_id,client_id) VALUES(p_new_coach_id,p_client_id);$new$), ownership, $new$UPDATE public.clients SET coach_id=p_new_coach_id WHERE id=p_client_id;$new$);
+END $transfer$;
 /* 2. Phase 1 policies on new and extended tables. */
 DROP POLICY IF EXISTS "organizations member read" ON public.organizations;
 DROP POLICY IF EXISTS "organizations owner write" ON public.organizations;

@@ -246,5 +246,26 @@ begin
 end $deactivated$;
 reset role;
 
+
+-- The legacy transfer promotes an existing grantee without dropping other trainers.
+update public.org_members set deactivated_at=null;
+insert into public.coach_client_assignments (coach_id,client_id,assignment_role)
+values ('00000000-0000-4000-8000-000000000001','client-a','contributing');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+select public.pf_transfer_team_client('client-a','00000000-0000-4000-8000-000000000002',
+  '00000000-0000-4000-8000-000000000003');
+reset role;
+do $transfer$
+begin
+  if (select count(*) from public.coach_client_assignments where client_id='client-a') <> 2
+     or not exists (select 1 from public.coach_client_assignments where client_id='client-a' and
+       coach_id='00000000-0000-4000-8000-000000000003' and assignment_role='primary')
+     or not exists (select 1 from public.coach_client_assignments where client_id='client-a' and
+       coach_id='00000000-0000-4000-8000-000000000001' and assignment_role='contributing') then
+    raise exception 'transfer removed shared access or failed to promote the new primary';
+  end if;
+end $transfer$;
+
 rollback;
 select 'PASS phase 1 assertions' as result;

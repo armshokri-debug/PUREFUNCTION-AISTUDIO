@@ -682,3 +682,39 @@ CREATE POLICY "inbody scoped update" ON storage.objects AS PERMISSIVE FOR UPDATE
 CREATE POLICY "inbody scoped upload" ON storage.objects AS PERMISSIVE FOR INSERT TO authenticated WITH CHECK (((bucket_id = 'inbody-printouts'::text) AND private.can_manage_client((storage.foldername(name))[1])));
 CREATE POLICY "message media scoped read" ON storage.objects AS PERMISSIVE FOR SELECT TO authenticated USING (((bucket_id = 'message-media'::text) AND (private.can_manage_client((storage.foldername(name))[1]) OR ((storage.foldername(name))[1] = private.my_client_id()))));
 CREATE POLICY "message media scoped upload" ON storage.objects AS PERMISSIVE FOR INSERT TO authenticated WITH CHECK (((bucket_id = 'message-media'::text) AND (private.can_manage_client((storage.foldername(name))[1]) OR ((storage.foldername(name))[1] = private.my_client_id()))));
+
+CREATE TABLE private.client_deletion_jobs (client_id text);
+CREATE TABLE private.client_deletion_leases (client_id text, expires_at timestamptz);
+CREATE TABLE private.coach_team_audit (actor_id uuid, action text, subject_id uuid, client_id text, previous_owner_id uuid);
+CREATE FUNCTION public.pf_head_coach() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=''
+AS $$ SELECT EXISTS (SELECT 1 FROM private.settings s JOIN auth.users u ON u.email=s.value
+  WHERE s.key='coach_email' AND u.id=auth.uid()) $$;
+CREATE FUNCTION private.pf_active_team_coach(uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=''
+AS $$ SELECT EXISTS (SELECT 1 FROM public.profiles WHERE id=$1 AND role='coach') $$;
+CREATE OR REPLACE FUNCTION public.pf_transfer_team_client(p_client_id text, p_expected_coach_id uuid, p_new_coach_id uuid)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE current_owner uuid;
+BEGIN
+ IF NOT public.pf_head_coach() OR NOT private.basic_is_coach() THEN RAISE EXCEPTION 'Head coach only' USING ERRCODE='42501'; END IF;
+ IF p_expected_coach_id IS NULL OR p_new_coach_id IS NULL OR p_expected_coach_id=p_new_coach_id THEN RAISE EXCEPTION 'Choose a different active coach' USING ERRCODE='22023'; END IF;
+ -- Same lock order as archive: team lifecycle then client, then deletion lease.
+ PERFORM pg_advisory_xact_lock(hashtextextended('pf:team-lifecycle',0));
+ SELECT coach_id INTO current_owner FROM public.clients WHERE id=p_client_id FOR UPDATE;
+ IF NOT FOUND OR current_owner IS DISTINCT FROM p_expected_coach_id THEN RAISE EXCEPTION 'Client assignment changed; refresh first' USING ERRCODE='PT409'; END IF;
+ IF NOT private.pf_active_team_coach(p_new_coach_id) THEN RAISE EXCEPTION 'Destination coach is not active' USING ERRCODE='PT409'; END IF;
+ IF EXISTS(SELECT 1 FROM private.client_deletion_jobs j WHERE j.client_id=p_client_id)
+ OR EXISTS(SELECT 1 FROM private.client_deletion_leases l WHERE l.client_id=p_client_id AND l.expires_at>clock_timestamp()) THEN
+  RAISE EXCEPTION 'Client has a deletion operation; resolve it before transfer' USING ERRCODE='PT409';
+ END IF;
+ UPDATE public.clients SET coach_id=p_new_coach_id WHERE id=p_client_id;
+ DELETE FROM public.coach_client_assignments WHERE client_id=p_client_id;
+ INSERT INTO public.coach_client_assignments(coach_id,client_id) VALUES(p_new_coach_id,p_client_id);
+ INSERT INTO private.coach_team_audit(actor_id,action,subject_id,client_id,previous_owner_id) VALUES(auth.uid(),'transfer_client',p_new_coach_id,p_client_id,current_owner);
+ RETURN true;
+END;
+$function$
+;

@@ -313,6 +313,25 @@ ALTER POLICY "assignment own read" ON public.coach_client_assignments
          (SELECT private.pf_is_org_owner(private.pf_org_of_client(client_id)) AND private.pf_org_of_client(client_id) IS NOT NULL));
 CREATE POLICY "assignments owner insert" ON public.coach_client_assignments FOR INSERT TO authenticated
   WITH CHECK ((SELECT private.pf_is_org_owner(private.pf_org_of_client(client_id))));
+
+DO $transfer$
+DECLARE def text := pg_get_functiondef('public.pf_transfer_team_client(text,uuid,uuid)'::regprocedure);
+        assignments text := $old$DELETE FROM public.coach_client_assignments WHERE client_id=p_client_id;
+ INSERT INTO public.coach_client_assignments(coach_id,client_id) VALUES(p_new_coach_id,p_client_id);$old$;
+        ownership text := $old$UPDATE public.clients SET coach_id=p_new_coach_id WHERE id=p_client_id;$old$;
+BEGIN
+  IF length(def)-length(replace(def, assignments, '')) <> length(assignments)
+     OR length(def)-length(replace(def, ownership, '')) <> length(ownership) THEN
+    RAISE EXCEPTION 'Phase 1 transfer definition differs from approved baseline' USING ERRCODE='55000';
+  END IF;
+  EXECUTE replace(replace(def, assignments, $new$DELETE FROM public.coach_client_assignments WHERE client_id=p_client_id AND coach_id=current_owner;
+ INSERT INTO public.coach_client_assignments(coach_id,client_id,assignment_role)
+ VALUES(p_new_coach_id,p_client_id,'primary')
+ ON CONFLICT (coach_id,client_id) DO UPDATE SET assignment_role='primary', revoked_at=NULL;$new$), ownership, $new$IF NOT private.pf_is_org_owner(private.pf_org_of_client(p_client_id)) THEN
+  RAISE EXCEPTION 'Transfer requires the client organization owner' USING ERRCODE='42501';
+ END IF;
+ UPDATE public.clients SET coach_id=p_new_coach_id WHERE id=p_client_id;$new$);
+END $transfer$;
 CREATE POLICY "assignments owner update" ON public.coach_client_assignments FOR UPDATE TO authenticated
   USING ((SELECT private.pf_is_org_owner(private.pf_org_of_client(client_id))))
   WITH CHECK ((SELECT private.pf_is_org_owner(private.pf_org_of_client(client_id))));
