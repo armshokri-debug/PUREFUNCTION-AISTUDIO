@@ -94,12 +94,20 @@ end $handover$;
 
 /* ---------------- audit trail ---------------- */
 do $audit$
-declare rows int; deleting int;
+declare rows int;
 begin
+  -- The fixture inserted client-a before the trigger existed, so the trail starts
+  -- with this workout's insert and update.
   select count(*) into rows from private.audit_events where client_id='client-a';
-  if rows < 3 then raise exception 'audit rows missing for insert and update (%)', rows; end if;
+  if rows < 2 then raise exception 'audit rows missing for insert and update (%)', rows; end if;
+  if not exists (select 1 from private.audit_events where subject='workouts' and action='insert' and client_id='client-a')
+  then raise exception 'insert is not audited'; end if;
+  if not exists (select 1 from private.audit_events where subject='workouts' and action='update' and client_id='client-a')
+  then raise exception 'update is not audited'; end if;
   if exists (select 1 from private.audit_events where subject='workouts' and changed_fields && array['data'])
   then raise exception 'audit recorded a value instead of a field name'; end if;
+  if exists (select 1 from private.audit_events where actor_id is null)
+  then raise exception 'an audit row has no actor'; end if;
 end $audit$;
 
 set local role authenticated;
