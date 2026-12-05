@@ -3,6 +3,16 @@
 \set ON_ERROR_STOP on
 begin;
 
+-- Only synthetic rows, only in this disposable database: start from a clean slate
+-- so the same file can run again after a rollback and re-application.
+delete from private.audit_events where client_id in ('client-a','client-b');
+delete from private.program_versions where program_id in ('tpl-new');
+delete from public.workouts where id = 'wo-new';
+delete from public.coach_notes_secure where id like 'note-new%';
+delete from public.program_templates where id = 'tpl-new';
+delete from private.org_guidelines;
+update public.org_members set deactivated_at = null;
+
 do $structure$
 begin
   if to_regclass('public.organizations') is null or to_regclass('public.locations') is null
