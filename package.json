@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
+    "check:strict": "node scripts/check-strict.cjs",
     "test": "vitest run"
   },
   "dependencies": {

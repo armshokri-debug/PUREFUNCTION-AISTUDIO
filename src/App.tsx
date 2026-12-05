@@ -3,9 +3,9 @@ import { useSession } from './cloud/Session';
 import { isCoachSignup } from '../supabase/functions/_shared/app-url';
 import { AuthScreen, LoadingScreen, NewPasswordScreen, ResetCompleteScreen, NoAccessScreen, AcceptInvitationScreen, CoachInviteSessionScreen } from './cloud/AuthScreen';
 import { refCodeFromUrl } from './cloud/referrals';
+import { reportError } from './lib/monitoring';
 
 // Keep the signed-out route independent of the workout, nutrition and coach workspace graph.
-// Keep seeded demo clients out of the signed-in workspace download.
 const LocalApp = lazy(() => import('./LocalApp'));
 const CloudApp = lazy(() => import('./WorkspaceApp').then(m => ({ default: m.CloudApp })));
 const ReferralLanding = lazy(() => import('./components/ReferralLanding').then(m => ({ default: m.ReferralLanding })));
@@ -13,6 +13,8 @@ const ReferralLanding = lazy(() => import('./components/ReferralLanding').then(m
 class EntryBoundary extends React.Component<{children: React.ReactNode}, {failed: boolean}> {
   state = {failed: false};
   static getDerivedStateFromError() { return {failed: true}; }
+  // Record the failure class only: monitoring never keeps the message or a stack.
+  componentDidCatch(error: Error) { reportError(error, 'render'); }
   render() {
     if (!this.state.failed) return this.props.children;
     return <main role="alert" className="max-w-md mx-auto p-6 space-y-3"><h1 className="font-bold text-xl">The workspace could not load</h1><p>Check your connection. If you have unsaved work, reconnect before reloading.</p><button type="button" className="min-h-[44px] rounded-xl bg-[#111827] text-white px-4" onClick={() => window.location.reload()}>Reload app</button></main>;
@@ -48,4 +50,3 @@ function SignedOut() {
   if (code) return <ReferralLanding code={code} onSignIn={() => setCode(null)} />;
   return <AuthScreen />;
 }
-

@@ -18,10 +18,21 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --legacy-peer-deps
+      # A skipped strict flag still compiles, so the settings are checked directly.
+      - run: node scripts/check-strict.cjs --self-test
+      - run: node scripts/check-strict.cjs
       - run: npx playwright install --with-deps chromium
       - run: node --check scripts/backup/isolated-restore-rehearsal.cjs
       - run: npm run lint
       - run: npm test
+      - run: node e2e/monitor-receiver.mjs
+      - run: npx vite build --outDir dist-base-cloud --base=/PUREFUNCTION-AISTUDIO/
+        env:
+          VITE_SUPABASE_URL: https://mock.supabase.co
+          VITE_SUPABASE_ANON_KEY: anon
+      - run: npx vite build --outDir dist-base --base=/PUREFUNCTION-AISTUDIO/
+      - run: node e2e/pwa.cjs dist-base /PUREFUNCTION-AISTUDIO/
+      - run: docker build -t pf-monitor-ci server/monitor
       - run: npm run build
       - run: node e2e/responsive-check.cjs dist
       - run: node e2e/library.cjs dist visual-review
