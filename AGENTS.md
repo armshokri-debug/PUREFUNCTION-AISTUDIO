@@ -59,3 +59,8 @@ After maintainer changes land, AI Studio must load current main before the next 
 ## Status — template editing, 2026-11-14
 
 Template editor source is in main from cd78c8745679db1fb74e7150b9351f6d7a2f00cb; its Recovery validation run 43565679110 passed, including PWA and focused editing tests. With explicit owner approval, the exact reviewed SQL proposal was applied as Supabase migration 20261114064338 (secure_program_template_editing). The applied copy is archived in supabase/recovered_migrations/. No production test fixtures or application-record writes were executed. Catalog/privilege checks and read-only denial checks passed; anonymous HTTP RPC access returns 42501. Local synthetic tests also cover malformed payloads, two-connection stale writes and scoped schema rollback. Positive real-account template saving remains unverified. Frontend publication is separate; check its actual deployment/smoke run before claiming the editor is live. AI Studio must synchronize current main before the next task.
+
+
+## Status — TypeScript strict mode, 2026-12-05
+
+`tsconfig.json` now sets `"strict": true`; see [the strict-mode record](docs/TYPESCRIPT_STRICT_2026-12-04.md). A temporary control file proved all five strict flags are enforced, and the application sources already passed: no `any`, `@ts-ignore`, assertion or compiler setting was added or weakened. `npm run lint` is now the strict gate; run `npm test`, `npm run build`, both browser builds and the production base-path bundle before releasing. Strict mode does not publish anything, does not change the database, RLS, authentication or coach/client workflows, and does not replace the manual Deploy workflow.
