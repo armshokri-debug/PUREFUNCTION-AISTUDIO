@@ -6,7 +6,7 @@ import { supabase } from './cloud/supabase';
 import { ProfilePhotoButton } from './components/client/ProfilePhotoButton';
 import { useSession, Profile } from './cloud/Session';
 import { LoadingScreen } from './cloud/AuthScreen';
-import { ClientsStore, SyncState, useCloudClientsStore, useLocalClientsStore } from './cloud/useClientsStore';
+import { ClientsStore, SyncState, useCloudClientsStore } from './cloud/useClientsStore';
 import { ExerciseLibraryProvider } from './state/ExerciseLibrary';
 import { ReferView } from './components/client/ReferView';
 import { ReferralsPanel } from './components/coach/ReferralsPanel';
@@ -84,15 +84,6 @@ const COACH_NAV_ITEMS: {
  * Entry: local demo (no cloud configured) or signed-in cloud workspace
  * ======================================================================== */
 
-export function LocalApp() {
-  const store = useLocalClientsStore();
-  return (
-    <ExerciseLibraryProvider>
-      <Workspace store={store} profile={null} />
-    </ExerciseLibraryProvider>
-  );
-}
-
 export function CloudApp({ profile }: { profile: Profile }) {
   const { signOut } = useSession();
   const store = useCloudClientsStore(profile);
@@ -166,7 +157,7 @@ function writeSaved(key: string, value: string): void {
   }
 }
 
-function Workspace({ store, profile }: { store: ClientsStore; profile: Profile | null }) {
+export function Workspace({ store, profile }: { store: ClientsStore; profile: Profile | null }) {
   const { signOut } = useSession();
   const { clients, setClients, sync } = store;
   const isClientUser = profile?.role === 'client';

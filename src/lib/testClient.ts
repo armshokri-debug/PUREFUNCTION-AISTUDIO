@@ -1,5 +1,5 @@
 import { ClientProfile } from '../types';
-import { EXERCISES_LIBRARY } from '../data/mockData';
+import { EXERCISES_LIBRARY } from '../data/coreExercises';
 import { createClientProfile } from './clients';
 import { addDays, blankWorkout, defaultBlockFor, startOfWeek, todayISO } from './workouts';
 

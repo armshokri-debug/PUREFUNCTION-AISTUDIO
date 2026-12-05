@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { ClientProfile, Workout } from '../types';
-import { INITIAL_CLIENTS } from '../data/mockData';
-import { migrateClient } from '../lib/workouts';
-import { usePersistentState } from '../lib/storage';
 import { stableStringify, supabase } from './supabase';
 import type { Profile } from './Session';
 import { workoutResults } from './workoutResults';
@@ -23,31 +20,6 @@ export interface ClientsStore {
   loadError: string | null;
   flush: () => Promise<boolean>;
   refreshRoster: () => Promise<boolean>;
-}
-
-/* ---------------------------------------------------------------------------
- * Local demo mode (no cloud): everything stays in this browser
- * ------------------------------------------------------------------------- */
-
-function loadLocalClients(): ClientProfile[] {
-  try {
-    const old = localStorage.getItem('pf.clients.v1');
-    if (old) return (JSON.parse(old) as ClientProfile[]).map((c) => migrateClient(c));
-  } catch {
-    /* ignore */
-  }
-  return INITIAL_CLIENTS.map((c) => migrateClient(c));
-}
-
-export function useLocalClientsStore(): ClientsStore {
-  const [clients, setClients] = usePersistentState<ClientProfile[]>('pf.clients.v2', loadLocalClients);
-  const forgetClient = useCallback(
-    (id: string) => {
-      setClients((prev) => prev.filter((c) => c.id !== id));
-    },
-    [setClients]
-  );
-  return { clients, setClients, forgetClient, loaded: true, sync: 'saved', loadError: null, flush: async () => true, refreshRoster: async () => true };
 }
 
 /* ---------------------------------------------------------------------------
