@@ -3,6 +3,7 @@
 // so the migration can be verified from CI logs on a device with no local shell.
 // Exits non-zero whenever tsc reports an error, which is what makes the log readable.
 import { spawnSync } from 'node:child_process';
+import path from 'node:path';
 
 const onlyCode = process.env.AUDIT_CODE ?? '';
 const detailCap = Number(process.env.AUDIT_LIMIT ?? 120);
@@ -23,6 +24,35 @@ try {
   /* --showConfig did not return JSON; the default line above says so */
 }
 console.log(`tsc: ${(version.stdout ?? '').trim()} | ${strictFlags}`);
+
+// Prove that the compiler really checks the application files, not just the probe.
+try {
+  const config = JSON.parse(resolved.stdout);
+  const files = config.files ?? [];
+  const spot = ['src/WorkspaceApp.tsx', 'src/components/BodyFigure.tsx', 'src/lib/workouts.ts'];
+  const present = spot.map((file) => `${file}=${files.includes(path.resolve(file)) ? 'yes' : 'NO'}`);
+  console.log(`files checked: ${files.length} | spot-check: ${present.join(' ')}`);
+} catch {
+  console.log('files checked: unavailable');
+}
+
+// Files the repository's lint scope has always excluded (node/Deno harnesses).
+// Reported for the audit only; this pass never decides whether the gate passes.
+const outOfScope = spawnSync(
+  'npx',
+  [
+    'tsc', '--noEmit', '--strict', '--pretty', 'false',
+    '--target', 'ES2022', '--module', 'ESNext', '--moduleResolution', 'bundler',
+    '--allowImportingTsExtensions', '--types', 'node',
+    'scripts/migration/invite-flow-integration.ts'
+  ],
+  { encoding: 'utf8' }
+);
+const outOfScopeErrors = `${outOfScope.stdout ?? ''}\n${outOfScope.stderr ?? ''}`
+  .split('\n')
+  .filter((line) => /^(.+?)\(\d+,\d+\): error TS\d+:/.test(line));
+console.log(`scripts/migration/invite-flow-integration.ts (outside app lint scope): ${outOfScopeErrors.length} error(s)`);
+for (const line of outOfScopeErrors.slice(0, 20)) console.log(`  ${line}`);
 const output = `${run.stdout ?? ''}\n${run.stderr ?? ''}`;
 const errors = [];
 for (const line of output.split('\n')) {
