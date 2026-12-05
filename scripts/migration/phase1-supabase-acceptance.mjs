@@ -320,6 +320,8 @@ try {
   await checked('coach edits the plan', trainer.from('workouts')
     .update({ data: { id: wid, status: 'planned', blocks: [], marker: 'coach-to-client' } }).eq('id', wid));
   await eventually('client live signal', () => clientSignals.some(message => message.client_id === cid));
+  assert.equal(liveSignalProblem(clientSignals.find(message => message.client_id === cid)), null,
+    'the real service signal must pass the same validation as the browser');
   const clientRead = await checked('client reads the plan', guest.from('workouts').select('id,data').eq('id', wid));
   assert.equal(clientRead[0]?.data?.marker, 'coach-to-client', 'the client did not read the coach change');
   console.log('PASS coach to client: one authorized signal and one authorized re-read');

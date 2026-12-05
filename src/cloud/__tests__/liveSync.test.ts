@@ -75,6 +75,12 @@ describe('live sync', () => {
     expect(liveSignalProblem(signal({ record: { data: { notes: 'x' } } }))).toBe('A live signal may not carry row content.');
     expect(liveSignalProblem(signal({ old_record: {} }))).toBe('A live signal may not carry row content.');
   });
+  it('discards the generated Supabase broadcast ID and still rejects extra data', () => {
+    const id = '5b76d28b-4fa5-4709-b455-910234582ec6';
+    expect(readLiveChange(signal({ id }))).toEqual({ table: 'workouts', operation: 'UPDATE', clientId: 'c1' });
+    expect(readLiveChange(signal({ id: 'row-content' }))).toBeNull();
+    expect(readLiveChange(signal({ id, data: {} }))).toBeNull();
+  });
   it('joins the private topic and reports each identifier signal once', async () => {
     const stream = fake();
     const seen: string[] = [];

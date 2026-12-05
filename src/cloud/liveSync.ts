@@ -34,6 +34,7 @@ export interface LiveSync {
 const TABLES: readonly string[] = ['clients', 'workouts', 'coach_messages', 'referrals'];
 const OPERATIONS: readonly string[] = ['INSERT', 'UPDATE', 'DELETE'];
 const ALLOWED_KEYS: readonly string[] = ['client_id', 'operation', 'table'];
+const MESSAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /** Nothing from a signal may be shown: three identifiers, and no other key. */
 export function liveSignalProblem(payload: unknown): string | null {
@@ -44,8 +45,11 @@ export function liveSignalProblem(payload: unknown): string | null {
   const operation = typeof value.operation === 'string' ? value.operation : '';
   const clientId = typeof value.client_id === 'string' ? value.client_id : '';
   if (!TABLES.includes(table) || !OPERATIONS.includes(operation) || !clientId) return missing;
-  const extra = Object.keys(value).filter((key) => !ALLOWED_KEYS.includes(key));
-  return extra.length === 0 ? null : 'A live signal may not carry row content.';
+  // Supabase realtime.send adds its generated message UUID to object payloads.
+  // Allow that metadata only in its documented shape and discard it on read.
+  const unexpected = Object.keys(value).some(key => !ALLOWED_KEYS.includes(key) &&
+    !(key === 'id' && typeof value.id === 'string' && MESSAGE_ID.test(value.id)));
+  return unexpected ? 'A live signal may not carry row content.' : null;
 }
 
 /** Reads a signal, and returns nothing for a row, a value or an unknown shape. */
