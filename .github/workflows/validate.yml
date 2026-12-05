@@ -53,3 +53,10 @@ jobs:
           VITE_SUPABASE_ANON_KEY: anon
       - run: node e2e/cloud-flow.cjs dist-cloud
       - run: node e2e/program-template-preview.cjs dist-cloud
+      # CRM Phase 1: absent unless VITE_ENABLE_CRM is exactly 'true' on a cloud build.
+      - run: npx vite build --outDir dist-crm --base=/
+        env:
+          VITE_SUPABASE_URL: https://mock.supabase.co
+          VITE_SUPABASE_ANON_KEY: anon
+          VITE_ENABLE_CRM: "true"
+      - run: node e2e/crm-dashboard.cjs dist-crm dist

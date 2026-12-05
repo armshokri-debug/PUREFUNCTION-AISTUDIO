@@ -32,7 +32,8 @@ import {
   CloudOff,
   Loader2,
   UserPlus,
-  UserRoundCog
+  UserRoundCog,
+  Target
 } from 'lucide-react';
 import {
   ClientProfile,
@@ -66,6 +67,8 @@ import { ExerciseLibraryView } from './components/coach/ExerciseLibraryView';
 import { InstallCard } from './components/client/InstallCard';
 import { ClientTodayView } from './components/client/ClientTodayView';
 import { ClientProgressView } from './components/client/ClientProgressView';
+import { CrmDashboard } from './components/crm/CrmDashboard';
+import { crmEnabled } from './lib/crm';
 
 const COACH_NAV_ITEMS: {
   id: CoachTab;
@@ -75,10 +78,18 @@ const COACH_NAV_ITEMS: {
 }[] = [
   { id: 'clients', label: 'Clients', shortLabel: 'Clients', icon: Users },
   { id: 'coaches', label: 'Coaches', shortLabel: 'Coaches', icon: UserRoundCog },
+  { id: 'crm', label: 'CRM', shortLabel: 'CRM', icon: Target },
   { id: 'library', label: 'Library', shortLabel: 'Library', icon: BookOpen },
   { id: 'programs', label: 'Programs', shortLabel: 'Programs', icon: Dumbbell },
   { id: 'messages', label: 'Messages', shortLabel: 'Messages', icon: MessageCircle }
 ];
+
+/** Mobile bottom navigation: one column per visible item. */
+const NAV_COLUMNS: Record<number, string> = {
+  4: 'grid-cols-4',
+  5: 'grid-cols-5',
+  6: 'grid-cols-6'
+};
 
 /* ===========================================================================
  * Entry: local demo (no cloud configured) or signed-in cloud workspace
@@ -161,16 +172,21 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
   const { signOut } = useSession();
   const { clients, setClients, sync } = store;
   const isClientUser = profile?.role === 'client';
+  // CRM Phase 1 stays off unless the owner sets VITE_ENABLE_CRM on a cloud build.
+  const crmOn = crmEnabled(import.meta.env.VITE_ENABLE_CRM as string | undefined, Boolean(supabase));
   const [roleState, setRole] = useState<Role>(isClientUser ? 'client' : 'coach');
   const role: Role = profile ? profile.role : roleState;
   const [coachTab, setCoachTab] = useState<CoachTab>(() => {
     const saved = readSaved('pf.coachTab');
+    if (saved === 'crm' && !crmOn) return 'clients';
     return COACH_NAV_ITEMS.some((i) => i.id === saved) ? (saved as CoachTab) : 'clients';
   });
   const [headAccess, setHeadAccess] = useState<{ id: string; allowed: boolean } | null>(null);
   const coachId = profile?.role === 'coach' ? profile.id : null;
   const canManageCoaches = !!coachId && headAccess?.id === coachId && headAccess.allowed;
-  const coachNavItems = COACH_NAV_ITEMS.filter(item => item.id !== 'coaches' || canManageCoaches);
+  const coachNavItems = COACH_NAV_ITEMS.filter(
+    item => (item.id !== 'coaches' || canManageCoaches) && (item.id !== 'crm' || crmOn)
+  );
   useEffect(() => {
     if (!supabase || !coachId) return;
     let live = true;
@@ -182,6 +198,9 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
   useEffect(() => {
     if (coachTab === 'coaches' && (!coachId || (headAccess?.id === coachId && !headAccess.allowed))) setCoachTab('clients');
   }, [coachTab, coachId, headAccess]);
+  useEffect(() => {
+    if (coachTab === 'crm' && !crmOn) setCoachTab('clients');
+  }, [coachTab, crmOn]);
   const [clientTab, setClientTab] = useState<ClientTab>('today');
   const [selectedClientIdState, setSelectedClientId] = useState<string>(() => {
     const saved = readSaved('pf.clientId');
@@ -731,6 +750,8 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
             )}
 
             {coachTab === 'messages' && <CoachMessages clients={clients} initialClientId={clientOpen ? selectedClient?.id : undefined} />}
+
+            {coachTab === 'crm' && crmOn && <CrmDashboard />}
           </div>
         </main>
       ) : (
@@ -789,7 +810,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
           COACH MOBILE BOTTOM NAVIGATION BAR (< md)
          ===================================================================== */}
       {role === 'coach' && (
-        <nav aria-label="Coach mobile navigation" className={`pf-mobile-coach-nav no-print md:hidden fixed bottom-0 inset-x-0 border-t border-white/10 z-40 grid ${canManageCoaches ? 'grid-cols-5' : 'grid-cols-4'} px-1 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]`}>
+        <nav aria-label="Coach mobile navigation" className={`pf-mobile-coach-nav no-print md:hidden fixed bottom-0 inset-x-0 border-t border-white/10 z-40 grid ${NAV_COLUMNS[coachNavItems.length] ?? 'grid-cols-4'} px-1 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]`}>
           {coachNavItems.map((item) => {
             const Icon = item.icon;
             const isActive = coachTab === item.id;
