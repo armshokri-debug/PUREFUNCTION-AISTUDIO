@@ -44,13 +44,15 @@ ALTER TABLE IF EXISTS public.workouts DROP COLUMN IF EXISTS delivered_by;
 ALTER TABLE IF EXISTS public.program_templates DROP COLUMN IF EXISTS updated_by;
 ALTER TABLE IF EXISTS public.program_templates DROP COLUMN IF EXISTS version;
 
+/* Dependent private objects first: they reference organizations and clients. */
+DROP TABLE IF EXISTS private.audit_events;
+DROP TABLE IF EXISTS private.program_versions;
+DROP TABLE IF EXISTS private.org_guidelines;
+
 DROP TABLE IF EXISTS public.client_trainers;
 DROP TABLE IF EXISTS public.org_members;
 DROP TABLE IF EXISTS public.locations;
 DROP TABLE IF EXISTS public.organizations;
-DROP TABLE IF EXISTS private.audit_events;
-DROP TABLE IF EXISTS private.program_versions;
-DROP TABLE IF EXISTS private.org_guidelines;
 
 DROP FUNCTION IF EXISTS private.pf_is_org_owner(uuid);
 DROP FUNCTION IF EXISTS private.pf_is_active_member();
