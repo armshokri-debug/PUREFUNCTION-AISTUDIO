@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CoachAccounts } from './components/coach/CoachAccounts';
 import { FoodDiary } from './components/FoodDiary';
 import { PostureReports } from './components/PostureReports';
@@ -7,6 +7,7 @@ import { ProfilePhotoButton } from './components/client/ProfilePhotoButton';
 import { useSession, Profile } from './cloud/Session';
 import { LoadingScreen } from './cloud/AuthScreen';
 import { ClientsStore, SyncState, useCloudClientsStore } from './cloud/useClientsStore';
+import { startLiveSync } from './cloud/liveSync';
 import { ExerciseLibraryProvider } from './state/ExerciseLibrary';
 import { ReferView } from './components/client/ReferView';
 import { ReferralsPanel } from './components/coach/ReferralsPanel';
@@ -207,6 +208,21 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
   const clientUsesSidebar=desktopClientViewport&&!clientPreviewFrame;
   const [signingOut, setSigningOut] = useState(false);
   const [signOutWarning, setSignOutWarning] = useState(false);
+
+  // A live signal is never data: it asks for another authorized read, and a
+  // refused or unavailable channel leaves the workspace exactly as it was.
+  const liveStore = useRef(store);
+  useEffect(() => { liveStore.current = store; });
+  const liveUserId = profile?.id ?? null;
+  useEffect(() => {
+    if (!supabase || !liveUserId) return;
+    const live = startLiveSync({
+      client: supabase,
+      userId: liveUserId,
+      onChange: () => void liveStore.current.refreshRoster()
+    });
+    return () => live.stop();
+  }, [liveUserId]);
 
   const handleSignOut = async () => {
     if (signingOut) return;

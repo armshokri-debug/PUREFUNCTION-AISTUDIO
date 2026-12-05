@@ -9,7 +9,7 @@ DROP TRIGGER IF EXISTS coach_messages_live ON public.coach_messages;
 DROP TRIGGER IF EXISTS referrals_live ON public.referrals;
 DROP FUNCTION IF EXISTS private.pf_broadcast_client_change();
 
-DROP POLICY IF EXISTS "phase1 client topic read" ON realtime.messages;
-DROP POLICY IF EXISTS "phase1 client topic write" ON realtime.messages;
+DROP POLICY IF EXISTS "phase1 user topic read" ON realtime.messages;
+DROP POLICY IF EXISTS "phase1 user topic write" ON realtime.messages;
 
 COMMIT;

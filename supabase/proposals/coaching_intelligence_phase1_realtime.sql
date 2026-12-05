@@ -2,12 +2,14 @@
 -- a plain PostgreSQL acceptance run has no Realtime service to attach to; apply
 -- it right after coaching_intelligence_phase1.sql on a Supabase stack.
 --
--- Section 8 of the main proposal keeps every client-owned table out of the
--- table stream, because Postgres Changes authorises a join once and then streams
--- every row change to every subscriber. Live updates return here as a private
--- Broadcast per client: the server authorises each subscriber with the same rule
--- as a SQL read, rechecks it when a token is refreshed or a channel rejoins, and
--- nothing a browser sends can reach a client topic.
+-- Section 8 keeps every client-owned table out of the table stream, because
+-- Postgres Changes authorises a join once and then streams every row change.
+-- Live updates return here as a signal, never as data: the database resolves the
+-- audience for each change and sends three identifiers to that person's own
+-- private topic. Authorization therefore runs at delivery time, so a subscriber
+-- whose access was revoked while the connection stayed open receives nothing at
+-- all, and no row content can ever reach a cached subscription. The application
+-- then re-reads the row through RLS, which remains the authority.
 BEGIN;
 
 DO $rt$
@@ -19,32 +21,48 @@ BEGIN
   END IF;
 END $rt$;
 
--- Receive a client's own topic only while the sender may still read that client.
-DROP POLICY IF EXISTS "phase1 client topic read" ON realtime.messages;
-CREATE POLICY "phase1 client topic read" ON realtime.messages FOR SELECT TO authenticated
-  USING (private.pf_can_read_client(split_part(realtime.topic(), ':', 2)));
+GRANT USAGE ON SCHEMA realtime TO authenticated;
+GRANT SELECT ON realtime.messages TO authenticated;
 
--- A browser never publishes into a client topic: only the database does.
-DROP POLICY IF EXISTS "phase1 client topic write" ON realtime.messages;
-CREATE POLICY "phase1 client topic write" ON realtime.messages FOR INSERT TO authenticated
+-- Receive only one's own topic, and only while an active member of an
+-- organization: a stranger, a removed member and a client account are refused.
+DROP POLICY IF EXISTS "phase1 user topic read" ON realtime.messages;
+CREATE POLICY "phase1 user topic read" ON realtime.messages FOR SELECT TO authenticated
+  USING (private.pf_is_active_member() AND realtime.topic() = 'user:' || auth.uid()::text);
+
+-- A browser never publishes into a user topic: only the database does.
+DROP POLICY IF EXISTS "phase1 user topic write" ON realtime.messages;
+CREATE POLICY "phase1 user topic write" ON realtime.messages FOR INSERT TO authenticated
   WITH CHECK (false);
 
--- Send each change to that client's private topic only. The row is read as JSON
--- because `clients` has `id` where the other tables have `client_id`, and a
--- record field that does not exist fails the whole statement at compile time.
+-- Signal each change to every member who may still read that client, resolved
+-- again for each change, and carry identifiers only.
 CREATE OR REPLACE FUNCTION private.pf_broadcast_client_change() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $f$
-DECLARE row jsonb; target text;
+DECLARE row jsonb; client text; org uuid; member uuid;
 BEGIN
   IF TG_OP = 'DELETE' THEN row := to_jsonb(OLD); ELSE row := to_jsonb(NEW); END IF;
-  target := row ->> 'client_id';
-  IF target IS NULL AND TG_TABLE_NAME = 'clients' THEN target := row ->> 'id'; END IF;
-  IF target IS NULL THEN RETURN NULL; END IF;
-  PERFORM realtime.send(
-    jsonb_build_object('table', TG_TABLE_NAME, 'operation', TG_OP,
-                       'record', CASE WHEN TG_OP = 'DELETE' THEN NULL ELSE row END,
-                       'old_record', CASE WHEN TG_OP = 'DELETE' THEN row ELSE NULL END),
-    'change', 'client:' || target, true);
+  IF TG_TABLE_NAME = 'clients' THEN
+    client := row ->> 'id';
+    org := nullif(row ->> 'organization_id', '')::uuid;
+  ELSE
+    client := row ->> 'client_id';
+    SELECT c.organization_id INTO org FROM public.clients c WHERE c.id = client;
+  END IF;
+  IF client IS NULL OR org IS NULL THEN RETURN NULL; END IF;
+  FOR member IN
+    SELECT m.user_id FROM public.org_members m
+     WHERE m.organization_id = org AND m.deactivated_at IS NULL
+       AND (m.org_role = 'owner' OR EXISTS (
+         SELECT 1 FROM public.coach_client_assignments a
+          WHERE a.client_id = client AND a.coach_id = m.user_id
+            AND a.revoked_at IS NULL
+            AND a.assignment_role IN ('primary', 'contributing', 'delivering')))
+  LOOP
+    PERFORM realtime.send(
+      jsonb_build_object('table', TG_TABLE_NAME, 'operation', TG_OP, 'client_id', client),
+      'change', 'user:' || member, true);
+  END LOOP;
   RETURN NULL;
 END;
 $f$;
