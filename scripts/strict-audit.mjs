@@ -11,6 +11,18 @@ const run = spawnSync('npx', ['tsc', '--noEmit', '--strict', '--pretty', 'false'
   encoding: 'utf8',
   shell: false
 });
+const version = spawnSync('npx', ['tsc', '--version'], { encoding: 'utf8' });
+const resolved = spawnSync('npx', ['tsc', '--showConfig'], { encoding: 'utf8' });
+let strictFlags = 'resolved options unavailable';
+try {
+  const options = JSON.parse(resolved.stdout).compilerOptions;
+  strictFlags = ['strict', 'strictNullChecks', 'noImplicitAny', 'strictFunctionTypes', 'strictPropertyInitialization']
+    .map((key) => `${key}=${options[key]}`)
+    .join(' ');
+} catch {
+  /* --showConfig did not return JSON; the default line above says so */
+}
+console.log(`tsc: ${(version.stdout ?? '').trim()} | ${strictFlags}`);
 const output = `${run.stdout ?? ''}\n${run.stderr ?? ''}`;
 const errors = [];
 for (const line of output.split('\n')) {
