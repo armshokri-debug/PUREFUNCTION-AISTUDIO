@@ -124,7 +124,7 @@ const ok = (condition, label) => {
       await dashboard.getByRole('button', { name: 'Convert to client' }).click();
       const status = dashboard.getByRole('status');
       await status.waitFor();
-      ok(/held consultation/.test(await status.innerText()), 'converting without a held consultation is refused');
+      ok(/only after a consultation has been held/.test(await status.innerText()), 'converting without a held consultation is refused');
 
       await dashboard.getByRole('button', { name: 'Complete' }).first().click();
       ok(await dashboard.getByRole('button', { name: 'Reopen' }).first().isVisible(), 'a follow-up task completes');
