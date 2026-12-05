@@ -1,6 +1,7 @@
 export type Role = 'coach' | 'client';
 
-export type CoachTab = 'clients' | 'coaches' | 'library' | 'programs' | 'messages';
+/** 'crm' is CRM Phase 1, shown only when VITE_ENABLE_CRM is set on a cloud build. */
+export type CoachTab = 'clients' | 'coaches' | 'crm' | 'library' | 'programs' | 'messages';
 
 /** Tabs inside one client's page (coach side). */
 export type ClientSection = 'exercises' | 'assessment' | 'notes' | 'goals' | 'progression' | 'nutrition';
