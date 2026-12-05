@@ -160,6 +160,8 @@ DROP TABLE IF EXISTS public.organizations;
 DELETE FROM public.coach_client_assignments a
 USING public.clients c
 WHERE c.id = a.client_id AND c.coach_id IS DISTINCT FROM a.coach_id;
+DROP INDEX public.phase1_one_primary_coach_per_client;
+CREATE UNIQUE INDEX basic_one_coach_per_client ON public.coach_client_assignments (client_id);
 DROP INDEX IF EXISTS public.coach_client_assignments_client_idx;
 DROP INDEX IF EXISTS public.coach_client_assignments_coach_idx;
 ALTER TABLE IF EXISTS public.coach_client_assignments DROP COLUMN IF EXISTS revoked_at;

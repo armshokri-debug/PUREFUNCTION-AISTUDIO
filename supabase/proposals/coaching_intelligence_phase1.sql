@@ -117,6 +117,19 @@ ALTER TABLE public.coach_client_assignments
 -- Every existing row is the creating coach's primary assignment; nothing moves.
 UPDATE public.coach_client_assignments SET assignment_role = 'primary' WHERE assignment_role IS NULL;
 
+-- Production enforces a single assignment through a standalone unique index.
+-- Preserve one primary per client while allowing separately authorized sharing.
+DO $assignment_index$
+BEGIN
+  IF pg_get_indexdef(to_regclass('public.basic_one_coach_per_client'))
+       IS DISTINCT FROM 'CREATE UNIQUE INDEX basic_one_coach_per_client ON public.coach_client_assignments USING btree (client_id)' THEN
+    RAISE EXCEPTION 'Phase 1 assignment index differs from approved baseline' USING ERRCODE='55000';
+  END IF;
+END $assignment_index$;
+DROP INDEX public.basic_one_coach_per_client;
+CREATE UNIQUE INDEX phase1_one_primary_coach_per_client
+  ON public.coach_client_assignments (client_id) WHERE assignment_role = 'primary' AND revoked_at IS NULL;
+
 CREATE INDEX IF NOT EXISTS coach_client_assignments_client_idx
   ON public.coach_client_assignments (client_id) WHERE revoked_at IS NULL;
 CREATE INDEX IF NOT EXISTS coach_client_assignments_coach_idx

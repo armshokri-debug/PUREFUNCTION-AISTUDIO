@@ -69,10 +69,12 @@ create table public.coach_messages (
 
 -- The verified assignment table already exists in Production.
 create table public.coach_client_assignments (
-  coach_id uuid not null references auth.users(id) on delete cascade,
+  coach_id uuid not null references public.profiles(id) on delete cascade,
   client_id text not null references public.clients(id) on delete cascade,
   primary key (coach_id, client_id)
 );
+
+create unique index basic_one_coach_per_client on public.coach_client_assignments (client_id);
 
 create function private.is_coach() returns boolean
 language sql stable security definer set search_path = '' as $$

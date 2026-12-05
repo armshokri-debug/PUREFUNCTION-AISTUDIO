@@ -42,9 +42,16 @@ const checked = async (label, request) => {
   if (error) throw Error(`${label}: ${error.code ?? error.statusCode ?? error.status ?? 'request failed'}`);
   return data;
 };
-const sql = query => execFileSync('psql', [database, '-XqAt', '-v', 'ON_ERROR_STOP=1', '-c', query], {
-  encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20000,
-}).trim();
+function sql(query) {
+  try {
+    return execFileSync('psql', [database, '-XqAt', '-v', 'ON_ERROR_STOP=1', '-v', 'VERBOSITY=verbose', '-c', query], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20000,
+    }).trim();
+  } catch (error) {
+    const code = error.stderr?.match(/ERROR:\s+([0-9A-Z]{5}):/)?.[1];
+    throw Error('local database setup or assertion failed' + (code ? ' (' + code + ')' : ''));
+  }
+}
 const eventually = async (label, action, timeout = 12000) => {
   const end = Date.now() + timeout;
   do {
@@ -116,33 +123,10 @@ try {
   await checked('coach creates client', owner.from('clients').insert({ id: cid, email: `client-${run}@example.test`, data: { id: cid, name: displayName } }));
   const loadShared = () => checked('trainer roster', trainer.from('clients').select('id').eq('id', cid));
   assert.equal((await loadShared()).length, 0);
-  sql(`INSERT INTO public.coach_client_assignments (coach_id,client_id,assignment_role)
-       VALUES (${literal(inviteId)},${literal(cid)},'contributing');`);
+  await checked('owner grants a contributing trainer', owner.from('coach_client_assignments')
+    .insert({ coach_id: inviteId, client_id: cid, assignment_role: 'contributing' }));
   assert.equal((await loadShared()).length, 1);
   await checked('trainer creates shared plan', trainer.from('workouts').insert({ id: wid, client_id: cid, date: '2034-01-03', data: { id: wid, status: 'planned', blocks: [] } }));
-  execFileSync('npm', ['run', 'build', '--', '--outDir', 'dist-phase1-service'], {
-    env: { ...process.env, VITE_SUPABASE_URL: api, VITE_SUPABASE_ANON_KEY: anon }, stdio: 'pipe', timeout: 90000,
-  });
-  server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--outDir', 'dist-phase1-service', '--host', '127.0.0.1', '--port', '4179', '--strictPort'], { stdio: 'ignore' });
-  await eventually('isolated application started', () => fetch(app).then(response => response.ok, () => false));
-  browser = await chromium.launch();
-  const page = await browser.newPage();
-  await page.route('**/*', route => {
-    const url = new URL(route.request().url());
-    return [new URL(api).origin, app].includes(url.origin) ? route.continue() : route.abort();
-  });
-  const session = (await checked('trainer browser session', trainer.auth.getSession())).session;
-  // Browser uses a genuine GoTrue session. REST and the application use only the anon key.
-  await page.addInitScript(({ sessionKey, session }) => localStorage.setItem(sessionKey, JSON.stringify(session)), {
-    sessionKey: 'sb-' + new URL(api).hostname.split('.')[0] + '-auth-token', session,
-  });
-  await page.goto(app);
-  await page.getByRole('button', { name: /^Clients$/ }).first().click({ timeout: 12000 });
-  await page.getByText(displayName, { exact: true }).first().waitFor({ timeout: 12000 });
-  console.log('PASS actual application opens the shared roster over real PostgREST');
-  await browser.close();
-  browser = undefined;
-
   phase = 'Storage and Realtime';
   await checked('create private bucket', admin.storage.createBucket(bucket, { public: false }));
   const payload = new TextEncoder().encode('phase1 synthetic content');
@@ -186,10 +170,35 @@ try {
   assert.equal((await loadShared()).length, 1);
   assert.equal(await (await checked('restored Storage access', trainer.storage.from(bucket).download(name))).text(), 'phase1 synthetic content');
   console.log('PASS deactivation and reinstatement of the existing coach session');
+  phase = 'shared coaching through the actual application';
+  execFileSync('npm', ['run', 'build', '--', '--outDir', 'dist-phase1-service'], {
+    env: { ...process.env, VITE_SUPABASE_URL: api, VITE_SUPABASE_ANON_KEY: anon }, stdio: 'pipe', timeout: 90000,
+  });
+  server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--outDir', 'dist-phase1-service', '--host', '127.0.0.1', '--port', '4179', '--strictPort'], { stdio: 'ignore' });
+  await eventually('isolated application started', () => fetch(app).then(response => response.ok, () => false));
+  browser = await chromium.launch();
+  const page = await browser.newPage();
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    return [new URL(api).origin, app].includes(url.origin) ? route.continue() : route.abort();
+  });
+  await page.goto(app);
+  await page.getByRole('tab', { name: 'I’m the coach' }).click();
+  await page.getByLabel('Email', { exact: true }).fill(invitedEmail);
+  await page.getByLabel('Password', { exact: true }).fill(password);
+  await page.locator('form button[type=submit]').click();
+  await page.getByRole('button', { name: /^Clients$/ }).first().click({ timeout: 12000 });
+  await page.getByText(displayName, { exact: true }).first().waitFor({ timeout: 12000 });
+  console.log('PASS actual application opens the shared roster over real PostgREST');
+  await browser.close();
+  browser = undefined;
+
+  phase = 'Realtime final authorization';
   assert.equal(leaked, false, 'Realtime delivered an event to a revoked subscriber');
   console.log('PASS Realtime authorization, revocation, deletion isolation and reconnection');
 } catch (error) {
-  console.error(`FAIL ${phase}: ${error.message.split('\n')[0]}`);
+  const detail = error.message.split('\n')[0].replace(/https?:\/\/[^\s]+/g, '[URL]');
+  console.error(`FAIL ${phase}: ${detail}`);
   process.exitCode = 1;
 } finally {
   if (browser) await browser.close();

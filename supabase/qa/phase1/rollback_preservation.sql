@@ -31,6 +31,10 @@ BEGIN
     EXCEPT ALL
     (SELECT relation, record FROM expected_phase1_archive)
   ) THEN RAISE EXCEPTION 'rollback archive differs from the original records'; END IF;
+  IF to_regclass('public.basic_one_coach_per_client') IS NULL OR
+     EXISTS (SELECT 1 FROM public.coach_client_assignments WHERE client_id='client-a' AND coach_id='00000000-0000-4000-8000-000000000003') THEN
+    RAISE EXCEPTION 'rollback did not restore the primary-only assignment model';
+  END IF;
   IF has_table_privilege('authenticated', 'private.phase1_rollback_archive', 'SELECT')
      OR has_table_privilege('anon', 'private.phase1_rollback_archive', 'SELECT') THEN
     RAISE EXCEPTION 'rollback archive visible to an application role';
