@@ -4,6 +4,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { chromium } from 'playwright';
 import { createClient } from '@supabase/supabase-js';
+import { createClientProfile } from '../../src/lib/clients.ts';
 
 const status = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const api = status.API_URL ?? status.api_url;
@@ -82,13 +83,28 @@ async function receiveInvite() {
 }
 
 async function subscription(client, id, callback) {
+  const { session } = await checked('live Realtime token', client.auth.getSession());
+  assert(session, 'Realtime session missing');
+  await client.realtime.setAuth(session.access_token);
   const channel = client.channel('phase1-' + id + '-' + randomUUID())
     .on('postgres_changes', { event: '*', schema: 'public', table: 'workouts' }, callback);
+  let replicationReady = false;
+  let replicationError = false;
+  channel.on('system', {}, event => {
+    if (event.extension === 'postgres_changes') {
+      replicationReady ||= event.status === 'ok';
+      replicationError ||= event.status === 'error';
+    }
+  });
   await new Promise((resolve, reject) => {
     channel.subscribe(state => {
       if (state === 'SUBSCRIBED') resolve();
       if (state === 'CHANNEL_ERROR' || state === 'TIMED_OUT') reject(Error('Realtime ' + state));
     });
+  });
+  await eventually('Realtime Postgres Changes registration', () => {
+    if (replicationError) throw Error('Realtime rejected the Postgres Changes registration');
+    return replicationReady;
   });
   return channel;
 }
@@ -120,14 +136,16 @@ try {
 
   phase = 'shared coaching REST and browser';
   const displayName = 'Synthetic shared training client';
-  await checked('coach creates client', owner.from('clients').insert({ id: cid, email: `client-${run}@example.test`, data: { id: cid, name: displayName } }));
+  const clientEmail = `client-${run}@example.test`;
+  const { workouts, ...profile } = createClientProfile({ name: displayName, email: clientEmail, phaseNumber: 1, phaseName: 'Reposition' });
+  await checked('coach creates client', owner.from('clients').insert({ id: cid, email: clientEmail, data: { ...profile, id: cid } }));
   const loadShared = () => checked('trainer roster', trainer.from('clients').select('id').eq('id', cid));
   assert.equal((await loadShared()).length, 0);
   await checked('owner grants a contributing trainer', owner.from('coach_client_assignments')
     .insert({ coach_id: inviteId, client_id: cid, assignment_role: 'contributing' }));
   assert.equal((await loadShared()).length, 1);
   await checked('trainer creates shared plan', trainer.from('workouts').insert({ id: wid, client_id: cid, date: '2034-01-03', data: { id: wid, status: 'planned', blocks: [] } }));
-  phase = 'Storage and Realtime';
+  phase = 'Storage';
   await checked('create private bucket', admin.storage.createBucket(bucket, { public: false }));
   const payload = new TextEncoder().encode('phase1 synthetic content');
   await checked('upload bytes', trainer.storage.from(bucket).upload(name, payload, { contentType: 'text/plain' }));
@@ -136,40 +154,18 @@ try {
   const object = await fetch(signedUrl, { redirect: 'error' });
   assert.equal(await object.text(), 'phase1 synthetic content');
 
-  const ownEvents = [];
-  const trainerEvents = [];
-  const ownerChannel = await subscription(owner, 'owner', event => ownEvents.push(event));
-  let trainerChannel = await subscription(trainer, 'trainer', event => trainerEvents.push(event));
-  async function change(marker) {
-    await checked('owner edits session marker', owner.from('workouts').update({ data: { id: wid, status: 'planned', blocks: [], marker } }).eq('id', wid).select('id').single());
-    await eventually('owner Realtime update', () => ownEvents.some(event => event.new?.data?.marker === marker));
-  }
-  await change('before-revoke');
-  await eventually('authorized Realtime update', () => trainerEvents.some(event => event.new?.data?.marker === 'before-revoke'));
-
-  sql(`UPDATE public.org_members SET deactivated_at=now() WHERE user_id=${literal(inviteId)}`);
+  const setInactive = inactive => sql(`UPDATE public.org_members SET deactivated_at=${inactive ? 'now()' : 'NULL'} WHERE user_id=${literal(inviteId)}`);
+  setInactive(true);
   assert.equal((await loadShared()).length, 0);
   assert((await trainer.storage.from(bucket).download(name)).error);
   assert((await trainer.storage.from(bucket).createSignedUrl(name, 30)).error);
-  await change('while-revoked');
-  await trainer.removeChannel(trainerChannel);
-  trainerChannel = await subscription(trainer, 'reconnect', event => trainerEvents.push(event));
-  await change('after-reconnect');
   await eventually('old signed URL expires', async () => !(await fetch(signedUrl, { redirect: 'error', cache: 'no-store' })).ok);
-
-  await checked('owner deletes workout', owner.from('workouts').delete().eq('id', wid).select('id').single());
-  await eventually('owner receives deletion', () => ownEvents.some(event => event.eventType === 'DELETE' && event.old?.id === wid));
-  await sleep(500);
-  const leaked = trainerEvents.some(event => event.new?.data?.marker === 'while-revoked'
-    || event.new?.data?.marker === 'after-reconnect' || (event.eventType === 'DELETE' && event.old?.id === wid));
-  await trainer.removeChannel(trainerChannel);
-  await owner.removeChannel(ownerChannel);
   console.log('PASS real Storage upload, download, signed URL expiry and revocation of authenticated object access');
-
-  sql(`UPDATE public.org_members SET deactivated_at=NULL WHERE user_id=${literal(inviteId)}`);
+  setInactive(false);
   assert.equal((await loadShared()).length, 1);
   assert.equal(await (await checked('restored Storage access', trainer.storage.from(bucket).download(name))).text(), 'phase1 synthetic content');
   console.log('PASS deactivation and reinstatement of the existing coach session');
+
   phase = 'shared coaching through the actual application';
   execFileSync('npm', ['run', 'build', '--', '--outDir', 'dist-phase1-service'], {
     env: { ...process.env, VITE_SUPABASE_URL: api, VITE_SUPABASE_ANON_KEY: anon }, stdio: 'pipe', timeout: 90000,
@@ -193,7 +189,32 @@ try {
   await browser.close();
   browser = undefined;
 
-  phase = 'Realtime final authorization';
+  phase = 'Realtime';
+  const ownEvents = [];
+  const trainerEvents = [];
+  const ownerChannel = await subscription(owner, 'owner', event => ownEvents.push(event));
+  let trainerChannel = await subscription(trainer, 'trainer', event => trainerEvents.push(event));
+  async function change(marker) {
+    const row = await checked('owner edits session marker', owner.from('workouts')
+      .update({ data: { id: wid, status: 'planned', blocks: [], marker } }).eq('id', wid).select('id,data').single());
+    assert.equal(row.data.marker, marker, 'the persisted update carries the Realtime marker');
+    await eventually('owner Realtime update', () => ownEvents.some(event => event.new?.data?.marker === marker));
+  }
+  await change('before-revoke');
+  await eventually('authorized Realtime update', () => trainerEvents.some(event => event.new?.data?.marker === 'before-revoke'));
+
+  setInactive(true);
+  await change('while-revoked');
+  await trainer.removeChannel(trainerChannel);
+  trainerChannel = await subscription(trainer, 'reconnect', event => trainerEvents.push(event));
+  await change('after-reconnect');
+  await checked('owner deletes workout', owner.from('workouts').delete().eq('id', wid).select('id').single());
+  await eventually('owner receives deletion', () => ownEvents.some(event => event.eventType === 'DELETE' && event.old?.id === wid));
+  await sleep(500);
+  const leaked = trainerEvents.some(event => event.new?.data?.marker === 'while-revoked'
+    || event.new?.data?.marker === 'after-reconnect' || (event.eventType === 'DELETE' && event.old?.id === wid));
+  await trainer.removeChannel(trainerChannel);
+  await owner.removeChannel(ownerChannel);
   assert.equal(leaked, false, 'Realtime delivered an event to a revoked subscriber');
   console.log('PASS Realtime authorization, revocation, deletion isolation and reconnection');
 } catch (error) {

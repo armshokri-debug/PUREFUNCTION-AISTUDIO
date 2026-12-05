@@ -198,7 +198,7 @@ jobs:
           NOTIFY pgrst,'reload schema';
           SQL
           npx playwright install --with-deps chromium
-          node scripts/migration/phase1-supabase-acceptance.mjs "$RUNNER_TEMP/pf-local-status.json"
+          node --import tsx scripts/migration/phase1-supabase-acceptance.mjs "$RUNNER_TEMP/pf-local-status.json"
 
       - name: Remove isolated Supabase and private temporary files
         if: always()
