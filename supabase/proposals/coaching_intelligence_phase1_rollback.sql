@@ -1,10 +1,59 @@
 -- Rollback for supabase/proposals/coaching_intelligence_phase1.sql.
--- Restores the verified Production definitions. Documents are untouched; the only
--- values lost are the added columns (organization, location, attribution, version)
--- and the audit/version history created after the migration.
+-- Restores the verified baseline definitions and archives Phase 1 records in the
+-- same transaction. The archive is private and does not restore access grants.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
+
+-- Freeze every archived relation before reading; otherwise a write could arrive
+-- after its archive copy but before the corresponding DROP or ALTER.
+LOCK TABLE public.clients, public.workouts, public.coach_notes_secure,
+  public.program_templates, public.coach_client_assignments, public.organizations,
+  public.locations, public.org_members, private.audit_events,
+  private.program_versions, private.org_guidelines IN ACCESS EXCLUSIVE MODE;
+
+CREATE TABLE IF NOT EXISTS private.phase1_rollback_archive (
+  run_id uuid NOT NULL,
+  archived_at timestamptz NOT NULL,
+  source_relation text NOT NULL,
+  record jsonb NOT NULL
+);
+ALTER TABLE private.phase1_rollback_archive ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON private.phase1_rollback_archive FROM PUBLIC, anon, authenticated;
+DO $archive$
+DECLARE run uuid := gen_random_uuid();
+        at_time timestamptz := statement_timestamp();
+        source regclass;
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+    EXECUTE 'REVOKE ALL ON private.phase1_rollback_archive FROM service_role';
+  END IF;
+
+  FOREACH source IN ARRAY ARRAY[
+    'private.audit_events'::regclass, 'private.program_versions'::regclass,
+    'public.coach_client_assignments'::regclass, 'public.organizations'::regclass,
+    'public.locations'::regclass, 'public.org_members'::regclass,
+    'private.org_guidelines'::regclass
+  ] LOOP
+    EXECUTE format('INSERT INTO private.phase1_rollback_archive
+      SELECT $1, $2, $3, to_jsonb(row) FROM %s row', source)
+      USING run, at_time, (SELECT n.nspname || '.' || c.relname
+        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = source);
+  END LOOP;
+
+  -- Archive only Phase 1 fields on legacy application tables.
+  INSERT INTO private.phase1_rollback_archive
+    SELECT run, at_time, 'public.clients', jsonb_build_object(
+      'id', id, 'organization_id', organization_id, 'location_id', location_id)
+    FROM public.clients
+    UNION ALL SELECT run, at_time, 'public.workouts', jsonb_build_object(
+      'id', id, 'author_id', author_id, 'updated_by', updated_by, 'delivered_by', delivered_by)
+    FROM public.workouts
+    UNION ALL SELECT run, at_time, 'public.program_templates', jsonb_build_object(
+      'id', id, 'updated_by', updated_by, 'version', version)
+    FROM public.program_templates;
+END $archive$;
+
 
 ALTER POLICY "clients scoped read" ON public.clients USING (((( SELECT private.basic_is_coach() AS basic_is_coach) AND (coach_id = ( SELECT auth.uid() AS uid))) OR (id = ( SELECT private.my_client_id() AS my_client_id))));
 ALTER POLICY "workouts scoped read" ON public.workouts USING (((( SELECT private.basic_is_coach() AS basic_is_coach) AND (client_id IN ( SELECT c.id
@@ -106,6 +155,11 @@ DROP TABLE IF EXISTS public.locations;
 DROP TABLE IF EXISTS public.organizations;
 
 /* 6. The extended assignment table goes back to its verified shape. */
+-- The baseline assignment relation represents the primary coach only.
+-- Shared and revoked rows are retained in the private archive.
+DELETE FROM public.coach_client_assignments a
+USING public.clients c
+WHERE c.id = a.client_id AND c.coach_id IS DISTINCT FROM a.coach_id;
 DROP INDEX IF EXISTS public.coach_client_assignments_client_idx;
 DROP INDEX IF EXISTS public.coach_client_assignments_coach_idx;
 ALTER TABLE IF EXISTS public.coach_client_assignments DROP COLUMN IF EXISTS revoked_at;

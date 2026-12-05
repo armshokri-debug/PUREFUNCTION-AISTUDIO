@@ -60,7 +60,7 @@ jobs:
       - name: Concurrent program writes
         run: bash supabase/qa/phase1/concurrency.sh
       - name: Rollback
-        run: psql -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1_rollback.sql
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/qa/phase1/rollback_preservation.sql
       - name: Verify the rollback kept every record and the old posture
         run: |
           set -euo pipefail
