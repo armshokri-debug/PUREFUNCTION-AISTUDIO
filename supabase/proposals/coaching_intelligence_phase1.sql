@@ -321,12 +321,11 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $f$
 DECLARE actor uuid := auth.uid();
 BEGIN
   IF TG_OP = 'INSERT' THEN
-    -- A browser-supplied actor is always overwritten.
+    -- A browser-supplied actor is always overwritten, and no session is
+    -- delivered by creating it: the delivering trainer is set on completion.
     NEW.author_id := actor;
     NEW.updated_by := actor;
-    IF NEW.delivered_by IS NOT NULL AND NEW.delivered_by IS DISTINCT FROM actor THEN
-      NEW.delivered_by := actor;
-    END IF;
+    NEW.delivered_by := NULL;
   ELSE
     -- The original author is immutable; only the update actor moves.
     NEW.author_id := OLD.author_id;
