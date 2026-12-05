@@ -245,6 +245,27 @@ try {
      WHERE id = ${literal(clientUser.user.id)}`), 'client:' + cid, 'the invited client is not linked to this client');
   const clientContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const clientPage = await clientContext.newPage();
+  const clientTopic = 'realtime:user:' + clientUser.user.id;
+  let clientJoin = 'not sent';
+  clientPage.on('websocket', socket => {
+    if (new URL(socket.url()).pathname !== '/realtime/v1/websocket') return;
+    let joinRef;
+    socket.on('framesent', ({ payload }) => {
+      if (typeof payload !== 'string') return;
+      const [, ref, topic, event] = JSON.parse(payload);
+      if (topic === clientTopic && event === 'phx_join') {
+        joinRef = ref;
+        clientJoin = 'awaiting reply';
+      }
+    });
+    socket.on('framereceived', ({ payload }) => {
+      if (typeof payload !== 'string') return;
+      const [, ref, topic, event, reply] = JSON.parse(payload);
+      if (topic === clientTopic && event === 'phx_reply' && ref === joinRef) {
+        clientJoin = reply?.status === 'ok' ? 'joined' : 'refused';
+      }
+    });
+  });
   await clientPage.route('**/*', route => {
     const url = new URL(route.request().url());
     return [new URL(api).origin, app].includes(url.origin) ? route.continue() : route.abort();
@@ -265,6 +286,9 @@ try {
   assert(await coachPage.getByText(displayName, { exact: true }).first().isVisible(),
     'the coach page lost the shared client');
   console.log('PASS two real browsers: the coach workspace and the client application are signed in');
+  await eventually('client browser private channel reply', () => clientJoin === 'joined' || clientJoin === 'refused')
+    .catch(() => { throw Error('client browser private channel: ' + clientJoin); });
+  assert.equal(clientJoin, 'joined', 'client browser private channel refused');
 
   const clientSignals = [];
   const guestChannel = await join(guest, clientUser.user.id, clientSignals);
@@ -276,10 +300,14 @@ try {
   assert.equal(clientRead[0]?.data?.marker, 'coach-to-client', 'the client did not read the coach change');
   console.log('PASS coach to client: one authorized signal and one authorized re-read');
   // The client's own page must show that change in place, without a reload.
-  await checked('coach sets a visible exercise', trainer.from('workouts')
+  const browserRead = clientPage.waitForResponse(response =>
+    new URL(response.url()).pathname === '/rest/v1/workouts' && response.request().method() === 'GET',
+  { timeout: 15000 });
+  const [workoutResponse] = await Promise.all([browserRead, checked('coach sets a visible exercise', trainer.from('workouts')
     .update({ data: { id: wid, status: 'planned', marker: 'visible', blocks: [{
       id: 'live-block', exerciseId: 'live', name: 'Synthetic live exercise', sets: 1, reps: '5',
-      loadKg: 0, restSec: 60, notes: '', loggedSets: [] }] } }).eq('id', wid));
+      loadKg: 0, restSec: 60, notes: '', loggedSets: [] }] } }).eq('id', wid))]);
+  assert(workoutResponse.ok(), 'client browser workout refresh failed');
   await clientPage.getByText('Synthetic live exercise', { exact: true }).first().waitFor({ timeout: 20000 });
   assert.equal(clientNavigations, 0, 'the client page navigated instead of refreshing in place');
   console.log('PASS coach to client in the application: the client page updated without a reload');
