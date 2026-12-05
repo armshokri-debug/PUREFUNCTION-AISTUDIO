@@ -9,6 +9,7 @@
  * leaves the workspace exactly as it was.
  */
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
+import type { SyncState } from './useClientsStore';
 
 /** The only content a live signal may carry: identifiers, never a row. */
 export interface LiveChange {
@@ -52,6 +53,37 @@ export function readLiveChange(payload: unknown): LiveChange | null {
   if (liveSignalProblem(payload) !== null) return null;
   const value = payload as Record<string, unknown>;
   return { table: value.table as string, operation: value.operation as string, clientId: value.client_id as string };
+}
+
+/** Which application state one signal refreshes, and never another. */
+export type LiveRefreshTarget = 'roster' | 'messages' | 'referrals';
+
+export function refreshTarget(change: LiveChange): LiveRefreshTarget {
+  if (change.table === 'coach_messages') return 'messages';
+  if (change.table === 'referrals') return 'referrals';
+  return 'roster';
+}
+
+/**
+ * Nothing is refreshed while this browser has unsaved edits: a save in flight, a
+ * failed save or an offline edit would be overwritten by the server's copy.
+ * The signal is held instead, and applied after the store reports saved.
+ */
+export function liveRefreshAllowed(sync: SyncState | undefined): boolean {
+  return sync === 'saved';
+}
+
+/**
+ * What one signal does to this workspace, decided from the message and the
+ * store, never from a rendered value: the roster refreshes at once, while a
+ * message or referral thread is only marked so its panel re-reads when opened,
+ * which can never replace text the coach is writing.
+ */
+export function liveRefreshDecision(input: {
+  change: LiveChange;
+  sync: SyncState | undefined;
+}): { target: LiveRefreshTarget; apply: boolean } {
+  return { target: refreshTarget(input.change), apply: liveRefreshAllowed(input.sync) };
 }
 
 export function startLiveSync(options: LiveSyncOptions): LiveSync {

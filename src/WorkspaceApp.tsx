@@ -7,7 +7,7 @@ import { ProfilePhotoButton } from './components/client/ProfilePhotoButton';
 import { useSession, Profile } from './cloud/Session';
 import { LoadingScreen } from './cloud/AuthScreen';
 import { ClientsStore, SyncState, useCloudClientsStore } from './cloud/useClientsStore';
-import { startLiveSync } from './cloud/liveSync';
+import { liveRefreshDecision, startLiveSync, type LiveRefreshTarget } from './cloud/liveSync';
 import { ExerciseLibraryProvider } from './state/ExerciseLibrary';
 import { ReferView } from './components/client/ReferView';
 import { ReferralsPanel } from './components/coach/ReferralsPanel';
@@ -213,16 +213,33 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
   // refused or unavailable channel leaves the workspace exactly as it was.
   const liveStore = useRef(store);
   useEffect(() => { liveStore.current = store; });
+  const liveHeld = useRef<Set<LiveRefreshTarget>>(new Set());
   const liveUserId = profile?.id ?? null;
   useEffect(() => {
     if (!supabase || !liveUserId) return;
     const live = startLiveSync({
       client: supabase,
       userId: liveUserId,
-      onChange: () => void liveStore.current.refreshRoster()
+      onChange: (change) => {
+        const decision = liveRefreshDecision({ change, sync: liveStore.current.sync });
+        if (!decision.apply) {
+          liveHeld.current.add(decision.target);
+          return;
+        }
+        // Only the roster is replaced here; a message or referral panel re-reads
+        // when it is opened, so text being written is never overwritten.
+        if (decision.target === 'roster') void liveStore.current.refreshRoster();
+      }
     });
     return () => live.stop();
   }, [liveUserId]);
+  // A signal held during unsaved edits runs once they are saved, never before.
+  useEffect(() => {
+    if (sync !== 'saved') return;
+    const held = [...liveHeld.current];
+    liveHeld.current.clear();
+    if (held.includes('roster')) void liveStore.current.refreshRoster();
+  }, [sync]);
 
   const handleSignOut = async () => {
     if (signingOut) return;

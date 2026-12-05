@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { liveSignalProblem, readLiveChange, startLiveSync } from '../liveSync';
+import {
+  liveRefreshAllowed,
+  liveRefreshDecision,
+  liveSignalProblem,
+  readLiveChange,
+  refreshTarget,
+  startLiveSync
+} from '../liveSync';
 
 const signal = (extra: Record<string, unknown> = {}): Record<string, unknown> =>
   ({ table: 'workouts', operation: 'UPDATE', client_id: 'c1', ...extra });
@@ -104,5 +111,21 @@ describe('live sync', () => {
     await settle();
     expect(anonymous.topics).toEqual([]);
     expect(anonymous.removed).toEqual([]);
+  });
+  it('routes each signal to the right state and holds it while edits are unsaved', () => {
+    expect(liveRefreshAllowed('saved')).toBe(true);
+    for (const sync of ['saving', 'error', 'offline', undefined] as const) expect(liveRefreshAllowed(sync)).toBe(false);
+    expect(refreshTarget({ table: 'clients', operation: 'UPDATE', clientId: 'c1' })).toBe('roster');
+    expect(refreshTarget({ table: 'workouts', operation: 'DELETE', clientId: 'c1' })).toBe('roster');
+    expect(refreshTarget({ table: 'coach_messages', operation: 'INSERT', clientId: 'c1' })).toBe('messages');
+    expect(refreshTarget({ table: 'referrals', operation: 'UPDATE', clientId: 'c1' })).toBe('referrals');
+    const workout = { table: 'workouts', operation: 'UPDATE', clientId: 'c1' };
+    expect(liveRefreshDecision({ change: workout, sync: 'saved' })).toEqual({ target: 'roster', apply: true });
+    expect(liveRefreshDecision({ change: workout, sync: 'saving' })).toEqual({ target: 'roster', apply: false });
+    expect(liveRefreshDecision({ change: workout, sync: 'offline' })).toEqual({ target: 'roster', apply: false });
+    expect(liveRefreshDecision({ change: { table: 'coach_messages', operation: 'INSERT', clientId: 'c1' }, sync: 'saved' }))
+      .toEqual({ target: 'messages', apply: true });
+    expect(liveRefreshDecision({ change: { table: 'referrals', operation: 'DELETE', clientId: 'c1' }, sync: 'error' }))
+      .toEqual({ target: 'referrals', apply: false });
   });
 });
