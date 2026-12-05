@@ -67,13 +67,13 @@ const eventually = async (label, action, timeout = 12000) => {
   throw Error(label + ' timed out');
 };
 
-async function receiveInvite() {
+async function receiveInvite(address = invitedEmail) {
   const listUrl = new URL('/api/v1/messages', mail);
   return eventually('SMTP message to synthetic mailbox', async () => {
     const list = await fetch(listUrl, { redirect: 'error' });
     if (!list.ok) return;
     const body = await list.json();
-    const found = body.messages?.find(item => item.To?.some(address => address.Address === invitedEmail));
+    const found = body.messages?.find(item => item.To?.some(to => to.Address === address));
     if (!found) return;
     const response = await fetch(new URL('/api/v1/message/' + encodeURIComponent(found.ID), mail), { redirect: 'error' });
     assert(response.ok, 'read local invitation message');
@@ -163,8 +163,8 @@ try {
   await page.getByRole('button', { name: /^Clients$/ }).first().click({ timeout: 12000 });
   await page.getByText(displayName, { exact: true }).first().waitFor({ timeout: 12000 });
   console.log('PASS actual application opens the shared roster over real PostgREST');
-  await browser.close();
-  browser = undefined;
+  // Keep this signed-in coach page: the second real account is opened beside it.
+  const coachPage = page;
 
   phase = 'Realtime';
   // Section 8 keeps client-owned tables out of the table stream. Live delivery
@@ -220,8 +220,62 @@ try {
     .filter(message => 'record' in message || 'old_record' in message || 'data' in message);
   assert.equal(leaks.length, 0, 'a live signal carried row content');
 
-  // Revocation with the connection still open and no token refresh: the
-  // audience is resolved again, so no signal is sent to that member at all.
+  // Two real accounts in two real browsers on the same stack: the client is in
+  // the audience for their own row, so each side refreshes the other without a
+  // reload, and neither can read what the database would refuse.
+  phase = 'two real browsers: coach and client';
+  const clientUser = await checked('send the client invitation', admin.auth.admin.inviteUserByEmail(clientEmail));
+  const clientInvite = await receiveInvite(clientEmail);
+  const clientRedirect = await fetch(clientInvite, { redirect: 'manual' });
+  assert(clientRedirect.status >= 300 && clientRedirect.status < 400, 'the client invitation redirects');
+  const clientToken = new URLSearchParams(
+    loopback(new URL(clientRedirect.headers.get('location'), api).toString()).hash.slice(1));
+  const guest = make(anon);
+  await checked('activate the client invitation', guest.auth.setSession({
+    access_token: clientToken.get('access_token'), refresh_token: clientToken.get('refresh_token') }));
+  await checked('set the client password', guest.auth.updateUser({ password }));
+  await checked('client login', guest.auth.signInWithPassword({ email: clientEmail, password }));
+  assert.equal(sql(`SELECT coalesce(role,'') || ':' || coalesce(client_id,'') FROM public.profiles
+     WHERE id = ${literal(clientUser.user.id)}`), 'client:' + cid, 'the invited client is not linked to this client');
+  const clientContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const clientPage = await clientContext.newPage();
+  await clientPage.route('**/*', route => {
+    const url = new URL(route.request().url());
+    return [new URL(api).origin, app].includes(url.origin) ? route.continue() : route.abort();
+  });
+  await clientPage.goto(app);
+  await clientPage.getByRole('tab', { name: 'I’m a client' }).click();
+  await clientPage.getByLabel('Email', { exact: true }).fill(clientEmail);
+  await clientPage.getByLabel('Password', { exact: true }).fill(password);
+  await clientPage.locator('form button[type=submit]').click();
+  await clientPage.getByRole('tab', { name: 'I’m a client' }).waitFor({ state: 'detached', timeout: 20000 });
+  assert(await coachPage.getByText(displayName, { exact: true }).first().isVisible(),
+    'the coach page lost the shared client');
+  console.log('PASS two real browsers: the coach workspace and the client application are signed in');
+
+  const clientSignals = [];
+  const guestChannel = await join(guest, clientUser.user.id, clientSignals);
+  assert(guestChannel, 'the client could not join their own topic');
+  await checked('coach edits the plan', trainer.from('workouts')
+    .update({ data: { id: wid, status: 'planned', blocks: [], marker: 'coach-to-client' } }).eq('id', wid));
+  await eventually('client live signal', () => clientSignals.some(message => message.client_id === cid));
+  const clientRead = await checked('client reads the plan', guest.from('workouts').select('id,data').eq('id', wid));
+  assert.equal(clientRead[0]?.data?.marker, 'coach-to-client', 'the client did not read the coach change');
+  console.log('PASS coach to client: one authorized signal and one authorized re-read');
+
+  phase = 'client to coach';
+  const coachSignals = [];
+  const coachChannel = await join(owner, headId, coachSignals);
+  assert(coachChannel, 'the owner could not join their own topic');
+  await checked('client sends a message', guest.from('coach_messages')
+    .insert({ client_id: cid, from_coach: false, body: 'synthetic client message' }));
+  await eventually('coach live signal', () => coachSignals.some(message => message.client_id === cid));
+  assert.equal((await checked('coach reads the thread',
+    owner.from('coach_messages').select('id').eq('client_id', cid))).length, 1, 'the coach did not read the client message');
+  console.log('PASS client to coach: one authorized signal and one authorized re-read');
+  await clientContext.close();
+
+
   setInactive(true);
   const beforeRevoke = trainerSignals.length;
   await change('revoked');

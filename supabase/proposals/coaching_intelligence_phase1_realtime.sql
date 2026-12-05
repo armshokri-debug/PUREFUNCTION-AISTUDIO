@@ -50,14 +50,20 @@ BEGIN
     SELECT c.organization_id INTO org FROM public.clients c WHERE c.id = client;
   END IF;
   IF client IS NULL OR org IS NULL THEN RETURN NULL; END IF;
+  -- The audience holds the active coaches who may read this client and the
+  -- client themselves: the one whose row changed is told, nobody else.
   FOR member IN
-    SELECT m.user_id FROM public.org_members m
-     WHERE m.organization_id = org AND m.deactivated_at IS NULL
-       AND (m.org_role = 'owner' OR EXISTS (
-         SELECT 1 FROM public.coach_client_assignments a
-          WHERE a.client_id = client AND a.coach_id = m.user_id
-            AND a.revoked_at IS NULL
-            AND a.assignment_role IN ('primary', 'contributing', 'delivering')))
+    SELECT audience.user_id FROM (
+      SELECT m.user_id FROM public.org_members m
+       WHERE m.organization_id = org AND m.deactivated_at IS NULL
+         AND (m.org_role = 'owner' OR EXISTS (
+           SELECT 1 FROM public.coach_client_assignments a
+            WHERE a.client_id = client AND a.coach_id = m.user_id
+              AND a.revoked_at IS NULL
+              AND a.assignment_role IN ('primary', 'contributing', 'delivering')))
+      UNION
+      SELECT p.id FROM public.profiles p WHERE p.role = 'client' AND p.client_id = client
+    ) audience
   LOOP
     PERFORM realtime.send(
       jsonb_build_object('table', TG_TABLE_NAME, 'operation', TG_OP, 'client_id', client),
