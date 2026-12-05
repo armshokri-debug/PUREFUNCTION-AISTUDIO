@@ -264,7 +264,10 @@ REVOKE ALL ON FUNCTION private.pf_org_of_client(text), private.pf_org_of_user(uu
   private.pf_is_org_owner(uuid), private.pf_is_active_member(), private.pf_can_read_client(text),
   private.pf_can_manage_client(text), private.pf_can_deliver_for_client(text)
   FROM PUBLIC, anon, authenticated;
+/* A policy runs with the caller's privileges, so every helper a policy calls
+ * must be executable by the authenticated role. */
 GRANT EXECUTE ON FUNCTION private.pf_is_org_owner(uuid), private.pf_is_active_member(),
+  private.pf_org_of_user(uuid), private.pf_org_of_client(text),
   private.pf_can_read_client(text), private.pf_can_manage_client(text),
   private.pf_can_deliver_for_client(text) TO authenticated;
 
