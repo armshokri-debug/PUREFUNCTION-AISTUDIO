@@ -1,0 +1,211 @@
+name: Phase 1 isolated Supabase acceptance
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/pf-phase1-supabase.yml'
+      - 'scripts/migration/phase1-supabase-acceptance.mjs'
+      - 'supabase/qa/phase1/**'
+      - 'supabase/proposals/coaching_intelligence_phase1*.sql'
+
+permissions:
+  contents: read
+
+env:
+  SUPABASE_TELEMETRY_DISABLED: '1'
+  DO_NOT_TRACK: '1'
+  SUPABASE_NO_UPDATE_NOTIFIER: '1'
+
+jobs:
+  isolated-phase1-supabase:
+    if: github.event.pull_request.head.repo.full_name == 'armshokri-debug/PUREFUNCTION-AISTUDIO' && github.event.pull_request.head.ref == 'feat/coaching-intelligence-20261205'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.2.0
+      - name: Start clean local Supabase in Docker, never production
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          echo "PF_LOCAL_DIR=$RUNNER_TEMP/pf-schema-local" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/pf-schema-local"
+          cd "$RUNNER_TEMP/pf-schema-local"
+          supabase init
+          test ! -d supabase/migrations || test -z "$(find supabase/migrations -name '*.sql' -print -quit)"
+          if ! supabase start >"$RUNNER_TEMP/pf-stack-start.log" 2>&1; then
+            echo "Isolated Supabase startup failed"
+            exit 1
+          fi
+          supabase status -o json > "$RUNNER_TEMP/pf-local-status.json"
+          echo 'PASS: isolated Supabase Docker started with no production data'
+
+      - name: Install PostgreSQL 17 CLI for schema-only export and restore
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends -qq curl ca-certificates gnupg
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends -qq postgresql-client-17
+          test -x /usr/lib/postgresql/17/bin/pg_dump
+          test -x /usr/lib/postgresql/17/bin/pg_restore
+          echo '/usr/lib/postgresql/17/bin' >> "$GITHUB_PATH"
+
+      - name: Export only current Production app DDL (read-only; absolutely no rows)
+        shell: bash
+        env:
+          SOURCE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cat > "$RUNNER_TEMP/pf-source-ca.pem" <<'CA'
+          -----BEGIN CERTIFICATE-----
+          MIIDxDCCAqygAwIBAgIUbLxMod62P2ktCiAkxnKJwtE9VPYwDQYJKoZIhvcNAQEL
+          BQAwazELMAkGA1UEBhMCVVMxEDAOBgNVBAgMB0RlbHdhcmUxEzARBgNVBAcMCk5l
+          dyBDYXN0bGUxFTATBgNVBAoMDFN1cGFiYXNlIEluYzEeMBwGA1UEAwwVU3VwYWJh
+          c2UgUm9vdCAyMDIxIENBMB4XDTIxMDQyODEwNTY1M1oXDTMxMDQyNjEwNTY1M1ow
+          azELMAkGA1UEBhMCVVMxEDAOBgNVBAgMB0RlbHdhcmUxEzARBgNVBAcMCk5ldyBD
+          YXN0bGUxFTATBgNVBAoMDFN1cGFiYXNlIEluYzEeMBwGA1UEAwwVU3VwYWJhc2Ug
+          Um9vdCAyMDIxIENBMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqQXW
+          QyHOB+qR2GJobCq/CBmQ40G0oDmCC3mzVnn8sv4XNeWtE5XcEL0uVih7Jo4Dkx1Q
+          DmGHBH1zDfgs2qXiLb6xpw/CKQPypZW1JssOTMIfQppNQ87K75Ya0p25Y3ePS2t2
+          GtvHxNjUV6kjOZjEn2yWEcBdpOVCUYBVFBNMB4YBHkNRDa/+S4uywAoaTWnCJLUi
+          cvTlHmMw6xSQQn1UfRQHk50DMCEJ7Cy1RxrZJrkXXRP3LqQL2ijJ6F4yMfh+Gyb4
+          O4XajoVj/+R4GwywKYrrS8PrSNtwxr5StlQO8zIQUSMiq26wM8mgELFlS/32Uclt
+          NaQ1xBRizkzpZct9DwIDAQABo2AwXjALBgNVHQ8EBAMCAQYwHQYDVR0OBBYEFKjX
+          uXY32CztkhImng4yJNUtaUYsMB8GA1UdIwQYMBaAFKjXuXY32CztkhImng4yJNUt
+          aUYsMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBAB8spzNn+4VU
+          tVxbdMaX+39Z50sc7uATmus16jmmHjhIHz+l/9GlJ5KqAMOx26mPZgfzG7oneL2b
+          VW+WgYUkTT3XEPFWnTp2RJwQao8/tYPXWEJDc0WVQHrpmnWOFKU/d3MqBgBm5y+6
+          jB81TU/RG2rVerPDWP+1MMcNNy0491CTL5XQZ7JfDJJ9CCmXSdtTl4uUQnSuv/Qx
+          Cea13BX2ZgJc7Au30vihLhub52De4P/4gonKsNHYdbWjg7OWKwNv/zitGDVDB9Y2
+          CMTyZKG3XEu5Ghl1LEnI3QmEKsqaCLv12BnVjbkSeZsMnevJPs1Ye6TjjJwdik5P
+          o/bKiIz+Fq8=
+          -----END CERTIFICATE-----
+          CA
+          test "$(openssl x509 -in "$RUNNER_TEMP/pf-source-ca.pem" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d : | tr A-F a-f)" = 807025ad50d4ed219d2c9c7d299c004f824eb00cf7f65afef607d07b72e6cafa
+          export SOURCE_DB_URL="$(node <<'NODE'
+          try {
+            const u = new URL(process.env.SOURCE_DB_URL);
+            const ref = 'rugwzvztweiffprkxfdc';
+            const valid = (u.hostname === 'db.' + ref + '.supabase.co' && u.username === 'postgres')
+              || (u.hostname.endsWith('.pooler.supabase.com') && u.username === 'postgres.' + ref);
+            if (!valid || !['postgres:', 'postgresql:'].includes(u.protocol) || u.port !== '5432'
+                || u.pathname !== '/postgres' || !u.password) throw Error();
+            u.search = '';
+            u.searchParams.set('sslmode', 'verify-full');
+            u.searchParams.set('sslrootcert', process.env.RUNNER_TEMP + '/pf-source-ca.pem');
+            u.searchParams.set('connect_timeout', '20');
+            process.stdout.write(u.toString());
+          } catch { console.error('Cannot use the approved schema catalog connection'); process.exit(1); }
+          NODE
+          )"
+          test -n "$SOURCE_DB_URL"
+          # pg_dump sets its snapshot transaction READ ONLY. Never export rows or upload this DDL.
+          if ! pg_dump --dbname="$SOURCE_DB_URL" --schema-only --format=custom \
+              --schema=public --schema=private --no-owner --lock-wait-timeout=15000 \
+              --file "$RUNNER_TEMP/pf-schema-only.dump" 2>"$RUNNER_TEMP/pf-schema-error.log"; then
+            echo 'Approved schema-only export failed (private details suppressed)'
+            exit 1
+          fi
+          test -s "$RUNNER_TEMP/pf-schema-only.dump"
+          echo 'PASS: schema-only DDL exported without user records or storage objects'
+
+      - name: Restore actual app DDL to loopback-only Docker and verify shape
+        shell: bash
+        run: |
+          set -euo pipefail
+          local_db="$(node -e "let s=require(process.env.RUNNER_TEMP+'/pf-local-status.json'); console.log(s.DB_URL||s.db_url||'')")"
+          node -e "const u=new URL(process.argv[1]);if(!['localhost','127.0.0.1'].includes(u.hostname))process.exit(1)" "$local_db"
+          psql "$local_db" -X -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA IF NOT EXISTS private;' >/dev/null
+          pg_restore -l "$RUNNER_TEMP/pf-schema-only.dump" > "$RUNNER_TEMP/pf-ddl.list"
+          awk '!/^[0-9]+;.* SCHEMA - (public|private) /' "$RUNNER_TEMP/pf-ddl.list" > "$RUNNER_TEMP/pf-ddl-filtered.list"
+          if ! pg_restore --dbname="$local_db" --no-owner --no-acl --exit-on-error --single-transaction \
+            --use-list="$RUNNER_TEMP/pf-ddl-filtered.list" "$RUNNER_TEMP/pf-schema-only.dump" \
+            >/dev/null 2>"$RUNNER_TEMP/pf-restore-error.log"; then
+            echo 'BLOCKED: isolated restore failed'
+            if grep -qi 'already exists' "$RUNNER_TEMP/pf-restore-error.log"; then echo 'Category: schema collision'
+            elif grep -qi 'does not exist' "$RUNNER_TEMP/pf-restore-error.log"; then echo 'Category: missing local dependency'
+            elif grep -qi 'permission denied' "$RUNNER_TEMP/pf-restore-error.log"; then echo 'Category: local role/permission mismatch'
+            else echo 'Category: other incompatibility'; fi
+            exit 1
+          fi
+          tables="$(psql "$local_db" -X -At -c "select count(*) from pg_tables where schemaname='public'")"
+          funcs="$(psql "$local_db" -X -At -c "select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname in ('public','private')")"
+          policies="$(psql "$local_db" -X -At -c "select count(*) from pg_policies where schemaname='public'")"
+          test "$tables" -ge 18
+          test "$funcs" -ge 43
+          test "$policies" -ge 46
+          rls="$(psql "$local_db" -X -At -c "select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relkind='r' and c.relrowsecurity")"
+          test "$rls" -ge 17
+          echo "PASS: isolated real schema restored (tables=$tables, functions=$funcs, policies=$policies, rls_tables=$rls)"
+
+      - name: Restore cross-schema auth.users profile-link trigger in local Docker only
+        shell: bash
+        run: |
+          set -euo pipefail
+          local_db="$(node -e "let s=require(process.env.RUNNER_TEMP+'/pf-local-status.json'); console.log(s.DB_URL||s.db_url||'')")"
+          node -e "const u=new URL(process.argv[1]);if(!['localhost','127.0.0.1'].includes(u.hostname))process.exit(1)" "$local_db"
+          existing="$(psql "$local_db" -X -tA -c "select count(*) from pg_trigger t join pg_class c on c.oid=t.tgrelid join pg_namespace n on n.oid=c.relnamespace where n.nspname='auth' and c.relname='users' and t.tgname='on_auth_user_created' and not t.tgisinternal")"
+          if [[ "$existing" != '0' ]]; then
+            echo 'BLOCKED: local auth hook exists unexpectedly; refuse to overwrite it'
+            exit 1
+          fi
+          # The real Production trigger lives on auth.users, outside the public/private
+          # schema-only dump. Mirror only its verified DDL into ephemeral Docker.
+          psql "$local_db" -X -v ON_ERROR_STOP=1 -c \
+            'CREATE TRIGGER on_auth_user_created AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION private.on_auth_user_created();' >/dev/null
+          echo 'PASS: cross-schema auth.users profile trigger reattached in isolated Docker'
+
+      - name: Phase 1 application surfaces on the isolated stack
+        shell: bash
+        run: |
+          set -euo pipefail
+          local_db="$(node -e 'let s=require(process.env.RUNNER_TEMP+"/pf-local-status.json"); const url=s.DB_URL||s.db_url; if(!["localhost","127.0.0.1"].includes(new URL(url).hostname))process.exit(1); process.stdout.write(url)')"
+          psql "$local_db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1.sql
+          # The schema-only app export excludes Storage policies. Restore just
+          # the approved expressions for the supported private buckets.
+          awk '/^CREATE POLICY / && / ON storage.objects /' supabase/qa/phase1/baseline_fixture.sql |
+            psql "$local_db" -X -v ON_ERROR_STOP=1
+          psql "$local_db" -X -v ON_ERROR_STOP=1 <<'SQL'
+          GRANT USAGE ON SCHEMA public, private TO authenticated;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON public.clients, public.workouts TO authenticated;
+          GRANT SELECT ON public.profiles TO authenticated;
+          GRANT EXECUTE ON FUNCTION private.can_manage_client(text), private.my_client_id(), private.basic_is_coach(), public.save_workout_results_secure(text,text,timestamptz,jsonb) TO authenticated;
+          DO $pub$
+          DECLARE name text;
+          BEGIN
+            FOREACH name IN ARRAY ARRAY['clients','workouts','coach_messages'] LOOP
+              IF NOT EXISTS (SELECT 1 FROM pg_publication_tables p WHERE p.pubname='supabase_realtime' AND p.schemaname='public' AND p.tablename=name) THEN
+                EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', name);
+              END IF;
+            END LOOP;
+          END $pub$;
+          NOTIFY pgrst,'reload schema';
+          SQL
+          npx playwright install --with-deps chromium
+          node scripts/migration/phase1-supabase-acceptance.mjs "$RUNNER_TEMP/pf-local-status.json"
+
+      - name: Remove isolated Supabase and private temporary files
+        if: always()
+        shell: bash
+        run: |
+          if [[ -n "${PF_LOCAL_DIR:-}" && -d "$PF_LOCAL_DIR" ]]; then
+            (cd "$PF_LOCAL_DIR" && supabase stop --no-backup) || true
+            rm -rf "$PF_LOCAL_DIR"
+          fi
+          rm -f "$RUNNER_TEMP"/pf-{local-status.json,schema-only.dump,ddl.list,ddl-filtered.list,schema-error.log,restore-error.log,source-ca.pem,stack-start.log}

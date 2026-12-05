@@ -1,0 +1,198 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { chromium } from 'playwright';
+import { createClient } from '@supabase/supabase-js';
+
+const status = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+const api = status.API_URL ?? status.api_url;
+const database = status.DB_URL ?? status.db_url;
+const mail = status.MAILPIT_URL ?? status.INBUCKET_URL ?? status.mailpit_url;
+const anon = status.ANON_KEY ?? status.PUBLISHABLE_KEY;
+const service = status.SERVICE_ROLE_KEY ?? status.SECRET_KEY;
+const app = 'http://127.0.0.1:4179';
+
+function loopback(value) {
+  const url = new URL(value);
+  assert(['localhost', '127.0.0.1'].includes(url.hostname), 'isolated loopback endpoint required');
+  return url;
+}
+for (const value of [api, database, mail, app]) loopback(value);
+assert(anon && service, 'local API credentials report missing');
+
+const make = key => createClient(api, key, {
+  auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+});
+const admin = make(service);
+const owner = make(anon);
+const trainer = make(anon);
+const run = randomUUID();
+const headEmail = `phase1-head-${run}@example.test`;
+const invitedEmail = `phase1-invite-${run}@example.test`;
+const password = `Phase1-local-${randomUUID()}!`;
+const cid = `phase1-client-${run}`;
+const wid = `phase1-workout-${run}`;
+const bucket = 'client-videos';
+const name = `${cid}/synthetic.txt`;
+const literal = s => "'" + s.replaceAll("'", "''") + "'";
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const checked = async (label, request) => {
+  const { data, error } = await request;
+  if (error) throw Error(`${label}: ${error.code ?? error.statusCode ?? error.status ?? 'request failed'}`);
+  return data;
+};
+const sql = query => execFileSync('psql', [database, '-XqAt', '-v', 'ON_ERROR_STOP=1', '-c', query], {
+  encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20000,
+}).trim();
+const eventually = async (label, action, timeout = 12000) => {
+  const end = Date.now() + timeout;
+  do {
+    const result = await action();
+    if (result) return result;
+    await sleep(250);
+  } while (Date.now() < end);
+  throw Error(label + ' timed out');
+};
+
+async function receiveInvite() {
+  const listUrl = new URL('/api/v1/messages', mail);
+  return eventually('SMTP message to synthetic mailbox', async () => {
+    const list = await fetch(listUrl, { redirect: 'error' });
+    if (!list.ok) return;
+    const body = await list.json();
+    const found = body.messages?.find(item => item.To?.some(address => address.Address === invitedEmail));
+    if (!found) return;
+    const response = await fetch(new URL('/api/v1/message/' + encodeURIComponent(found.ID), mail), { redirect: 'error' });
+    assert(response.ok, 'read local invitation message');
+    const message = await response.json();
+    const match = (message.HTML || message.Text || '').match(/https?:\/\/[^\s"'<>]+\/auth\/v1\/verify\?[^\s"'<>]+/);
+    assert(match, 'verification link in received email');
+    const link = loopback(match[0].replaceAll('&amp;', '&'));
+    assert.equal(link.origin, new URL(api).origin);
+    return link;
+  });
+}
+
+async function subscription(client, id, callback) {
+  const channel = client.channel('phase1-' + id + '-' + randomUUID())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'workouts' }, callback);
+  await new Promise((resolve, reject) => {
+    channel.subscribe(state => {
+      if (state === 'SUBSCRIBED') resolve();
+      if (state === 'CHANNEL_ERROR' || state === 'TIMED_OUT') reject(Error('Realtime ' + state));
+    });
+  });
+  return channel;
+}
+
+let browser;
+let server;
+let phase = 'Auth';
+try {
+  sql(`INSERT INTO private.settings(key,value) VALUES ('coach_email',${literal(headEmail)});
+       INSERT INTO private.coach_allowlist(email) VALUES (${literal(headEmail)}),(${literal(invitedEmail)});`);
+  const headId = (await checked('confirmed coach', admin.auth.admin.createUser({ email: headEmail, password, email_confirm: true }))).user.id;
+  const inviteId = (await checked('send GoTrue invitation', admin.auth.admin.inviteUserByEmail(invitedEmail))).user.id;
+  const invite = await receiveInvite();
+  const response = await fetch(invite, { redirect: 'manual' });
+  assert(response.status >= 300 && response.status < 400, 'local invite verification redirects');
+  const redirect = loopback(new URL(response.headers.get('location'), api).toString());
+  const token = new URLSearchParams(redirect.hash.slice(1));
+  assert(token.has('access_token') && token.has('refresh_token'), 'invite unlocks a GoTrue session');
+  await checked('activate invite', trainer.auth.setSession({ access_token: token.get('access_token'), refresh_token: token.get('refresh_token') }));
+  await checked('set invited password', trainer.auth.updateUser({ password }));
+  await checked('coach login', owner.auth.signInWithPassword({ email: headEmail, password }));
+  await checked('invited password login', trainer.auth.signInWithPassword({ email: invitedEmail, password }));
+  assert.equal((await checked('invited identity', trainer.auth.getUser())).user.id, inviteId);
+  assert.equal(sql(`SELECT count(*) FROM public.profiles WHERE role='coach' AND id IN (${literal(headId)},${literal(inviteId)})`), '2');
+  sql(`INSERT INTO public.org_members(user_id, organization_id, org_role)
+       SELECT v.uid, o.id, v.role FROM public.organizations o CROSS JOIN
+       (VALUES (${literal(headId)}::uuid,'owner'),(${literal(inviteId)}::uuid,'trainer')) v(uid,role);`);
+  console.log('PASS real GoTrue email reached local SMTP inbox, activation, password login and real coach profiles');
+
+  phase = 'shared coaching REST and browser';
+  const displayName = 'Synthetic shared training client';
+  await checked('coach creates client', owner.from('clients').insert({ id: cid, email: `client-${run}@example.test`, data: { id: cid, name: displayName } }));
+  const loadShared = () => checked('trainer roster', trainer.from('clients').select('id').eq('id', cid));
+  assert.equal((await loadShared()).length, 0);
+  sql(`INSERT INTO public.coach_client_assignments (coach_id,client_id,assignment_role)
+       VALUES (${literal(inviteId)},${literal(cid)},'contributing');`);
+  assert.equal((await loadShared()).length, 1);
+  await checked('trainer creates shared plan', trainer.from('workouts').insert({ id: wid, client_id: cid, date: '2034-01-03', data: { id: wid, status: 'planned', blocks: [] } }));
+  execFileSync('npm', ['run', 'build', '--', '--outDir', 'dist-phase1-service'], {
+    env: { ...process.env, VITE_SUPABASE_URL: api, VITE_SUPABASE_ANON_KEY: anon }, stdio: 'pipe', timeout: 90000,
+  });
+  server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--outDir', 'dist-phase1-service', '--host', '127.0.0.1', '--port', '4179', '--strictPort'], { stdio: 'ignore' });
+  await eventually('isolated application started', () => fetch(app).then(response => response.ok, () => false));
+  browser = await chromium.launch();
+  const page = await browser.newPage();
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    return [new URL(api).origin, app].includes(url.origin) ? route.continue() : route.abort();
+  });
+  const session = (await checked('trainer browser session', trainer.auth.getSession())).session;
+  // Browser uses a genuine GoTrue session. REST and the application use only the anon key.
+  await page.addInitScript(({ sessionKey, session }) => localStorage.setItem(sessionKey, JSON.stringify(session)), {
+    sessionKey: 'sb-' + new URL(api).hostname.split('.')[0] + '-auth-token', session,
+  });
+  await page.goto(app);
+  await page.getByRole('button', { name: /^Clients$/ }).first().click({ timeout: 12000 });
+  await page.getByText(displayName, { exact: true }).first().waitFor({ timeout: 12000 });
+  console.log('PASS actual application opens the shared roster over real PostgREST');
+  await browser.close();
+  browser = undefined;
+
+  phase = 'Storage and Realtime';
+  await checked('create private bucket', admin.storage.createBucket(bucket, { public: false }));
+  const payload = new TextEncoder().encode('phase1 synthetic content');
+  await checked('upload bytes', trainer.storage.from(bucket).upload(name, payload, { contentType: 'text/plain' }));
+  assert.equal(await (await checked('download bytes', trainer.storage.from(bucket).download(name))).text(), 'phase1 synthetic content');
+  const signedUrl = loopback((await checked('short signed URL', trainer.storage.from(bucket).createSignedUrl(name, 5))).signedUrl);
+  const object = await fetch(signedUrl, { redirect: 'error' });
+  assert.equal(await object.text(), 'phase1 synthetic content');
+
+  const ownEvents = [];
+  const trainerEvents = [];
+  const ownerChannel = await subscription(owner, 'owner', event => ownEvents.push(event));
+  let trainerChannel = await subscription(trainer, 'trainer', event => trainerEvents.push(event));
+  async function change(marker) {
+    await checked('owner edits session marker', owner.from('workouts').update({ data: { id: wid, status: 'planned', blocks: [], marker } }).eq('id', wid).select('id').single());
+    await eventually('owner Realtime update', () => ownEvents.some(event => event.new?.data?.marker === marker));
+  }
+  await change('before-revoke');
+  await eventually('authorized Realtime update', () => trainerEvents.some(event => event.new?.data?.marker === 'before-revoke'));
+
+  sql(`UPDATE public.org_members SET deactivated_at=now() WHERE user_id=${literal(inviteId)}`);
+  assert.equal((await loadShared()).length, 0);
+  assert((await trainer.storage.from(bucket).download(name)).error);
+  assert((await trainer.storage.from(bucket).createSignedUrl(name, 30)).error);
+  await change('while-revoked');
+  await trainer.removeChannel(trainerChannel);
+  trainerChannel = await subscription(trainer, 'reconnect', event => trainerEvents.push(event));
+  await change('after-reconnect');
+  await eventually('old signed URL expires', async () => !(await fetch(signedUrl, { redirect: 'error', cache: 'no-store' })).ok);
+
+  await checked('owner deletes workout', owner.from('workouts').delete().eq('id', wid).select('id').single());
+  await eventually('owner receives deletion', () => ownEvents.some(event => event.eventType === 'DELETE' && event.old?.id === wid));
+  await sleep(500);
+  const leaked = trainerEvents.some(event => event.new?.data?.marker === 'while-revoked'
+    || event.new?.data?.marker === 'after-reconnect' || (event.eventType === 'DELETE' && event.old?.id === wid));
+  await trainer.removeChannel(trainerChannel);
+  await owner.removeChannel(ownerChannel);
+  console.log('PASS real Storage upload, download, signed URL expiry and revocation of authenticated object access');
+
+  sql(`UPDATE public.org_members SET deactivated_at=NULL WHERE user_id=${literal(inviteId)}`);
+  assert.equal((await loadShared()).length, 1);
+  assert.equal(await (await checked('restored Storage access', trainer.storage.from(bucket).download(name))).text(), 'phase1 synthetic content');
+  console.log('PASS deactivation and reinstatement of the existing coach session');
+  assert.equal(leaked, false, 'Realtime delivered an event to a revoked subscriber');
+  console.log('PASS Realtime authorization, revocation, deletion isolation and reconnection');
+} catch (error) {
+  console.error(`FAIL ${phase}: ${error.message.split('\n')[0]}`);
+  process.exitCode = 1;
+} finally {
+  if (browser) await browser.close();
+  if (server) server.kill();
+  await Promise.all([owner.removeAllChannels(), trainer.removeAllChannels(), admin.removeAllChannels()]);
+}
