@@ -1,0 +1,79 @@
+name: Phase 1 coaching-intelligence database acceptance
+
+# Applies the reviewed Phase 1 proposal to a disposable PostgreSQL 17 service
+# with synthetic accounts only: migration, assertions, rollback, re-application.
+# No production connection, no real row, no credential in the workflow.
+on:
+  pull_request:
+    paths:
+      - 'supabase/proposals/coaching_intelligence_phase1*.sql'
+      - 'supabase/qa/phase1/**'
+      - '.github/workflows/pf-phase1-db-smoke.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-phase1:
+    if: github.event.pull_request.head.repo.full_name == 'armshokri-debug/PUREFUNCTION-AISTUDIO'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: synthetic-only
+          POSTGRES_DB: phase1
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGPASSWORD: synthetic-only
+      PGHOST: 127.0.0.1
+      PGUSER: postgres
+      PGDATABASE: phase1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the PostgreSQL client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends -qq postgresql-client
+      - name: Wait for the disposable database
+        run: |
+          for attempt in $(seq 1 30); do
+            if psql -X -Atc 'select 1' >/dev/null 2>&1; then echo 'PASS disposable database ready'; exit 0; fi
+            sleep 2
+          done
+          echo 'BLOCKED disposable database did not start'; exit 1
+      - name: Baseline fixture (synthetic accounts only)
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/qa/phase1/baseline_fixture.sql
+      - name: Apply the Phase 1 proposal
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1.sql
+      - name: Assertions (authorization, attribution, audit, versions)
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/qa/phase1/phase1_assertions.sql
+      - name: Rollback
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1_rollback.sql
+      - name: Verify the rollback kept every record and the old posture
+        run: |
+          set -euo pipefail
+          objects="$(psql -X -Atc "select count(*) from pg_class where relname in ('organizations','locations','org_members','client_trainers')")"
+          test "$objects" -eq 0
+          columns="$(psql -X -Atc "select count(*) from information_schema.columns where table_schema='public' and column_name in ('organization_id','location_id','author_id','updated_by','delivered_by','version')")"
+          test "$columns" -eq 0
+          clients="$(psql -X -Atc 'select count(*) from public.clients')"
+          test "$clients" -eq 2
+          policies="$(psql -X -Atc "select count(*) from pg_policies where policyname in ('clients read','workouts read','workouts update')")"
+          test "$policies" -eq 3
+          echo "PASS rollback: phase1 objects dropped, $clients records kept, legacy policies intact"
+      - name: Reapply the proposal on the same database
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1.sql
+      - name: Assertions after reapplication
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/qa/phase1/phase1_assertions.sql
+      - name: Report the isolated result
+        run: echo 'PASS phase 1 database acceptance on disposable PostgreSQL 17'

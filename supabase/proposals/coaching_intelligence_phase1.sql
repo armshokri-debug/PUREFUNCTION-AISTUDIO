@@ -35,13 +35,25 @@ END $guard$;
 
 /* ---------------- organization, location, membership ---------------- */
 
-CREATE TABLE public.organizations (
+-- Re-application: drop only the Phase-1 policies first, then create them again.
+DO $drop$
+DECLARE p record;
+BEGIN
+  FOR p IN SELECT schemaname, tablename, policyname FROM pg_policies
+            WHERE policyname IN ('organizations member read','organizations owner write',
+                                 'locations member read','locations owner write','locations owner update',
+                                 'org members self read','org members owner insert','org members owner update',
+                                 'client trainers own read','client trainers owner insert','client trainers owner update')
+  LOOP EXECUTE format('DROP POLICY IF EXISTS %I ON %I.%I', p.policyname, p.schemaname, p.tablename); END LOOP;
+END $drop$;
+
+CREATE TABLE IF NOT EXISTS public.organizations (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   name text NOT NULL CHECK (length(btrim(name)) BETWEEN 1 AND 120),
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE TABLE public.locations (
+CREATE TABLE IF NOT EXISTS public.locations (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id uuid NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
   name text NOT NULL CHECK (length(btrim(name)) BETWEEN 1 AND 120),
@@ -49,20 +61,20 @@ CREATE TABLE public.locations (
   created_at timestamptz NOT NULL DEFAULT now(),
   archived_at timestamptz
 );
-CREATE INDEX locations_org_idx ON public.locations (organization_id);
+CREATE INDEX IF NOT EXISTS locations_org_idx ON public.locations (organization_id);
 
-CREATE TABLE public.org_members (
+CREATE TABLE IF NOT EXISTS public.org_members (
   user_id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
   organization_id uuid NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
   org_role text NOT NULL CHECK (org_role IN ('owner','trainer')),
   created_at timestamptz NOT NULL DEFAULT now(),
   deactivated_at timestamptz
 );
-CREATE INDEX org_members_org_role_idx ON public.org_members (organization_id, org_role);
+CREATE INDEX IF NOT EXISTS org_members_org_role_idx ON public.org_members (organization_id, org_role);
 
 /* ---------------- authorized trainer-client access ---------------- */
 
-CREATE TABLE public.client_trainers (
+CREATE TABLE IF NOT EXISTS public.client_trainers (
   client_id text NOT NULL REFERENCES public.clients(id) ON DELETE CASCADE,
   user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   assignment_role text NOT NULL CHECK (assignment_role IN ('primary','contributing','delivering')),
@@ -71,8 +83,8 @@ CREATE TABLE public.client_trainers (
   revoked_at timestamptz,
   PRIMARY KEY (client_id, user_id)
 );
-CREATE INDEX client_trainers_user_idx ON public.client_trainers (user_id) WHERE revoked_at IS NULL;
-CREATE INDEX client_trainers_client_idx ON public.client_trainers (client_id) WHERE revoked_at IS NULL;
+CREATE INDEX IF NOT EXISTS client_trainers_user_idx ON public.client_trainers (user_id) WHERE revoked_at IS NULL;
+CREATE INDEX IF NOT EXISTS client_trainers_client_idx ON public.client_trainers (client_id) WHERE revoked_at IS NULL;
 
 ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS organization_id uuid;
 ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS location_id uuid REFERENCES public.locations(id) ON DELETE SET NULL;
@@ -87,7 +99,7 @@ ALTER TABLE public.program_templates ADD COLUMN IF NOT EXISTS version bigint NOT
 
 /* ---------------- program version history ---------------- */
 
-CREATE TABLE private.program_versions (
+CREATE TABLE IF NOT EXISTS private.program_versions (
   program_id text NOT NULL,
   version bigint NOT NULL,
   data jsonb NOT NULL,
@@ -99,7 +111,7 @@ REVOKE ALL ON private.program_versions FROM PUBLIC, anon, authenticated;
 
 /* ---------------- append-only audit trail ---------------- */
 
-CREATE TABLE private.audit_events (
+CREATE TABLE IF NOT EXISTS private.audit_events (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   organization_id uuid,
   location_id uuid,
@@ -112,12 +124,12 @@ CREATE TABLE private.audit_events (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 REVOKE ALL ON private.audit_events FROM PUBLIC, anon, authenticated;
-CREATE INDEX audit_events_client_idx ON private.audit_events (client_id, created_at DESC);
-CREATE INDEX audit_events_actor_idx ON private.audit_events (actor_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS audit_events_client_idx ON private.audit_events (client_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS audit_events_actor_idx ON private.audit_events (actor_id, created_at DESC);
 
 /* ---------------- owner-authored guidelines (never client data) ---------------- */
 
-CREATE TABLE private.org_guidelines (
+CREATE TABLE IF NOT EXISTS private.org_guidelines (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id uuid NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
   title text NOT NULL CHECK (length(btrim(title)) BETWEEN 1 AND 120),
@@ -139,6 +151,7 @@ SET organization_id = (SELECT id FROM public.organizations ORDER BY created_at, 
 WHERE organization_id IS NULL;
 
 ALTER TABLE public.clients ALTER COLUMN organization_id SET NOT NULL;
+ALTER TABLE public.clients DROP CONSTRAINT IF EXISTS clients_organization_fk;
 ALTER TABLE public.clients
   ADD CONSTRAINT clients_organization_fk FOREIGN KEY (organization_id)
   REFERENCES public.organizations(id) ON DELETE RESTRICT;
@@ -171,6 +184,7 @@ $f$;
 REVOKE ALL ON FUNCTION private.coach_id_of_client(text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION private.coach_id_of_client(text) TO authenticated;
 
+ALTER TABLE public.clients DROP CONSTRAINT IF EXISTS clients_owner_grant_fk;
 ALTER TABLE public.clients ADD CONSTRAINT clients_owner_grant_fk
   FOREIGN KEY (id, coach_id) REFERENCES public.client_trainers (client_id, user_id)
   DEFERRABLE INITIALLY DEFERRED;
@@ -197,16 +211,25 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $f$
   );
 $f$;
 
+CREATE OR REPLACE FUNCTION private.pf_is_active_member() RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $f$
+  SELECT EXISTS (SELECT 1 FROM public.org_members m
+                 WHERE m.user_id = auth.uid() AND m.deactivated_at IS NULL);
+$f$;
+
 /** Read: the client, the organization owner, or any active grant on that client. */
 CREATE OR REPLACE FUNCTION private.pf_can_read_client(p_client_id text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $f$
   SELECT EXISTS (
     SELECT 1 FROM public.clients c
     WHERE c.id = p_client_id AND (
-      c.coach_id = auth.uid()
+      -- A legacy owner keeps access only while the membership is active, so a
+      -- deactivated trainer loses it on the next request, not on the next login.
+      (c.coach_id = auth.uid() AND private.pf_is_active_member())
       OR private.pf_is_org_owner(c.organization_id)
       OR EXISTS (SELECT 1 FROM public.client_trainers t
-                 WHERE t.client_id = c.id AND t.user_id = auth.uid() AND t.revoked_at IS NULL)
+                 WHERE t.client_id = c.id AND t.user_id = auth.uid() AND t.revoked_at IS NULL
+                   AND private.pf_is_active_member())
       OR private.my_client_id() = c.id
     )
   );
@@ -218,11 +241,12 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $f$
   SELECT EXISTS (
     SELECT 1 FROM public.clients c
     WHERE c.id = p_client_id AND (
-      c.coach_id = auth.uid()
+      (c.coach_id = auth.uid() AND private.pf_is_active_member())
       OR private.pf_is_org_owner(c.organization_id)
       OR EXISTS (SELECT 1 FROM public.client_trainers t
                  WHERE t.client_id = c.id AND t.user_id = auth.uid() AND t.revoked_at IS NULL
-                   AND t.assignment_role IN ('primary','contributing'))
+                   AND t.assignment_role IN ('primary','contributing')
+                   AND private.pf_is_active_member())
     )
   );
 $f$;
@@ -237,11 +261,12 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $f$
 $f$;
 
 REVOKE ALL ON FUNCTION private.pf_org_of_client(text), private.pf_org_of_user(uuid),
-  private.pf_is_org_owner(uuid), private.pf_can_read_client(text),
+  private.pf_is_org_owner(uuid), private.pf_is_active_member(), private.pf_can_read_client(text),
   private.pf_can_manage_client(text), private.pf_can_deliver_for_client(text)
   FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION private.pf_is_org_owner(uuid), private.pf_can_read_client(text),
-  private.pf_can_manage_client(text), private.pf_can_deliver_for_client(text) TO authenticated;
+GRANT EXECUTE ON FUNCTION private.pf_is_org_owner(uuid), private.pf_is_active_member(),
+  private.pf_can_read_client(text), private.pf_can_manage_client(text),
+  private.pf_can_deliver_for_client(text) TO authenticated;
 
 /* ---------------- RLS on the new tables ---------------- */
 
@@ -346,6 +371,9 @@ BEGIN
       IF new_json -> key IS DISTINCT FROM old_json -> key THEN changed := changed || key; END IF;
     END LOOP;
     IF changed = '{}' THEN RETURN NEW; END IF;
+  ELSIF TG_OP = 'DELETE' THEN
+    old_json := to_jsonb(OLD);
+    changed := ARRAY['deleted'];
   ELSE
     RETURN OLD;
   END IF;
@@ -371,13 +399,13 @@ $f$;
 REVOKE ALL ON FUNCTION private.pf_audit() FROM PUBLIC, anon, authenticated;
 
 DROP TRIGGER IF EXISTS clients_audit ON public.clients;
-CREATE TRIGGER clients_audit AFTER INSERT OR UPDATE ON public.clients
+CREATE TRIGGER clients_audit AFTER INSERT OR UPDATE OR DELETE ON public.clients
   FOR EACH ROW EXECUTE FUNCTION private.pf_audit();
 DROP TRIGGER IF EXISTS workouts_audit ON public.workouts;
-CREATE TRIGGER workouts_audit AFTER INSERT OR UPDATE ON public.workouts
+CREATE TRIGGER workouts_audit AFTER INSERT OR UPDATE OR DELETE ON public.workouts
   FOR EACH ROW EXECUTE FUNCTION private.pf_audit();
 DROP TRIGGER IF EXISTS coach_notes_audit ON public.coach_notes_secure;
-CREATE TRIGGER coach_notes_audit AFTER INSERT OR UPDATE ON public.coach_notes_secure
+CREATE TRIGGER coach_notes_audit AFTER INSERT OR UPDATE OR DELETE ON public.coach_notes_secure
   FOR EACH ROW EXECUTE FUNCTION private.pf_audit();
 
 /* ---------------- program versions and safe concurrency ---------------- */
@@ -388,7 +416,7 @@ BEGIN
   IF TG_OP = 'INSERT' THEN
     NEW.version := 1;
     INSERT INTO private.program_versions (program_id, version, data, actor_id)
-    VALUES (NEW.id, 1, NEW.data, auth.uid());
+    VALUES (NEW.id, 0, NEW.data, auth.uid());
     RETURN NEW;
   END IF;
   INSERT INTO private.program_versions (program_id, version, data, actor_id)
