@@ -24,11 +24,16 @@ END $rt$;
 GRANT USAGE ON SCHEMA realtime TO authenticated;
 GRANT SELECT ON realtime.messages TO authenticated;
 
--- Receive only one's own topic, and only while an active member of an
--- organization: a stranger, a removed member and a client account are refused.
+-- Receive only one's own topic: an active member of an organization, or a
+-- client account for its own client row. A stranger, a removed member and any
+-- other account are refused.
 DROP POLICY IF EXISTS "phase1 user topic read" ON realtime.messages;
 CREATE POLICY "phase1 user topic read" ON realtime.messages FOR SELECT TO authenticated
-  USING (private.pf_is_active_member() AND realtime.topic() = 'user:' || auth.uid()::text);
+  USING (
+    realtime.topic() = 'user:' || auth.uid()::text
+    AND (private.pf_is_active_member() OR EXISTS (
+      SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND p.role = 'client'))
+  );
 
 -- A browser never publishes into a user topic: only the database does.
 DROP POLICY IF EXISTS "phase1 user topic write" ON realtime.messages;
