@@ -44,7 +44,7 @@ const outOfScope = spawnSync(
   [
     'tsc', '--noEmit', '--strict', '--pretty', 'false',
     '--target', 'ES2022', '--module', 'ESNext', '--moduleResolution', 'bundler',
-    '--allowImportingTsExtensions', '--types', 'node',
+    '--allowImportingTsExtensions', '--types', 'node', '--ignoreConfig',
     'scripts/migration/invite-flow-integration.ts'
   ],
   { encoding: 'utf8' }
