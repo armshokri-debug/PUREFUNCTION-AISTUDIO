@@ -22,9 +22,14 @@ function loopback(value) {
 for (const value of [api, database, mail, app]) loopback(value);
 assert(anon && service, 'local API credentials report missing');
 
-const make = key => createClient(api, key, {
-  auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-});
+const testClients = [];
+const make = key => {
+  const client = createClient(api, key, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+  testClients.push(client);
+  return client;
+};
 const admin = make(service);
 const owner = make(anon);
 const trainer = make(anon);
@@ -249,6 +254,13 @@ try {
   await clientPage.getByLabel('Password', { exact: true }).fill(password);
   await clientPage.locator('form button[type=submit]').click();
   await clientPage.getByRole('tab', { name: 'I’m a client' }).waitFor({ state: 'detached', timeout: 20000 });
+  // The client opens today by default. Display the seeded future workout before
+  // editing it from the coach account so the browser assertion tests live refresh.
+  await clientPage.getByRole('button', { name: /^Next:/ }).click({ timeout: 20000 });
+  let clientNavigations = 0;
+  clientPage.on('framenavigated', frame => {
+    if (frame === clientPage.mainFrame()) clientNavigations += 1;
+  });
   assert(await coachPage.getByText(displayName, { exact: true }).first().isVisible(),
     'the coach page lost the shared client');
   console.log('PASS two real browsers: the coach workspace and the client application are signed in');
@@ -268,7 +280,7 @@ try {
       id: 'live-block', exerciseId: 'live', name: 'Synthetic live exercise', sets: 1, reps: '5',
       loadKg: 0, restSec: 60, notes: '', loggedSets: [] }] } }).eq('id', wid));
   await clientPage.getByText('Synthetic live exercise', { exact: true }).first().waitFor({ timeout: 20000 });
-  assert.equal(clientPage.url(), app, 'the client page navigated instead of refreshing in place');
+  assert.equal(clientNavigations, 0, 'the client page navigated instead of refreshing in place');
   console.log('PASS coach to client in the application: the client page updated without a reload');
 
   phase = 'client to coach';
@@ -321,9 +333,6 @@ try {
   await sleep(1200);
   assert.equal([...trainerSignals].filter(message => 'record' in message || 'old_record' in message).length, 0,
     'a live signal carried row content');
-  await outsider.removeAllChannels();
-  await trainer.removeAllChannels();
-  await owner.removeAllChannels();
   assert.equal(sql(`SELECT count(*) FROM public.workouts WHERE id=${literal(wid)}`), '0');
   console.log('PASS live delivery, immediate revocation, deletion isolation, reconnection and cross-organization isolation');
 } catch (error) {
@@ -331,7 +340,9 @@ try {
   console.error(`FAIL ${phase}: ${detail}`);
   process.exitCode = 1;
 } finally {
-  if (browser) await browser.close();
   if (server) server.kill();
-  await Promise.all([owner.removeAllChannels(), trainer.removeAllChannels(), admin.removeAllChannels()]);
+  await Promise.all([
+    browser?.close(),
+    ...testClients.map(client => client.removeAllChannels()),
+  ]);
 }
