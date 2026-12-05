@@ -262,6 +262,14 @@ try {
   const clientRead = await checked('client reads the plan', guest.from('workouts').select('id,data').eq('id', wid));
   assert.equal(clientRead[0]?.data?.marker, 'coach-to-client', 'the client did not read the coach change');
   console.log('PASS coach to client: one authorized signal and one authorized re-read');
+  // The client's own page must show that change in place, without a reload.
+  await checked('coach sets a visible exercise', trainer.from('workouts')
+    .update({ data: { id: wid, status: 'planned', marker: 'visible', blocks: [{
+      id: 'live-block', exerciseId: 'live', name: 'Synthetic live exercise', sets: 1, reps: '5',
+      loadKg: 0, restSec: 60, notes: '', loggedSets: [] }] } }).eq('id', wid));
+  await clientPage.getByText('Synthetic live exercise', { exact: true }).first().waitFor({ timeout: 20000 });
+  assert.equal(clientPage.url(), app, 'the client page navigated instead of refreshing in place');
+  console.log('PASS coach to client in the application: the client page updated without a reload');
 
   phase = 'client to coach';
   const coachSignals = [];

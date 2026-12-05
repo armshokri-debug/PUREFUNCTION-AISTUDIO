@@ -25,6 +25,8 @@ jobs:
       - run: node --check scripts/backup/isolated-restore-rehearsal.cjs
       - run: npm run lint
       - run: npm test
+      # One non-destructive report of every release gate and its owner action.
+      - run: node scripts/acceptance/release-gates.mjs
       - run: node e2e/monitor-receiver.mjs
       - run: npx vite build --outDir dist-base-cloud --base=/PUREFUNCTION-AISTUDIO/
         env:
