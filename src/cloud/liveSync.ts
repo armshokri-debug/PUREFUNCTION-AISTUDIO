@@ -32,35 +32,37 @@ export interface LiveSync {
 
 const TABLES: readonly string[] = ['clients', 'workouts', 'coach_messages', 'referrals'];
 const OPERATIONS: readonly string[] = ['INSERT', 'UPDATE', 'DELETE'];
+const ALLOWED_KEYS: readonly string[] = ['client_id', 'operation', 'table'];
 
-/** Reads a signal, and returns nothing for a row, a value or an unknown table. */
-export function readLiveChange(payload: unknown): LiveChange | null {
-  if (!payload || typeof payload !== 'object') return null;
+/** Nothing from a signal may be shown: three identifiers, and no other key. */
+export function liveSignalProblem(payload: unknown): string | null {
+  const missing = 'A live signal carries a table, an operation and a client id.';
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return missing;
   const value = payload as Record<string, unknown>;
   const table = typeof value.table === 'string' ? value.table : '';
   const operation = typeof value.operation === 'string' ? value.operation : '';
   const clientId = typeof value.client_id === 'string' ? value.client_id : '';
-  if (!TABLES.includes(table) || !OPERATIONS.includes(operation) || !clientId) return null;
-  return { table, operation, clientId };
+  if (!TABLES.includes(table) || !OPERATIONS.includes(operation) || !clientId) return missing;
+  const extra = Object.keys(value).filter((key) => !ALLOWED_KEYS.includes(key));
+  return extra.length === 0 ? null : 'A live signal may not carry row content.';
 }
 
-/** Nothing from a signal may be shown: only a table and two identifiers pass. */
-export function liveSignalProblem(payload: unknown): string | null {
-  if (!readLiveChange(payload)) return 'A live signal carries a table, an operation and a client id.';
-  const keys = Object.keys(payload as Record<string, unknown>).sort();
-  const allowed = ['client_id', 'operation', 'table'];
-  return keys.length === allowed.length && keys.every((key, at) => key === allowed[at])
-    ? null
-    : 'A live signal may not carry row content.';
+/** Reads a signal, and returns nothing for a row, a value or an unknown shape. */
+export function readLiveChange(payload: unknown): LiveChange | null {
+  if (liveSignalProblem(payload) !== null) return null;
+  const value = payload as Record<string, unknown>;
+  return { table: value.table as string, operation: value.operation as string, clientId: value.client_id as string };
 }
 
 export function startLiveSync(options: LiveSyncOptions): LiveSync {
   const { client, userId, onChange, timeoutMs = 12000 } = options;
   let stopped = false;
+  let active = false;
   let channel: RealtimeChannel | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const close = () => {
+    active = false;
     const open = channel;
     channel = null;
     if (open) void client.removeChannel(open);
@@ -80,8 +82,9 @@ export function startLiveSync(options: LiveSyncOptions): LiveSync {
       const joined: RealtimeChannel = client
         .channel('user:' + userId, { config: { private: true } })
         .on('broadcast', { event: 'change' }, (message: { payload?: unknown }) => {
+          if (!active || stopped) return;
           const change = readLiveChange(message?.payload);
-          if (change && !stopped) onChange(change);
+          if (change) onChange(change);
         });
       channel = joined;
       const subscribed = await new Promise<boolean>((resolve) => {
@@ -93,6 +96,7 @@ export function startLiveSync(options: LiveSyncOptions): LiveSync {
       });
       clear();
       if (!subscribed || stopped) close();
+      else active = true;
     } catch {
       clear();
       close();
