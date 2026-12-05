@@ -179,4 +179,23 @@ DROP FUNCTION IF EXISTS private.pf_org_of_user(uuid);
 DROP FUNCTION IF EXISTS private.pf_org_of_client(text);
 DROP FUNCTION IF EXISTS private.pf_is_active_member();
 
+/* 8. Realtime publication membership returns to its verified shape.
+ * Recovery only: the restored membership re-exposes every client-owned table to
+ * a joined subscriber, so it must never be applied to Production without the
+ * owner's explicit approval and a replacement for the stream. */
+DO $pub$
+DECLARE name text;
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_publication p WHERE p.pubname = 'supabase_realtime') THEN
+    FOREACH name IN ARRAY ARRAY['clients','workouts','coach_messages','referrals'] LOOP
+      IF to_regclass('public.' || name) IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM pg_publication_tables t
+                          WHERE t.pubname = 'supabase_realtime' AND t.schemaname = 'public'
+                            AND t.tablename = name) THEN
+        EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', name);
+      END IF;
+    END LOOP;
+  END IF;
+END $pub$;
+
 COMMIT;

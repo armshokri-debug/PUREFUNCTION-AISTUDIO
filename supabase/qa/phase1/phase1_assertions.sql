@@ -267,5 +267,14 @@ begin
   end if;
 end $transfer$;
 
+/* ---------------- realtime publication ---------------- */
+do $publication$
+begin
+  if exists (select 1 from pg_publication_tables where pubname='supabase_realtime'
+              and schemaname='public' and tablename in ('clients','workouts','coach_messages','referrals')) then
+    raise exception 'a client-owned table is still published to Realtime';
+  end if;
+end $publication$;
+
 rollback;
 select 'PASS phase 1 assertions' as result;

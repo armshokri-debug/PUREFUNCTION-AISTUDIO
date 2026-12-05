@@ -604,6 +604,39 @@ $f$;
 REVOKE ALL ON FUNCTION public.pf_save_org_guideline(uuid,text,text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.pf_save_org_guideline(uuid,text,text) TO authenticated;
 
+/* ===========================================================================
+ * 8. Realtime: client records never stream to a joined subscriber
+ * ======================================================================== */
+-- Postgres Changes authorises a join once and then streams every row change: it
+-- cannot enforce row-level security per subscriber. That is how a deactivated
+-- trainer kept receiving another coach's workout updates in the isolated run, so
+-- every client-owned table leaves the publication here. Live updates stay a
+-- per-subscriber capability to build on Realtime Authorization (private channels
+-- plus realtime.messages RLS), never on a global table stream.
+DO $pub$
+DECLARE name text;
+BEGIN
+  FOREACH name IN ARRAY ARRAY['clients','workouts','coach_messages','referrals'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_publication_tables p
+                WHERE p.pubname = 'supabase_realtime' AND p.schemaname = 'public'
+                  AND p.tablename = name) THEN
+      EXECUTE format('ALTER PUBLICATION supabase_realtime DROP TABLE public.%I', name);
+    END IF;
+  END LOOP;
+END $pub$;
+
+-- Fail closed: the phase is not applied while a client-owned relation is still
+-- published to the stream.
+DO $pub_guard$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_publication_tables p
+              WHERE p.pubname = 'supabase_realtime' AND p.schemaname = 'public'
+                AND p.tablename IN ('clients','workouts','coach_messages','referrals')) THEN
+    RAISE EXCEPTION 'a client-owned table is still published to Realtime'
+      USING ERRCODE = '55000';
+  END IF;
+END $pub_guard$;
+
 CREATE INDEX IF NOT EXISTS clients_org_location_idx ON public.clients (organization_id, location_id);
 CREATE INDEX IF NOT EXISTS workouts_updated_by_idx ON public.workouts (updated_by);
 
