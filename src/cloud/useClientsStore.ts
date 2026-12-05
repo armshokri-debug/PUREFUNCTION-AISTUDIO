@@ -55,6 +55,17 @@ const workoutRow = (clientId: string, w: Workout): WorkoutRow => ({
   data: w
 });
 
+function workoutPrescription(row: WorkoutRow) {
+  const { status, completedAt, sessionRpe, clientFeedback, blocks, ...prescription } = row.data;
+  return stableStringify({
+    id: row.id, client_id: row.client_id, date: row.date,
+    data: {
+      ...prescription,
+      blocks: blocks.map(({ loggedSets, rpe, pain, clientNote, ...block }) => block)
+    }
+  });
+}
+
 const sortWorkouts = (list: Workout[]) => [...list].sort((a, b) => a.date.localeCompare(b.date));
 
 export function useCloudClientsStore(profile: Profile | null): ClientsStore {
@@ -266,22 +277,33 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
           const changedWorkouts = [...liveWorkouts.values()].filter((x) => pushedWorkouts.current.get(x.row.id) !== x.json);
           for (const x of changedWorkouts) {
             const version = workoutVersions.current.get(x.row.id);
-            if (!isCoach) {
-              if (!version || x.row.client_id !== profile.clientId) throw new Error('Existing own workouts only');
+            const saveResults = async (expectedVersion: string) => {
               const { data, error } = await supabase!.rpc('save_workout_results_secure', {
                 p_workout_id: x.row.id, p_client_id: x.row.client_id,
-                p_expected_version: version, p_results: workoutResults(x.row.data)
+                p_expected_version: expectedVersion, p_results: workoutResults(x.row.data)
               });
               if (error) throw error;
               if (!data?.[0]?.updated_version) throw new Error('Workout result was not saved');
               workoutVersions.current.set(x.row.id, data[0].updated_version);
-            } else if (pushedWorkouts.current.has(x.row.id)) {
+            };
+            const previous = pushedWorkouts.current.get(x.row.id);
+            if (!isCoach) {
+              if (!version || x.row.client_id !== profile.clientId) throw new Error('Existing own workouts only');
+              await saveResults(version);
+            } else if (previous !== undefined) {
               if (!version) throw new Error('Missing workout version. Reload before saving.');
               const { data, error } = await supabase!.from('workouts').update(x.row)
                 .eq('id', x.row.id).eq('updated_at', version).select('id,updated_at');
-              if (error) throw error;
-              if (!data?.length) throw { code: '40001', message: 'Workout changed on another device. Reload before saving.' };
-              workoutVersions.current.set(x.row.id, data[0].updated_at);
+              if (!error && data?.length) {
+                workoutVersions.current.set(x.row.id, data[0].updated_at);
+              } else if ((!error || error.code === '42501')
+                  && workoutPrescription(JSON.parse(previous)) === workoutPrescription(x.row)) {
+                // A delivering coach may log results via the guarded RPC without editing the plan.
+                await saveResults(version);
+              } else {
+                if (error) throw error;
+                throw { code: '40001', message: 'Workout changed on another device. Reload before saving.' };
+              }
             } else {
               const { data, error } = await supabase!.from('workouts').insert(x.row).select('id,updated_at');
               if (error) throw error;

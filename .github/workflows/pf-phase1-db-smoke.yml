@@ -57,6 +57,8 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1.sql
       - name: Assertions (authorization, attribution, audit, versions)
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/qa/phase1/phase1_assertions.sql
+      - name: Concurrent program writes
+        run: bash supabase/qa/phase1/concurrency.sh
       - name: Rollback
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1_rollback.sql
       - name: Verify the rollback kept every record and the old posture
@@ -68,7 +70,7 @@ jobs:
           test "$columns" -eq 0
           clients="$(psql -X -Atc 'select count(*) from public.clients')"
           test "$clients" -eq 2
-          policies="$(psql -X -Atc "select count(*) from pg_policies where policyname in ('clients read','workouts read','workouts update')")"
+          policies="$(psql -X -Atc "select count(*) from pg_policies where policyname in ('clients scoped read','workouts scoped read','workouts coach update')")"
           test "$policies" -eq 3
           echo "PASS rollback: phase1 objects dropped, $clients records kept, legacy policies intact"
       - name: Reapply the proposal on the same database

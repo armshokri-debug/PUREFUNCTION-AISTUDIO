@@ -17,6 +17,7 @@
 --  * Storage: client-videos, inbody-printouts and message-media use
 --    private.can_manage_client and private.my_client_id.
 --  * Realtime: clients, workouts, exercises, messages, coach_messages, referrals.
+BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 
@@ -33,6 +34,7 @@ BEGIN
      OR to_regclass('private.settings') IS NULL
      OR to_regprocedure('private.can_manage_client(text)') IS NULL
      OR to_regprocedure('private.my_client_id()') IS NULL
+     OR to_regprocedure('public.pf_update_program_template(text,jsonb,jsonb)') IS NULL
      OR to_regprocedure('public.save_workout_results_secure(text,text,timestamptz,jsonb)') IS NULL
   THEN RAISE EXCEPTION 'Phase 1 baseline drifted from the verified catalog; stop' USING ERRCODE='55000';
   END IF;
@@ -84,6 +86,13 @@ ALTER TABLE public.clients
   ADD CONSTRAINT clients_organization_fk FOREIGN KEY (organization_id)
   REFERENCES public.organizations(id) ON DELETE RESTRICT;
 
+CREATE OR REPLACE FUNCTION private.pf_head_coach_email(p_user_id uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $f$
+  SELECT EXISTS (SELECT 1 FROM public.profiles p JOIN auth.users u ON u.id = p.id
+                 JOIN private.settings s ON lower(s.value) = lower(u.email)
+                 WHERE p.id = p_user_id AND s.key = 'coach_email');
+$f$;
+
 INSERT INTO public.org_members (user_id, organization_id, org_role)
 SELECT p.id, o.id, CASE WHEN private.pf_head_coach_email(p.id) THEN 'owner' ELSE 'trainer' END
 FROM public.profiles p
@@ -120,7 +129,7 @@ CREATE INDEX IF NOT EXISTS coach_client_assignments_coach_idx
 CREATE OR REPLACE FUNCTION private.pf_is_active_member() RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $f$
   SELECT EXISTS (SELECT 1 FROM public.org_members m
-                 WHERE m.user_id = auth.uid() AND m.deactivated_at IS NULL);
+                 WHERE m.user_id = auth.uid() AND m.deactivated_at IS NULL AND private.basic_is_coach());
 $f$;
 
 CREATE OR REPLACE FUNCTION private.pf_org_of_client(p_client_id text) RETURNS uuid
@@ -138,46 +147,100 @@ CREATE OR REPLACE FUNCTION private.pf_is_org_owner(p_org uuid DEFAULT NULL) RETU
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $f$
   SELECT EXISTS (SELECT 1 FROM public.org_members m
                  WHERE m.user_id = auth.uid() AND m.org_role = 'owner' AND m.deactivated_at IS NULL
+                   AND private.basic_is_coach()
                    AND (p_org IS NULL OR m.organization_id = p_org));
 $f$;
 
-CREATE OR REPLACE FUNCTION private.pf_head_coach_email(p_user_id uuid) RETURNS boolean
+-- An existing coach signup still works before explicit membership provisioning
+-- in the single-organization deployment. Multiple organizations require an explicit grant.
+CREATE FUNCTION private.pf_set_client_organization() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $f$
+DECLARE org uuid;
+BEGIN
+  IF TG_OP = 'INSERT' AND auth.uid() IS NOT NULL THEN
+    org := private.pf_org_of_user(NEW.coach_id);
+    IF org IS NULL AND NEW.coach_id = auth.uid() AND private.basic_is_coach()
+        AND NOT EXISTS (SELECT 1 FROM public.org_members WHERE user_id = NEW.coach_id)
+        AND (SELECT count(*) FROM public.organizations) = 1 THEN
+      INSERT INTO public.org_members(user_id, organization_id, org_role)
+      SELECT NEW.coach_id, id, 'trainer' FROM public.organizations
+      ON CONFLICT (user_id) DO NOTHING;
+      org := private.pf_org_of_user(NEW.coach_id);
+    END IF;
+    IF org IS NULL OR NOT private.basic_is_coach()
+      OR (NEW.organization_id IS NOT NULL AND NEW.organization_id <> org) THEN
+      RAISE EXCEPTION 'Client organization is outside the active membership' USING ERRCODE='42501';
+    END IF;
+    NEW.organization_id := org;
+  ELSIF TG_OP = 'UPDATE' THEN
+    IF NEW.organization_id IS DISTINCT FROM OLD.organization_id THEN
+      RAISE EXCEPTION 'Client organization is immutable' USING ERRCODE='42501';
+    END IF;
+    IF NEW.location_id IS DISTINCT FROM OLD.location_id AND auth.uid() IS NOT NULL
+       AND NOT private.can_manage_client(OLD.id) THEN
+      RAISE EXCEPTION 'Client location is coach-managed' USING ERRCODE='42501';
+    END IF;
+  END IF;
+  IF NEW.location_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.locations WHERE id = NEW.location_id AND organization_id = NEW.organization_id
+  ) THEN RAISE EXCEPTION 'Location belongs to another organization' USING ERRCODE='42501'; END IF;
+  RETURN NEW;
+END;
+$f$;
+REVOKE ALL ON FUNCTION private.pf_set_client_organization() FROM PUBLIC, anon, authenticated;
+CREATE TRIGGER phase1_client_organization BEFORE INSERT OR UPDATE ON public.clients
+FOR EACH ROW EXECUTE FUNCTION private.pf_set_client_organization();
+
+CREATE FUNCTION private.pf_check_assignment() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $f$
+BEGIN
+  IF TG_OP = 'UPDATE' AND (NEW.coach_id, NEW.client_id) IS DISTINCT FROM (OLD.coach_id, OLD.client_id) THEN
+    RAISE EXCEPTION 'Assignment identity is immutable' USING ERRCODE='42501';
+  END IF;
+  IF NEW.revoked_at IS NULL AND NOT EXISTS (
+    SELECT 1 FROM public.clients c JOIN public.org_members m ON c.organization_id = m.organization_id
+    JOIN public.profiles p ON p.id = m.user_id AND p.role = 'coach'
+    WHERE c.id = NEW.client_id AND m.user_id = NEW.coach_id AND m.deactivated_at IS NULL
+      AND ((NEW.assignment_role = 'primary') = (c.coach_id = m.user_id))
+  ) THEN RAISE EXCEPTION 'Assignment requires an active coach in the client organization' USING ERRCODE='42501'; END IF;
+  NEW.granted_by := auth.uid();
+  NEW.granted_at := statement_timestamp();
+  RETURN NEW;
+END;
+$f$;
+REVOKE ALL ON FUNCTION private.pf_check_assignment() FROM PUBLIC, anon, authenticated;
+CREATE TRIGGER phase1_check_assignment BEFORE INSERT OR UPDATE ON public.coach_client_assignments
+FOR EACH ROW EXECUTE FUNCTION private.pf_check_assignment();
+
+-- All existing guarded writes and Storage paths use this authority.
+CREATE OR REPLACE FUNCTION private.can_manage_client(p_client_id text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $f$
-  SELECT EXISTS (SELECT 1 FROM public.profiles p JOIN auth.users u ON u.id = p.id
-                 JOIN private.settings s ON lower(s.value) = lower(u.email)
-                 WHERE p.id = p_user_id AND s.key = 'coach_email');
+  SELECT private.basic_is_coach() AND EXISTS (
+    SELECT 1 FROM public.clients c JOIN public.org_members m ON m.organization_id = c.organization_id
+    WHERE c.id = p_client_id AND m.user_id = auth.uid() AND m.deactivated_at IS NULL
+      AND (c.coach_id = m.user_id OR m.org_role = 'owner' OR EXISTS (
+        SELECT 1 FROM public.coach_client_assignments a
+        WHERE a.client_id = c.id AND a.coach_id = m.user_id AND a.revoked_at IS NULL
+          AND a.assignment_role = 'contributing')));
 $f$;
 
-/** Read: the verified coach-owner path, the client path, an active grant, or the owner. */
-CREATE OR REPLACE FUNCTION private.pf_can_read_client(p_client_id text) RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $f$
-  SELECT private.can_manage_client(p_client_id)
-      OR p_client_id = private.my_client_id()
-      OR EXISTS (SELECT 1 FROM public.coach_client_assignments a
-                 WHERE a.client_id = p_client_id AND a.coach_id = auth.uid()
-                   AND a.revoked_at IS NULL AND private.pf_is_active_member())
-      OR private.pf_is_org_owner(private.pf_org_of_client(p_client_id));
-$f$;
-
-/** Manage: the verified helper plus a primary/contributing grant, or the owner. */
 CREATE OR REPLACE FUNCTION private.pf_can_manage_client(p_client_id text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $f$
-  SELECT private.can_manage_client(p_client_id)
-      OR EXISTS (SELECT 1 FROM public.coach_client_assignments a
-                 WHERE a.client_id = p_client_id AND a.coach_id = auth.uid()
-                   AND a.revoked_at IS NULL AND a.assignment_role IN ('primary','contributing')
-                   AND private.pf_is_active_member())
-      OR private.pf_is_org_owner(private.pf_org_of_client(p_client_id));
+  SELECT private.can_manage_client(p_client_id);
 $f$;
 
-/** Deliver: manage access, or a delivering grant for that one client's sessions. */
 CREATE OR REPLACE FUNCTION private.pf_can_deliver_for_client(p_client_id text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $f$
-  SELECT private.pf_can_manage_client(p_client_id)
-      OR EXISTS (SELECT 1 FROM public.coach_client_assignments a
-                 WHERE a.client_id = p_client_id AND a.coach_id = auth.uid()
-                   AND a.revoked_at IS NULL AND a.assignment_role = 'delivering'
-                   AND private.pf_is_active_member());
+  SELECT private.can_manage_client(p_client_id) OR (private.basic_is_coach() AND EXISTS (
+    SELECT 1 FROM public.clients c JOIN public.coach_client_assignments a ON a.client_id = c.id
+    JOIN public.org_members m ON m.user_id = a.coach_id AND m.organization_id = c.organization_id
+    WHERE c.id = p_client_id AND m.user_id = auth.uid() AND m.deactivated_at IS NULL
+      AND a.revoked_at IS NULL AND a.assignment_role = 'delivering'));
+$f$;
+
+CREATE OR REPLACE FUNCTION private.pf_can_read_client(p_client_id text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $f$
+  SELECT coalesce(p_client_id = private.my_client_id(), false) OR private.pf_can_deliver_for_client(p_client_id);
 $f$;
 
 REVOKE ALL ON FUNCTION private.pf_is_active_member(), private.pf_org_of_client(text),
@@ -185,50 +248,33 @@ REVOKE ALL ON FUNCTION private.pf_is_active_member(), private.pf_org_of_client(t
   private.pf_can_read_client(text), private.pf_can_manage_client(text),
   private.pf_can_deliver_for_client(text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION private.pf_is_org_owner(uuid), private.pf_is_active_member(),
-  private.pf_org_of_user(uuid), private.pf_org_of_client(text), private.pf_head_coach_email(uuid),
+  private.pf_org_of_user(uuid), private.pf_org_of_client(text),
   private.pf_can_read_client(text), private.pf_can_manage_client(text),
   private.pf_can_deliver_for_client(text) TO authenticated;
 
-/* ===========================================================================
- * 4. Replace the six verified policies with the scoped helpers
- * ======================================================================== */
+-- Alter the verified read policies in place. Keep the existing RPC-only client result write path.
+ALTER POLICY "clients scoped read" ON public.clients USING ((SELECT private.pf_can_read_client(id)));
+ALTER POLICY "workouts scoped read" ON public.workouts USING ((SELECT private.pf_can_read_client(client_id)));
 
-DROP POLICY IF EXISTS "clients read" ON public.clients;
-CREATE POLICY "clients read" ON public.clients FOR SELECT TO authenticated
-  USING ((SELECT private.pf_can_read_client(id)));
+-- A shared contributor can edit plans, but cannot delete the client or session.
+ALTER POLICY "clients scoped delete" ON public.clients
+  USING (private.can_manage_client(id) AND (coach_id = auth.uid() OR private.pf_is_org_owner(organization_id)));
+ALTER POLICY "workouts coach delete" ON public.workouts
+  USING (private.can_manage_client(client_id) AND EXISTS (
+    SELECT 1 FROM public.clients c WHERE c.id = client_id
+      AND (c.coach_id = auth.uid() OR private.pf_is_org_owner(c.organization_id))));
 
-DROP POLICY IF EXISTS "clients insert" ON public.clients;
-CREATE POLICY "clients insert" ON public.clients FOR INSERT TO authenticated
-  WITH CHECK (
-    (SELECT private.pf_is_org_owner(organization_id))
-    OR ((SELECT private.basic_is_coach()) AND coach_id = (SELECT auth.uid()))
-  );
-
-DROP POLICY IF EXISTS "clients update" ON public.clients;
-CREATE POLICY "clients update" ON public.clients FOR UPDATE TO authenticated
-  USING ((SELECT private.pf_can_manage_client(id)) OR id = (SELECT private.my_client_id()))
-  WITH CHECK ((SELECT private.pf_can_manage_client(id)) OR id = (SELECT private.my_client_id()));
-
-DROP POLICY IF EXISTS "clients delete" ON public.clients;
-CREATE POLICY "clients delete" ON public.clients FOR DELETE TO authenticated
-  USING ((SELECT private.pf_can_manage_client(id)));
-
-DROP POLICY IF EXISTS "workouts read" ON public.workouts;
-CREATE POLICY "workouts read" ON public.workouts FOR SELECT TO authenticated
-  USING ((SELECT private.pf_can_read_client(client_id)));
-
-DROP POLICY IF EXISTS "workouts insert" ON public.workouts;
-CREATE POLICY "workouts insert" ON public.workouts FOR INSERT TO authenticated
-  WITH CHECK ((SELECT private.pf_can_manage_client(client_id)) OR client_id = (SELECT private.my_client_id()));
-
-DROP POLICY IF EXISTS "workouts update" ON public.workouts;
-CREATE POLICY "workouts update" ON public.workouts FOR UPDATE TO authenticated
-  USING ((SELECT private.pf_can_manage_client(client_id)) OR client_id = (SELECT private.my_client_id()))
-  WITH CHECK ((SELECT private.pf_can_manage_client(client_id)) OR client_id = (SELECT private.my_client_id()));
-
-DROP POLICY IF EXISTS "workouts delete" ON public.workouts;
-CREATE POLICY "workouts delete" ON public.workouts FOR DELETE TO authenticated
-  USING ((SELECT private.pf_can_manage_client(client_id)));
+-- Keep the existing row lock, expected version, and result-field validation.
+DO $guard$
+DECLARE def text := pg_get_functiondef('public.save_workout_results_secure(text,text,timestamptz,jsonb)'::regprocedure);
+        old_guard text := 'IF auth.uid() IS NULL OR p_client_id IS DISTINCT FROM private.my_client_id() THEN';
+BEGIN
+  IF length(def) - length(replace(def, old_guard, '')) <> length(old_guard) THEN
+    RAISE EXCEPTION 'Phase 1 workout RPC caller guard differs from approved evidence' USING ERRCODE='55000';
+  END IF;
+  EXECUTE replace(def, old_guard,
+    'IF auth.uid() IS NULL OR (p_client_id IS DISTINCT FROM private.my_client_id() AND NOT private.pf_can_deliver_for_client(p_client_id)) THEN');
+END $guard$;
 
 /* ===========================================================================
  * 5. New-table RLS, grants and policies
@@ -238,17 +284,6 @@ ALTER TABLE public.organizations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.locations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.org_members ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.coach_client_assignments ENABLE ROW LEVEL SECURITY;
-
-DO $drop$
-DECLARE p record;
-BEGIN
-  FOR p IN SELECT schemaname, tablename, policyname FROM pg_policies
-            WHERE policyname IN ('organizations member read','organizations owner write',
-                                 'locations member read','locations owner write','locations owner update',
-                                 'org members self read','org members owner insert','org members owner update',
-                                 'assignments own read','assignments owner insert','assignments owner update')
-  LOOP EXECUTE format('DROP POLICY IF EXISTS %I ON %I.%I', p.policyname, p.schemaname, p.tablename); END LOOP;
-END $drop$;
 
 GRANT SELECT ON public.organizations, public.locations, public.org_members,
   public.coach_client_assignments TO authenticated;
@@ -273,10 +308,9 @@ CREATE POLICY "org members owner insert" ON public.org_members FOR INSERT TO aut
 CREATE POLICY "org members owner update" ON public.org_members FOR UPDATE TO authenticated
   USING ((SELECT private.pf_is_org_owner(organization_id)))
   WITH CHECK ((SELECT private.pf_is_org_owner(organization_id)));
-CREATE POLICY "assignments own read" ON public.coach_client_assignments FOR SELECT TO authenticated
-  USING (coach_id = (SELECT auth.uid())
-         OR coach_id = (SELECT coach_id FROM public.clients WHERE id = client_id)
-         OR (SELECT private.pf_is_org_owner(private.pf_org_of_client(client_id))));
+ALTER POLICY "assignment own read" ON public.coach_client_assignments
+  USING (coach_id = (SELECT auth.uid()) OR
+         (SELECT private.pf_is_org_owner(private.pf_org_of_client(client_id)) AND private.pf_org_of_client(client_id) IS NOT NULL));
 CREATE POLICY "assignments owner insert" ON public.coach_client_assignments FOR INSERT TO authenticated
   WITH CHECK ((SELECT private.pf_is_org_owner(private.pf_org_of_client(client_id))));
 CREATE POLICY "assignments owner update" ON public.coach_client_assignments FOR UPDATE TO authenticated
@@ -346,7 +380,7 @@ BEGIN
     NEW.updated_by := actor;
     -- The session status lives inside the JSONB document, not in a column.
     IF (NEW.data ->> 'status') = 'completed' AND (OLD.data ->> 'status') IS DISTINCT FROM 'completed' THEN
-      NEW.delivered_by := actor;
+      NEW.delivered_by := CASE WHEN private.pf_can_deliver_for_client(NEW.client_id) THEN actor END;
     ELSE
       NEW.delivered_by := OLD.delivered_by;
     END IF;
@@ -378,6 +412,7 @@ DECLARE
   key text;
   cid text;
   loc uuid;
+  org uuid;
 BEGIN
   IF TG_OP = 'INSERT' THEN
     changed := ARRAY['created'];
@@ -394,6 +429,7 @@ BEGIN
   IF TG_TABLE_NAME = 'clients' THEN
     cid := (CASE WHEN TG_OP = 'DELETE' THEN OLD.id ELSE NEW.id END);
     loc := (CASE WHEN TG_OP = 'DELETE' THEN OLD.location_id ELSE NEW.location_id END);
+    org := (CASE WHEN TG_OP = 'DELETE' THEN OLD.organization_id ELSE NEW.organization_id END);
   ELSIF TG_TABLE_NAME = 'workouts' THEN
     cid := (CASE WHEN TG_OP = 'DELETE' THEN OLD.client_id ELSE NEW.client_id END);
   ELSIF TG_TABLE_NAME = 'coach_notes_secure' THEN
@@ -402,7 +438,7 @@ BEGIN
 
   INSERT INTO private.audit_events (organization_id, location_id, client_id, actor_id,
                                     action, subject, subject_id, changed_fields)
-  VALUES (private.pf_org_of_client(cid), loc, cid, auth.uid(), lower(TG_OP), TG_TABLE_NAME,
+  VALUES (coalesce(org, private.pf_org_of_client(cid)), loc, cid, auth.uid(), lower(TG_OP), TG_TABLE_NAME,
           (CASE WHEN TG_OP = 'DELETE' THEN OLD.id::text ELSE NEW.id::text END), changed);
   IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
   RETURN NEW;
@@ -443,16 +479,19 @@ CREATE TRIGGER program_templates_version BEFORE INSERT OR UPDATE ON public.progr
  * adds only a version-guarded variant beside it. */
 CREATE OR REPLACE FUNCTION public.pf_update_template_version(p_id text, p_expected_version bigint, p_data jsonb)
 RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $f$
-DECLARE new_version bigint;
+DECLARE previous jsonb; actual_version bigint; updated public.program_templates;
 BEGIN
-  IF NOT private.is_coach() THEN RAISE EXCEPTION 'Coach only' USING ERRCODE='42501'; END IF;
-  UPDATE public.program_templates SET data = p_data
-   WHERE id = p_id AND version = p_expected_version
-  RETURNING version INTO new_version;
-  IF new_version IS NULL THEN
+  IF p_expected_version IS NULL OR p_expected_version < 1 THEN
+    RAISE EXCEPTION 'Expected version required' USING ERRCODE='22023';
+  END IF;
+  SELECT data, version INTO previous, actual_version FROM public.program_templates
+    WHERE id = p_id AND owner_id = auth.uid() AND private.is_coach() FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Program not found or access denied' USING ERRCODE='42501'; END IF;
+  IF actual_version <> p_expected_version THEN
     RAISE EXCEPTION 'Program changed on another device; reload first' USING ERRCODE='PT409';
   END IF;
-  RETURN new_version;
+  updated := public.pf_update_program_template(p_id, p_data, previous);
+  RETURN updated.version;
 END;
 $f$;
 REVOKE ALL ON FUNCTION public.pf_update_template_version(text,bigint,jsonb) FROM PUBLIC, anon;
@@ -467,7 +506,7 @@ RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO '' AS 
 DECLARE org uuid;
 BEGIN
   SELECT m.organization_id INTO org FROM public.org_members m
-   WHERE m.user_id = auth.uid() AND m.org_role = 'owner' AND m.deactivated_at IS NULL;
+   WHERE m.user_id = auth.uid() AND m.org_role = 'owner' AND m.deactivated_at IS NULL AND private.basic_is_coach();
   IF org IS NULL THEN RAISE EXCEPTION 'Owner only' USING ERRCODE='42501'; END IF;
   IF p_from IS NULL OR p_to IS NULL OR p_to < p_from OR p_to - p_from > 400 THEN
     RAISE EXCEPTION 'Choose a range of up to 400 days' USING ERRCODE='22023';
@@ -483,11 +522,11 @@ BEGIN
                            WHERE c.organization_id = org AND w.date BETWEEN p_from AND p_to
                              AND w.data ->> 'status' = 'completed'),
     'by_trainer', (SELECT coalesce(jsonb_agg(x), '[]'::jsonb) FROM (
-                    SELECT jsonb_build_object('trainer_id', w.updated_by, 'completed', count(*)) AS x
+                    SELECT jsonb_build_object('trainer_id', w.delivered_by, 'completed', count(*)) AS x
                       FROM public.workouts w JOIN public.clients c ON c.id = w.client_id
                      WHERE c.organization_id = org AND w.date BETWEEN p_from AND p_to
-                       AND w.data ->> 'status' = 'completed' AND w.updated_by IS NOT NULL
-                     GROUP BY w.updated_by) s),
+                       AND w.data ->> 'status' = 'completed' AND w.delivered_by IS NOT NULL
+                     GROUP BY w.delivered_by) s),
     'by_location', (SELECT coalesce(jsonb_agg(x), '[]'::jsonb) FROM (
                     SELECT jsonb_build_object('location_id', c.location_id, 'clients', count(*)) AS x
                       FROM public.clients c WHERE c.organization_id = org
@@ -503,7 +542,7 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO '' AS $f$
 DECLARE org uuid;
 BEGIN
   SELECT m.organization_id INTO org FROM public.org_members m
-   WHERE m.user_id = auth.uid() AND m.deactivated_at IS NULL;
+   WHERE m.user_id = auth.uid() AND m.deactivated_at IS NULL AND private.basic_is_coach();
   IF org IS NULL THEN RAISE EXCEPTION 'Members only' USING ERRCODE='42501'; END IF;
   RETURN (SELECT coalesce(jsonb_agg(jsonb_build_object('id', g.id, 'title', g.title, 'body', g.body,
                                                        'created_at', g.created_at)
@@ -519,7 +558,7 @@ RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $f$
 DECLARE org uuid; saved uuid;
 BEGIN
   SELECT m.organization_id INTO org FROM public.org_members m
-   WHERE m.user_id = auth.uid() AND m.org_role = 'owner' AND m.deactivated_at IS NULL;
+   WHERE m.user_id = auth.uid() AND m.org_role = 'owner' AND m.deactivated_at IS NULL AND private.basic_is_coach();
   IF org IS NULL THEN RAISE EXCEPTION 'Owner only' USING ERRCODE='42501'; END IF;
   IF p_title IS NULL OR length(btrim(p_title)) NOT BETWEEN 1 AND 120
      OR p_body IS NULL OR length(p_body) NOT BETWEEN 1 AND 4000 THEN
@@ -535,3 +574,5 @@ GRANT EXECUTE ON FUNCTION public.pf_save_org_guideline(uuid,text,text) TO authen
 
 CREATE INDEX IF NOT EXISTS clients_org_location_idx ON public.clients (organization_id, location_id);
 CREATE INDEX IF NOT EXISTS workouts_updated_by_idx ON public.workouts (updated_by);
+
+COMMIT;

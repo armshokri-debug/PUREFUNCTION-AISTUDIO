@@ -2,44 +2,36 @@
 -- Restores the verified Production definitions. Documents are untouched; the only
 -- values lost are the added columns (organization, location, attribution, version)
 -- and the audit/version history created after the migration.
+BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 
-/* 1. The six replaced policies go back to their verified definitions. */
-DROP POLICY IF EXISTS "clients read" ON public.clients;
-CREATE POLICY "clients read" ON public.clients FOR SELECT TO authenticated
-  USING ((private.is_coach() AND coach_id = (SELECT auth.uid())) OR id = (SELECT private.my_client_id()));
-
-DROP POLICY IF EXISTS "clients insert" ON public.clients;
-CREATE POLICY "clients insert" ON public.clients FOR INSERT TO authenticated
-  WITH CHECK ((SELECT private.basic_is_coach()) AND coach_id = (SELECT auth.uid()));
-
-DROP POLICY IF EXISTS "clients update" ON public.clients;
-CREATE POLICY "clients update" ON public.clients FOR UPDATE TO authenticated
-  USING ((SELECT private.can_manage_client(id)) OR id = (SELECT private.my_client_id()))
-  WITH CHECK ((SELECT private.can_manage_client(id)) OR id = (SELECT private.my_client_id()));
-
-DROP POLICY IF EXISTS "clients delete" ON public.clients;
-CREATE POLICY "clients delete" ON public.clients FOR DELETE TO authenticated
-  USING ((SELECT private.can_manage_client(id)));
-
-DROP POLICY IF EXISTS "workouts read" ON public.workouts;
-CREATE POLICY "workouts read" ON public.workouts FOR SELECT TO authenticated
-  USING (EXISTS (SELECT 1 FROM public.clients c WHERE c.id = client_id AND c.coach_id = (SELECT auth.uid()))
-         OR client_id = (SELECT private.my_client_id()));
-
-DROP POLICY IF EXISTS "workouts insert" ON public.workouts;
-CREATE POLICY "workouts insert" ON public.workouts FOR INSERT TO authenticated
-  WITH CHECK ((SELECT private.can_manage_client(client_id)) OR client_id = (SELECT private.my_client_id()));
-
-DROP POLICY IF EXISTS "workouts update" ON public.workouts;
-CREATE POLICY "workouts update" ON public.workouts FOR UPDATE TO authenticated
-  USING ((SELECT private.can_manage_client(client_id)) OR client_id = (SELECT private.my_client_id()))
-  WITH CHECK ((SELECT private.can_manage_client(client_id)) OR client_id = (SELECT private.my_client_id()));
-
-DROP POLICY IF EXISTS "workouts delete" ON public.workouts;
-CREATE POLICY "workouts delete" ON public.workouts FOR DELETE TO authenticated
-  USING ((SELECT private.can_manage_client(client_id)));
+ALTER POLICY "clients scoped read" ON public.clients USING (((( SELECT private.basic_is_coach() AS basic_is_coach) AND (coach_id = ( SELECT auth.uid() AS uid))) OR (id = ( SELECT private.my_client_id() AS my_client_id))));
+ALTER POLICY "workouts scoped read" ON public.workouts USING (((( SELECT private.basic_is_coach() AS basic_is_coach) AND (client_id IN ( SELECT c.id
+   FROM clients c
+  WHERE (c.coach_id = ( SELECT auth.uid() AS uid))))) OR (client_id = ( SELECT private.my_client_id() AS my_client_id))));
+ALTER POLICY "clients scoped delete" ON public.clients USING (private.can_manage_client(id));
+ALTER POLICY "workouts coach delete" ON public.workouts USING (private.can_manage_client(client_id));
+ALTER POLICY "assignment own read" ON public.coach_client_assignments USING ((coach_id = ( SELECT auth.uid() AS uid)));
+CREATE OR REPLACE FUNCTION private.can_manage_client(p_client_id text)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  SELECT private.basic_is_coach() AND EXISTS (
+    SELECT 1 FROM public.clients c WHERE c.id=p_client_id AND c.coach_id=auth.uid()
+  );
+$function$;
+DO $guard$
+DECLARE def text := pg_get_functiondef('public.save_workout_results_secure(text,text,timestamptz,jsonb)'::regprocedure);
+        phase_guard text := 'IF auth.uid() IS NULL OR (p_client_id IS DISTINCT FROM private.my_client_id() AND NOT private.pf_can_deliver_for_client(p_client_id)) THEN';
+BEGIN
+  IF length(def) - length(replace(def, phase_guard, '')) <> length(phase_guard) THEN
+    RAISE EXCEPTION 'Phase 1 workout RPC guard differs from rollback baseline' USING ERRCODE='55000';
+  END IF;
+  EXECUTE replace(def, phase_guard, 'IF auth.uid() IS NULL OR p_client_id IS DISTINCT FROM private.my_client_id() THEN');
+END $guard$;
 
 /* 2. Phase 1 policies on new and extended tables. */
 DROP POLICY IF EXISTS "organizations member read" ON public.organizations;
@@ -50,11 +42,14 @@ DROP POLICY IF EXISTS "locations owner update" ON public.locations;
 DROP POLICY IF EXISTS "org members self read" ON public.org_members;
 DROP POLICY IF EXISTS "org members owner insert" ON public.org_members;
 DROP POLICY IF EXISTS "org members owner update" ON public.org_members;
-DROP POLICY IF EXISTS "assignments own read" ON public.coach_client_assignments;
 DROP POLICY IF EXISTS "assignments owner insert" ON public.coach_client_assignments;
 DROP POLICY IF EXISTS "assignments owner update" ON public.coach_client_assignments;
 
 /* 3. Triggers before their functions. */
+DROP TRIGGER phase1_client_organization ON public.clients;
+DROP TRIGGER phase1_check_assignment ON public.coach_client_assignments;
+DROP FUNCTION private.pf_set_client_organization();
+DROP FUNCTION private.pf_check_assignment();
 DROP TRIGGER IF EXISTS clients_audit ON public.clients;
 DROP TRIGGER IF EXISTS workouts_audit ON public.workouts;
 DROP TRIGGER IF EXISTS coach_notes_audit ON public.coach_notes_secure;
@@ -78,8 +73,6 @@ DROP TABLE IF EXISTS private.audit_events;
 DROP TABLE IF EXISTS private.program_versions;
 DROP TABLE IF EXISTS private.org_guidelines;
 DROP TABLE IF EXISTS public.org_members;
-DROP TABLE IF EXISTS public.locations;
-DROP TABLE IF EXISTS public.organizations;
 
 ALTER TABLE IF EXISTS public.clients DROP CONSTRAINT IF EXISTS clients_organization_fk;
 ALTER TABLE IF EXISTS public.clients DROP COLUMN IF EXISTS organization_id;
@@ -89,6 +82,9 @@ ALTER TABLE IF EXISTS public.workouts DROP COLUMN IF EXISTS updated_by;
 ALTER TABLE IF EXISTS public.workouts DROP COLUMN IF EXISTS delivered_by;
 ALTER TABLE IF EXISTS public.program_templates DROP COLUMN IF EXISTS updated_by;
 ALTER TABLE IF EXISTS public.program_templates DROP COLUMN IF EXISTS version;
+
+DROP TABLE IF EXISTS public.locations;
+DROP TABLE IF EXISTS public.organizations;
 
 /* 6. The extended assignment table goes back to its verified shape. */
 DROP INDEX IF EXISTS public.coach_client_assignments_client_idx;
@@ -108,7 +104,4 @@ DROP FUNCTION IF EXISTS private.pf_org_of_user(uuid);
 DROP FUNCTION IF EXISTS private.pf_org_of_client(text);
 DROP FUNCTION IF EXISTS private.pf_is_active_member();
 
-/* private.can_manage_client, private.my_client_id, private.basic_is_coach,
- * private.is_coach, private.has_profile, private.assign_new_client,
- * public.pf_transfer_team_client, public.pf_update_program_template and
- * public.save_workout_results_secure are untouched: Phase 1 only reuses them. */
+COMMIT;
