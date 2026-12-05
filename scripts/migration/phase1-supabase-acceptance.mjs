@@ -213,10 +213,11 @@ try {
   assert(trainerChannel, 'an authorized trainer could not join their own topic');
   const signalled = sink => sink.some(message => message.client_id === cid);
   const change = async marker => {
+    const ownerStart = ownSignals.length;
     const row = await checked('owner edits session marker', owner.from('workouts')
       .update({ data: { id: wid, status: 'planned', blocks: [], marker } }).eq('id', wid).select('id,data').single());
     assert.equal(row.data.marker, marker, 'the persisted update carries the live marker');
-    await eventually('owner live signal', () => signalled(ownSignals));
+    await eventually('owner live signal', () => signalled(ownSignals.slice(ownerStart)));
   };
   await change('authorized');
   await eventually('authorized trainer signal', () => signalled(trainerSignals));
@@ -284,12 +285,13 @@ try {
   console.log('PASS coach to client in the application: the client page updated without a reload');
 
   phase = 'client to coach';
-  const coachSignals = [];
-  const coachChannel = await join(owner, headId, coachSignals);
-  assert(coachChannel, 'the owner could not join their own topic');
+  // The SDK returns the existing channel for a topic. Inspect its new messages
+  // rather than waiting for a second subscribe callback that will never run.
+  const beforeMessage = ownSignals.length;
   await checked('client sends a message', guest.from('coach_messages')
     .insert({ client_id: cid, from_coach: false, body: 'synthetic client message' }));
-  await eventually('coach live signal', () => coachSignals.some(message => message.client_id === cid));
+  await eventually('coach live signal', () => ownSignals.slice(beforeMessage).some(message =>
+    message.client_id === cid && message.table === 'coach_messages' && message.operation === 'INSERT'));
   assert.equal((await checked('coach reads the thread',
     owner.from('coach_messages').select('id').eq('client_id', cid))).length, 1, 'the coach did not read the client message');
   console.log('PASS client to coach: one authorized signal and one authorized re-read');
@@ -309,8 +311,9 @@ try {
   await trainer.removeChannel(trainerChannel);
   const reconnected = await join(trainer, inviteId, trainerSignals);
   assert(reconnected, 'a reinstated trainer could not rejoin');
+  const beforeReinstated = trainerSignals.length;
   await change('reinstated');
-  await eventually('reinstated trainer signal', () => signalled(trainerSignals));
+  await eventually('reinstated trainer signal', () => signalled(trainerSignals.slice(beforeReinstated)));
   assert.equal((await checked('reinstated trainer read', trainer.from('workouts').select('id').eq('id', wid))).length, 1);
 
   // A coach outside the organization is never in the audience and cannot join.
@@ -329,8 +332,13 @@ try {
     'a coach outside the organization read the client');
 
   setInactive(true);
+  const beforeOwnerDelete = ownSignals.length;
+  const beforeTrainerDelete = trainerSignals.length;
   await checked('owner deletes workout', owner.from('workouts').delete().eq('id', wid).select('id').single());
+  await eventually('owner delete signal', () => ownSignals.slice(beforeOwnerDelete).some(message =>
+    message.client_id === cid && message.table === 'workouts' && message.operation === 'DELETE'));
   await sleep(1200);
+  assert.equal(trainerSignals.length, beforeTrainerDelete, 'a revoked subscriber received a delete signal');
   assert.equal([...trainerSignals].filter(message => 'record' in message || 'old_record' in message).length, 0,
     'a live signal carried row content');
   assert.equal(sql(`SELECT count(*) FROM public.workouts WHERE id=${literal(wid)}`), '0');
