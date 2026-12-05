@@ -33,4 +33,6 @@ jobs:
           VITE_SUPABASE_URL: https://rugwzvztweiffprkxfdc.supabase.co
           VITE_SUPABASE_ANON_KEY: sb_publishable_Z0naU2LSCJJNEUFWqkoyHg_0AJo4yiw
       - name: Production base-path install checks
-        run: node e2e/pwa.cjs dist-production /${{ github.event.repository.name }}/
+        run: |
+          npx vite build --base=/${{ github.event.repository.name }}/ --outDir dist-base
+          node e2e/pwa.cjs dist-base /${{ github.event.repository.name }}/
