@@ -96,6 +96,10 @@ create policy "workouts insert" on public.workouts for insert to authenticated
   with check (private.is_coach() or client_id = private.my_client_id());
 create policy "workouts update" on public.workouts for update to authenticated
   using (private.is_coach() or client_id = private.my_client_id());
+create policy "workouts delete" on public.workouts for delete to authenticated
+  using (private.is_coach());
+create policy "clients delete" on public.clients for delete to authenticated
+  using (private.is_coach());
 create policy "templates read" on public.program_templates for select to authenticated
   using (private.is_coach());
 create policy "templates insert" on public.program_templates for insert to authenticated
