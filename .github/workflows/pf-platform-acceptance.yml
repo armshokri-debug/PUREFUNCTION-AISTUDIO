@@ -1,0 +1,77 @@
+name: Platform commercial acceptance
+
+# Runs platform/test/acceptance.cjs against a disposable PostgreSQL 17 service
+# with synthetic accounts only. No secret, no production connection.
+# It runs on every pull request so the check always reports; a skipped or
+# failed platform job is never counted as success by release-gate below.
+on:
+  pull_request:
+  push:
+    branches: [release/2026-12]
+
+permissions:
+  contents: read
+
+jobs:
+  platform-acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: synthetic-only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGPASSWORD: synthetic-only
+      PGHOST: 127.0.0.1
+      PGUSER: postgres
+      PF_TEST_POSTGRES_PORT: '5432'
+      PF_TEST_POSTGRES_USER: postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The acceptance script loads the pg driver from PF_TEST_PG_MODULE. It is
+      # installed outside the repository so package.json and the lockfile stay unchanged.
+      - name: Install the PostgreSQL driver outside the repository
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pf-pg"
+          cd "$RUNNER_TEMP/pf-pg"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund pg@8
+          test -f node_modules/pg/package.json
+          echo "PF_TEST_PG_MODULE=$RUNNER_TEMP/pf-pg/node_modules/pg" >> "$GITHUB_ENV"
+      - name: Wait for the disposable database
+        run: |
+          for attempt in $(seq 1 30); do
+            if psql -X -Atc 'select 1' >/dev/null 2>&1; then echo 'PASS disposable database ready'; exit 0; fi
+            sleep 2
+          done
+          echo 'BLOCKED disposable database did not start'; exit 1
+      - name: Run platform commercial acceptance
+        run: node platform/test/acceptance.cjs
+
+  # Required check. Branch protection should require this job by name. A skipped
+  # or failed platform-acceptance job makes this job fail.
+  release-gate:
+    needs: platform-acceptance
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every platform job to succeed
+        run: |
+          test "${{ needs.platform-acceptance.result }}" = success || { echo "platform-acceptance result: ${{ needs.platform-acceptance.result }}"; exit 1; }
+          echo 'PASS platform commercial acceptance'
