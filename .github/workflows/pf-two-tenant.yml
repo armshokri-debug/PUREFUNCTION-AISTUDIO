@@ -108,3 +108,16 @@ jobs:
             if [[ -d "$dir" ]]; then (cd "$dir" && supabase stop --no-backup) || true; rm -rf "$dir"; fi
           done
           rm -f "$RUNNER_TEMP"/pf-stack-*.json "$RUNNER_TEMP"/pf-stack-*-start.log
+
+  # Required check. A skipped or failed two-tenant job makes this job fail, so a
+  # required check can never be satisfied by a job that never ran.
+  two-tenant-gate:
+    needs: two-tenant
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require the two-tenant acceptance to succeed
+        run: |
+          test "${{ needs.two-tenant.result }}" = success || { echo "two-tenant result: ${{ needs.two-tenant.result }}"; exit 1; }
+          echo 'PASS two-tenant acceptance'
