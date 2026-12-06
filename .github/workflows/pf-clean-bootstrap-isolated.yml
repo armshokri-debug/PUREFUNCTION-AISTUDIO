@@ -1,0 +1,46 @@
+name: PF official clean Supabase bootstrap
+on:
+  push:
+    branches:
+      - ops/pf-clean-bootstrap-validation
+permissions:
+  contents: read
+jobs:
+  isolated-bootstrap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch pinned upstream Docker release
+        run: |
+          set -euo pipefail
+          git clone --quiet --depth 1 --branch self-hosted/v0.8.6 --sparse https://github.com/supabase/supabase.git "$RUNNER_TEMP/supabase-official"
+          git -C "$RUNNER_TEMP/supabase-official" sparse-checkout set docker
+          test "$(git -C "$RUNNER_TEMP/supabase-official" rev-parse HEAD)" = d65dacdb74d173f73839c98c09d74ddcc88a6502
+      - name: Render two isolated official project definitions
+        run: |
+          set -euo pipefail
+          python3 platform/clean-install/bootstrap.py "$RUNNER_TEMP/pf-clean-first" "$RUNNER_TEMP/supabase-official" 18741
+          python3 platform/clean-install/bootstrap.py "$RUNNER_TEMP/pf-clean-second" "$RUNNER_TEMP/supabase-official" 18742
+      - name: Start official services on loopback only
+        run: |
+          set -euo pipefail
+          for name in pf-clean-first pf-clean-second; do
+            (
+              cd "$RUNNER_TEMP/$name"
+              docker compose -p "$name" -f docker-compose.yml -f compose.private.yml pull --quiet
+              docker compose -p "$name" -f docker-compose.yml -f compose.private.yml up --wait --wait-timeout 210 --quiet-pull >/dev/null
+            )
+          done
+      - name: Check empty databases, Auth isolation and Storage byte parity
+        run: python3 platform/clean-install/official-smoke.py "$RUNNER_TEMP/pf-clean-first" "$RUNNER_TEMP/pf-clean-second"
+      - name: Print isolated service status on failure
+        if: failure()
+        run: |
+          for name in pf-clean-first pf-clean-second; do
+            if test -f "$RUNNER_TEMP/$name/compose.private.yml"; then
+              (cd "$RUNNER_TEMP/$name"; docker compose -p "$name" -f docker-compose.yml -f compose.private.yml ps --all)
+            fi
+          done
