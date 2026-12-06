@@ -1,4 +1,5 @@
 """New orchestrator validation with real Docker on an isolated runner."""
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -7,6 +8,7 @@ from unittest.mock import patch
 
 from lifecycle import APP, APP_TREE, REPO, UPSTREAM, Release, private_run, require
 
+os.umask(0o077)
 repo = Path(sys.argv[1]).resolve()
 payload = repo / "platform" / "mac-release"
 sys.path.insert(0, str(repo / "platform" / "clean-install"))

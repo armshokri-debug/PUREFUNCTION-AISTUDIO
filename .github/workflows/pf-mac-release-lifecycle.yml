@@ -19,3 +19,13 @@ jobs:
           PYTHONPATH=platform/mac-release python3 platform/mac-release/lifecycle-test.py
       - name: Isolate real Docker resume and rollback
         run: python3 platform/mac-release/isolated-lifecycle.py "$GITHUB_WORKSPACE"
+  macos-launcher:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m py_compile platform/mac-release/*.py platform/mac-release/pg-restore
+          PYTHONPATH=platform/mac-release python3 platform/mac-release/mac-launcher-test.py
