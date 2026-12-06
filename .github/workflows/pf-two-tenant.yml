@@ -112,18 +112,16 @@ jobs:
                 (_,pad,key,value)=>`${pad}${key} = ${Number(value)+Number(offset)}`);
               // CLI 3.2.0 supports these Auth overrides; avoid shared local keys.
               const crypto=require("node:crypto");
-              // GoTrue otherwise uses the CLI\x27s hardcoded ES256 signing key.
+              // GoTrue otherwise uses a shared default ES256 signing key.
               const secret=crypto.randomBytes(48).toString("hex");
               const {privateKey}=crypto.generateKeyPairSync("ec",{namedCurve:"P-256"});
               const jwk={...privateKey.export({format:"jwk"}),kid:crypto.randomUUID(),use:"sig",key_ops:["sign","verify"],alg:"ES256",ext:true};
               fs.writeFileSync(require("path").join(require("path").dirname(file),"signing_keys.json"),JSON.stringify([jwk]),{mode:0o600});
-              const encode=v=>Buffer.from(JSON.stringify(v)).toString("base64url");
-              const jwt=role=>{
-                const body=encode({alg:"HS256",typ:"JWT"})+"."+encode({role,iss:"supabase",iat:Math.floor(Date.now()/1000),exp:Math.floor(Date.now()/1000)+86400});
-                return body+"."+crypto.createHmac("sha256",secret).update(body).digest("base64url");
-              };
+              // With a signing_keys_path, CLI 3.2.0 excludes the HS256
+              // secret from PostgREST JWKS. Let CLI generate ES256 API keys
+              // from the configured JWK instead of overriding them with HS256.
               if(!/^\[auth\]\s*$/m.test(text)) throw Error("Missing auth section");
-              text=text.replace(/^\[auth\]\s*$/m,()=>["[auth]","signing_keys_path = "+JSON.stringify("./signing_keys.json"),"jwt_secret = "+JSON.stringify(secret),"anon_key = "+JSON.stringify(jwt("anon")),"service_role_key = "+JSON.stringify(jwt("service_role"))].join("\n"));
+              text=text.replace(/^\[auth\]\s*$/m,()=>["[auth]","signing_keys_path = "+JSON.stringify("./signing_keys.json"),"jwt_secret = "+JSON.stringify(secret)].join("\n"));
               fs.writeFileSync(file,text,{mode:0o600});
             ' supabase/config.toml "$1" "$2"
             if ! supabase start >"$RUNNER_TEMP/pf-stack-$1-start.log" 2>&1; then

@@ -52,6 +52,23 @@ assert.notEqual(A.db, B.db, 'the two database endpoints must differ');
 assert.notEqual(A.anon, B.anon, 'the two stacks must have independent API keys');
 assert.notEqual(A.service, B.service, 'the two stacks must have independent admin keys');
 
+// Check signing algorithm and identity before provisioning. Never print keys.
+function jwtHeader(token) {
+  return JSON.parse(Buffer.from(token.split('.')[0], 'base64url').toString('utf8'));
+}
+function jwtRole(token) {
+  return JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8')).role;
+}
+for (const [label, stack] of [['A', A], ['B', B]]) {
+  const anonHeader = jwtHeader(stack.anon), adminHeader = jwtHeader(stack.service);
+  assert(anonHeader.alg === 'ES256' && adminHeader.alg === 'ES256' &&
+    anonHeader.kid && anonHeader.kid === adminHeader.kid, 'stack ' + label + ': API keys must use its configured ES256 signer');
+  assert(jwtRole(stack.anon) === 'anon' && jwtRole(stack.service) === 'service_role', 'stack ' + label + ': API key role mismatch');
+}
+assert(jwtHeader(A.anon).kid !== jwtHeader(B.anon).kid, 'API signing identities must differ');
+console.log('PASS independent ES256 API signing identities and expected roles');
+
+
 const admin = (stack) => createClient(stack.api, stack.service, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 });
@@ -66,7 +83,12 @@ async function provisionCoach(stack, tenant, org) {
     p_term_end: new Date(Date.now() + 365 * 86400000).toISOString(),
     p_max_clients: 50, p_max_coaches: 10,
   });
-  assert(!applied.error && applied.data?.id === tenant, 'tenant provisioning RPC failed');
+  // Log only a safe code/status, never credentials, tokens, SQL or row data.
+  if (applied.error) {
+    const code = String(applied.error.code ?? 'unknown').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+    throw new Error('tenant provisioning RPC failed: HTTP ' + applied.status + ', code ' + code);
+  }
+  assert.equal(applied.data?.id, tenant, 'tenant provisioning returned an unexpected tenant identity');
   const role = await client.rpc('signup_role', { p_email: email });
   assert(!role.error && role.data === 'coach', 'provisioned owner not admitted by signup role');
   const refused = await client.rpc('signup_role', { p_email: 'unknown@example.test' });
@@ -155,9 +177,9 @@ try {
 
   // ---- cross-tenant credentials are refused ---------------------------------
   // Assert actual GoTrue access-token signing identity, not merely API-key inequality.
-  const header = (token) => JSON.parse(Buffer.from(token.split(".")[0], "base64url").toString("utf8"));
-  const ha = header(coachA.token), hb = header(coachB.token);
+  const ha = jwtHeader(coachA.token), hb = jwtHeader(coachB.token);
   assert(ha.alg === "ES256" && hb.alg === "ES256" && ha.kid && hb.kid && ha.kid !== hb.kid, "independent GoTrue ES256 signing keys are required");
+  assert(ha.kid === jwtHeader(A.anon).kid && hb.kid === jwtHeader(B.anon).kid, 'GoTrue and API credentials must agree on each stack signer');
   console.log("PASS independent GoTrue signing key identities");
   const crossRead = await fetch(`${B.api}/rest/v1/clients?select=id`, {
     headers: { apikey: B.anon, authorization: `Bearer ${coachA.token}` },
