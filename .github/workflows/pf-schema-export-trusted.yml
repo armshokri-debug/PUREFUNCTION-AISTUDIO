@@ -25,7 +25,8 @@ jobs:
     environment: production-schema-readonly
     steps:
       - name: Refuse to run outside the protected branch
-        run: test "$GITHUB_REF" = 'refs/heads/main' || { echo 'BLOCKED: protected ref only'; exit 1; }
+        run: |
+          test "$GITHUB_REF" = 'refs/heads/main' || { echo 'BLOCKED: protected ref only'; exit 1; }
 
       - name: Install the PostgreSQL 17 client and the encryption tool
         shell: bash
