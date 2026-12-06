@@ -1,7 +1,6 @@
 name: Trusted schema-only export (encrypted)
 
-# The only approved read of the Production schema, and the only file that may
-# hold the Production database secret.
+# The only approved schema export; scheduled backup has a distinct boundary.
 #
 # It lives on main and runs behind the protected environment
 # `production-schema-readonly` (owner review, main only). GitHub reads the
@@ -17,9 +16,6 @@ on:
 
 permissions:
   contents: read
-
-env:
-  AGE_RECIPIENT: age1xdlyn9a6ql797d225r0njs9fl89mx265yyx54a67es9tc8z5yp5qgnyd0e
 
 jobs:
   schema-only:
@@ -49,11 +45,14 @@ jobs:
       - name: Export only the app DDL, never a row
         shell: bash
         env:
-          SOURCE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SOURCE_DB_URL: ${{ secrets.PF_SCHEMA_EXPORT_DB_URL }}
+          AGE_RECIPIENT: ${{ vars.PF_SCHEMA_AGE_RECIPIENT }}
+          PGOPTIONS: '-c default_transaction_read_only=on'
         run: |
           set -euo pipefail
           umask 077
           test -n "${SOURCE_DB_URL:-}" || { echo 'BLOCKED: the protected environment supplied no schema URL'; exit 1; }
+          [[ "$AGE_RECIPIENT" =~ ^age1[0-9a-z]+$ ]] || { echo 'BLOCKED: owner-confirmed age recipient is missing'; exit 1; }
           cat > "$RUNNER_TEMP/pf-source-ca.pem" <<'CA'
           -----BEGIN CERTIFICATE-----
           MIIDxDCCAqygAwIBAgIUbLxMod62P2ktCiAkxnKJwtE9VPYwDQYJKoZIhvcNAQEL
@@ -109,6 +108,8 @@ jobs:
 
       - name: Refuse any archive that carries rows, then encrypt it
         shell: bash
+        env:
+          AGE_RECIPIENT: ${{ vars.PF_SCHEMA_AGE_RECIPIENT }}
         run: |
           set -euo pipefail
           umask 077
@@ -130,10 +131,12 @@ jobs:
               sha256: process.argv[1]
             }, null, 2));
           ' "$sha"
+          # Remove plaintext before any third-party upload action starts.
+          rm -f -- pf-schema-only.dump pf-schema-only.list pf-schema-error.log pf-source-ca.pem
           echo "Schema-only DDL verified and encrypted (sha256 $sha)"
 
       - name: Publish the encrypted artifact only
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 pinned
         with:
           name: pf-schema-only-encrypted
           path: |

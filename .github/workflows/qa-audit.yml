@@ -57,6 +57,7 @@ jobs:
         run: node scripts/qa/audit-qa-parity.cjs --validate-only
 
   live-readonly-qa-audit:
+    environment: qa-readonly-audit
     needs: validate-qa-audit-tooling
     if: >-
       github.event_name == 'workflow_dispatch' &&
@@ -77,7 +78,7 @@ jobs:
 
       - name: Verify QA read-only secret is configured without exposing value
         env:
-          HAS_QA_RO_DB: ${{ secrets.QA_SUPABASE_READONLY_DB_URL != '' }}
+          HAS_QA_RO_DB: ${{ secrets.PF_QA_READONLY_DB_URL != '' }}
         run: |
           if [[ "$HAS_QA_RO_DB" != "true" ]]; then
             echo "FAIL: QA_SUPABASE_READONLY_DB_URL secret is not configured."
@@ -105,7 +106,7 @@ jobs:
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
           QA_SUPABASE_PROJECT_REF: nsshdxxdvzzxlmdomixf
-          QA_SUPABASE_READONLY_DB_URL: ${{ secrets.QA_SUPABASE_READONLY_DB_URL }}
+          QA_SUPABASE_READONLY_DB_URL: ${{ secrets.PF_QA_READONLY_DB_URL }}
           QA_SUPABASE_URL: ${{ vars.QA_SUPABASE_URL }}
         run: |
           node scripts/qa/audit-qa-parity.cjs --live \
