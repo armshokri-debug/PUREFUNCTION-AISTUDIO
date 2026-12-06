@@ -72,3 +72,7 @@ Strict mode cannot be switched off silently: `node scripts/check-strict.cjs` run
 ## Status — coaching intelligence Phase 1, 2026-12-05
 
 The [Phase 1 validation record](docs/PHASE1C_AUTHORIZATION_BLOCKERS.md) describes the exact catalog evidence, isolated PostgreSQL rehearsal and remaining Supabase service checks. The proposal preserves the existing source app and does not apply or deploy a live change.
+
+## Status — commercial foundation, 2026-12-06
+
+The branch from `b7dd340` adds tenant onboarding, administration, branding and entitlement enforcement. See [the commercial implementation and acceptance record](platform/README.md). PostgreSQL fixture acceptance is separate from authentication, Storage, Realtime and email verification on private Contabo. Existing customer data is excluded from new tenant environments and retained in its original environment pending archive verification.

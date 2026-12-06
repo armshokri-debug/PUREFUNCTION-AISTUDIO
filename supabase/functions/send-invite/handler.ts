@@ -20,6 +20,7 @@ export interface ExistingInviteAccount {
 /** The one email is the ownership proof; no second sign-up verification is required. */
 export interface SendInviteDeps {
   appUrl: string;
+  brandName?: string;
   getUserByToken: (token: string) => Promise<{ id: string } | null>;
   getCoachProfile: (uid: string) => Promise<{ role?: string | null; display_name?: string | null } | null>;
   getOwnedClient: (token: string, clientId: string) => Promise<SendInviteClientRow | null>;
@@ -115,14 +116,15 @@ export async function handleSendInvite(req: Request, deps: SendInviteDeps): Prom
 
   const sent = await deps.sendEmail(
     recipient,
-    'Your Pure Function training invitation',
+    `Your ${deps.brandName ?? 'Pure Function'} training invitation`,
     layout(
       `Hi ${name}, your training is ready`,
       [
-        'The Pure Function Fitness team has invited you to start training.',
+        `The ${deps.brandName ?? 'Pure Function Fitness'} team has invited you to start training.`,
         'Open this secure invitation once, choose your password, and start training. No separate verification email is needed.'
       ],
-      { text: 'Accept invitation', url: link.toString() }
+      { text: 'Accept invitation', url: link.toString() },
+      deps.brandName
     )
   );
 

@@ -1,5 +1,6 @@
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
+import { loadOrganizationBrand } from './cloud/organizationBrand';
 import './index.css';
 import { SessionProvider } from './cloud/Session';
 import {
@@ -18,11 +19,27 @@ setMonitorContext({
 const errorEndpoint = import.meta.env.VITE_ERROR_ENDPOINT ?? '';
 if (errorEndpoint) enableEndpointSink(errorEndpoint);
 
-createRoot(document.getElementById('root')!).render(
-  <SessionProvider>
-    <App />
-  </SessionProvider>
-);
+const root = createRoot(document.getElementById('root')!);
+function renderApp() {
+  root.render(
+    <SessionProvider>
+      <App />
+    </SessionProvider>
+  );
+}
+
+if (import.meta.env.VITE_PF_TENANT_ID) {
+  void loadOrganizationBrand().then(renderApp).catch(() => {
+    root.render(
+      <main className="p-6" role="alert">
+        <p>This workspace is unavailable.</p>
+        <button type="button" className="min-h-11 underline" onClick={() => location.reload()}>Retry</button>
+      </main>
+    );
+  });
+} else {
+  renderApp();
+}
 
 // Offline shell + installability. Production only, so development never serves stale files.
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
