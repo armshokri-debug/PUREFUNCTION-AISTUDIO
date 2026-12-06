@@ -7,7 +7,10 @@ self-hosted Auth, Storage, Realtime, Functions and gateway images come from
 one upstream release. Every new project has generated credentials,
 project-specific internal networking, fresh local database/Storage
 paths, and a loopback-only gateway. No public host route, DNS, Nginx
-configuration or running project is part of bootstrap.
+configuration or running project is part of bootstrap. Supavisor remains
+unpublished and is excluded from startup. The app uses managed service
+APIs and internal PostgreSQL, so it has no dependency on a published
+database pooler.
 
 The official installers own internal Auth, Storage, PostgREST and Realtime
 metadata. A clean project has no dependency on an old service migration
