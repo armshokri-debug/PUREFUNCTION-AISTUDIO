@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Use the pinned DB image CLI without installing software or touching an existing project."""
+import io
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+
+archive = Path(sys.argv[-1])
+options = sys.argv[1:-1]
+files = [(archive, 'schema.dump')]
+if '--use-list' in options:
+    index = options.index('--use-list') + 1
+    files.append((Path(options[index]), 'restore.list'))
+    options[index] = '/tmp/restore.list'
+stream = io.BytesIO()
+with tarfile.open(fileobj=stream, mode='w') as bundle:
+    for source, target in files:
+        bundle.add(source, arcname=target, recursive=False)
+command = ['docker', 'run', '--rm', '-i', '--network', 'none', '--cap-drop', 'ALL',
+           '--security-opt', 'no-new-privileges', '--entrypoint', '/bin/sh',
+           'supabase/postgres:17.6.1.136', '-ec',
+           'cd /tmp && tar -xf - && exec pg_restore "$@"', 'pg_restore',
+           *options, '/tmp/schema.dump']
+env = {key: os.environ[key] for key in ('PATH', 'HOME') if key in os.environ}
+env['DOCKER_HOST'] = 'unix:///var/run/docker.sock'
+sys.exit(subprocess.run(command, input=stream.getvalue(), env=env, timeout=85).returncode)
