@@ -9,7 +9,6 @@
 // Everything it touches is a disposable loopback stack with synthetic accounts.
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync, statSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import http from 'node:http';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -29,7 +28,6 @@ const UNKNOWN = '20000000-0000-4000-8000-0000000000ff';
 const run = randomUUID().slice(0, 8);
 const password = `Tenant-local-${run}!`;
 
-const literal = (value) => "'" + String(value).replaceAll("'", "''") + "'";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function readStatus(file) {
@@ -50,56 +48,58 @@ function readStatus(file) {
 const A = readStatus(statusPathA);
 const B = readStatus(statusPathB);
 assert.notEqual(A.api, B.api, 'the two stacks must be separate services');
-
-function sql(db, query) {
-  try {
-    return execFileSync('psql', [db, '-XqAt', '-v', 'ON_ERROR_STOP=1', '-c', query], {
-      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000,
-    }).trim();
-  } catch (error) {
-    const code = error.stderr?.match(/ERROR:\s+([0-9A-Z]{5}):/)?.[1];
-    throw new Error('isolated database setup failed' + (code ? ` (${code})` : ''));
-  }
-}
+assert.notEqual(A.db, B.db, 'the two database endpoints must differ');
+assert.notEqual(A.anon, B.anon, 'the two stacks must have independent API keys');
+assert.notEqual(A.service, B.service, 'the two stacks must have independent admin keys');
 
 const admin = (stack) => createClient(stack.api, stack.service, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 });
 
-/** Give each stack its own brand row, so pf_tenant_brand() differs per origin. */
-function seedBrand(stack, tenant, org) {
-  sql(stack.db, `
-    INSERT INTO public.organizations(name)
-      SELECT ${literal(org.name)} WHERE NOT EXISTS (SELECT 1 FROM public.organizations);
-    DELETE FROM private.pf_tenant_entitlement;
-    INSERT INTO private.pf_tenant_entitlement(tenant_id, organization_id, revision, name, accent,
-      subscription, term_end, max_clients, max_coaches)
-      SELECT ${literal(tenant)}::uuid, id, 1, ${literal(org.name)}, ${literal(org.accent)},
-        'active', now() + interval '1 year', 50, 10
-        FROM public.organizations ORDER BY id LIMIT 1;
-    SELECT count(*) FROM private.pf_tenant_entitlement;`);
-}
-
-/** A real, confirmed coach who is an owner of this stack's organization. */
-async function seedCoach(stack, tenant) {
+/** Provision via the real tenant RPC and exercise native GoTrue Auth. */
+async function provisionCoach(stack, tenant, org) {
   const email = `tenant-${tenant.slice(-2)}-${run}@example.test`;
   const client = admin(stack);
-  const created = await client.auth.admin.createUser({ email, password, email_confirm: true });
-  assert(!created.error && created.data.user, 'the isolated stack refused a synthetic coach');
-  const id = created.data.user.id;
-  // The synthetic baseline has no auth hook, so the profile is written here. It is
-  // the same row a verified signup would produce.
-  sql(stack.db, `
-    INSERT INTO public.profiles(id, role, display_name)
-      VALUES (${literal(id)}::uuid, 'coach', 'Synthetic Owner') ON CONFLICT (id) DO NOTHING;
-    INSERT INTO public.org_members(user_id, organization_id, org_role)
-      SELECT ${literal(id)}::uuid, id, 'owner' FROM public.organizations ORDER BY id LIMIT 1
-      ON CONFLICT DO NOTHING;`);
+  const applied = await client.rpc('pf_tenant_apply', {
+    p_tenant: tenant, p_revision: 1, p_name: org.name, p_accent: org.accent,
+    p_owner_email: email, p_subscription: 'active',
+    p_term_end: new Date(Date.now() + 365 * 86400000).toISOString(),
+    p_max_clients: 50, p_max_coaches: 10,
+  });
+  assert(!applied.error && applied.data?.id === tenant, 'tenant provisioning RPC failed');
+  const role = await client.rpc('signup_role', { p_email: email });
+  assert(!role.error && role.data === 'coach', 'provisioned owner not admitted by signup role');
+  const refused = await client.rpc('signup_role', { p_email: 'unknown@example.test' });
+  assert(!refused.error && refused.data === null, 'unlisted email passed signup role');
   const session = createClient(stack.api, stack.anon, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
-  const signed = await session.auth.signInWithPassword({ email, password });
-  assert(!signed.error && signed.data.session, 'a synthetic coach could not sign in');
+  // Real GoTrue invitation and OTP verification, no direct profile writes.
+  // Synthetic core hook only; this does not qualify Production email delivery.
+  const invite = await client.auth.admin.generateLink({ type: 'invite', email });
+  assert(!invite.error && invite.data.properties?.hashed_token, 'GoTrue invitation generation failed');
+  const verified = await session.auth.verifyOtp({ type: 'invite', token_hash: invite.data.properties.hashed_token });
+  assert(!verified.error && verified.data.session && verified.data.user, 'GoTrue invitation verification failed');
+  const id = verified.data.user.id;
+  const setPassword = await session.auth.updateUser({ password });
+  assert(!setPassword.error, 'invite password update failed');
+  await session.auth.signOut();
+  const recovery = await client.auth.admin.generateLink({ type: 'recovery', email });
+  assert(!recovery.error && recovery.data.properties?.hashed_token, 'GoTrue recovery generation failed');
+  const recovered = await session.auth.verifyOtp({ type: 'recovery', token_hash: recovery.data.properties.hashed_token });
+  assert(!recovered.error && recovered.data.session, 'GoTrue recovery verification failed');
+  const changed = await session.auth.updateUser({ password: password + 'R' });
+  assert(!changed.error, 'recovery password update failed');
+  await session.auth.signOut();
+  const old = await session.auth.signInWithPassword({ email, password });
+  assert(old.error, 'old password was accepted after recovery');
+  const signed = await session.auth.signInWithPassword({ email, password: password + 'R' });
+  assert(!signed.error && signed.data.session, 'recovered coach could not sign in');
+  const profile = await session.from('profiles').select('id,role').eq('id',id).single();
+  assert(!profile.error && profile.data?.role === 'coach', 'native auth hook did not provision coach');
+  const membership = await session.from('org_members').select('org_role').eq('user_id',id).single();
+  assert(!membership.error && membership.data?.org_role === 'owner', 'tenant trigger did not create owner membership');
+  console.log('PASS provisioning, signup admission, native invite, recovery, coach and owner membership');
   return { email, id, session, token: signed.data.session.access_token };
 }
 
@@ -143,10 +143,8 @@ const servers = [];
 let browser;
 try {
   // ---- each stack carries its own identity -----------------------------------
-  seedBrand(A, TENANT_A, ORG_A);
-  seedBrand(B, TENANT_B, ORG_B);
-  const coachA = await seedCoach(A, TENANT_A);
-  const coachB = await seedCoach(B, TENANT_B);
+  const coachA = await provisionCoach(A, TENANT_A, ORG_A);
+  await provisionCoach(B, TENANT_B, ORG_B);
   const anonA = createClient(A.api, A.anon, { auth: { persistSession: false } });
   const anonB = createClient(B.api, B.anon, { auth: { persistSession: false } });
 
@@ -159,8 +157,7 @@ try {
   const crossRead = await fetch(`${B.api}/rest/v1/clients?select=id`, {
     headers: { apikey: B.anon, authorization: `Bearer ${coachA.token}` },
   });
-  const crossBody = await crossRead.text();
-  check(!crossRead.ok || crossBody.trim() === '[]', "tenant A's token is refused by tenant B");
+  check([401, 403].includes(crossRead.status), "tenant A's token is rejected by tenant B, not merely filtered to zero rows");
 
   const ownRead = await fetch(`${A.api}/rest/v1/clients?select=id`, {
     headers: { apikey: A.anon, authorization: `Bearer ${coachA.token}` },
@@ -170,8 +167,7 @@ try {
   const crossBrand = await fetch(`${B.api}/rest/v1/rpc/pf_tenant_brand`, {
     method: 'POST', headers: { apikey: B.anon, authorization: `Bearer ${coachA.token}`, 'content-type': 'application/json' }, body: '{}',
   });
-  const crossBrandBody = await crossBrand.json().catch(() => null);
-  check(!crossBrand.ok || crossBrandBody?.id !== TENANT_B, "tenant A's token cannot read tenant B's identity");
+  check([401, 403].includes(crossBrand.status), "tenant B rejects tenant A's invalid bearer even on a public branding RPC");
 
   // ---- one build, three origins --------------------------------------------
   const originA = await serve(tenantDoc(A, TENANT_A, ORG_A));
@@ -192,13 +188,14 @@ try {
     return context;
   };
 
-  const pageA = await (await open()).newPage();
+  const sharedContext = await open();
+  const pageA = await sharedContext.newPage();
   await pageA.goto(originA.origin);
   await pageA.getByRole('tab', { name: 'I’m the coach' }).waitFor({ timeout: 30000 });
   check((await pageA.title()) === ORG_A.name, 'origin A takes its title from its own configuration');
   check((await pageA.locator('body').innerText()).includes(ORG_A.name), 'origin A shows its own brand name');
 
-  const pageB = await (await open()).newPage();
+  const pageB = await sharedContext.newPage();
   await pageB.goto(originB.origin);
   await pageB.getByRole('tab', { name: 'I’m the coach' }).waitFor({ timeout: 30000 });
   check((await pageB.title()) === ORG_B.name, 'origin B takes its title from its own configuration');
@@ -207,7 +204,7 @@ try {
   // ---- sessions do not cross origins ---------------------------------------
   await pageA.getByRole('tab', { name: 'I’m the coach' }).click();
   await pageA.getByLabel('Email', { exact: true }).fill(coachA.email);
-  await pageA.getByLabel('Password', { exact: true }).fill(password);
+  await pageA.getByLabel('Password', { exact: true }).fill(password + 'R');
   await pageA.locator('form button[type=submit]').click();
   await pageA.getByRole('button', { name: /^Clients$/ }).first().waitFor({ timeout: 30000 });
   await pageB.reload();
@@ -218,11 +215,20 @@ try {
   // A network failure may reuse the last verified document, so the app must still
   // boot from its own cached configuration and its own cache storage.
   const contextA = pageA.context();
+  await pageA.waitForFunction(() => Boolean(navigator.serviceWorker.controller), { timeout: 30000 });
+  await pageA.reload();
+  await pageA.getByRole('button', { name: /^Clients$/ }).first().waitFor({ timeout: 30000 });
   await contextA.setOffline(true);
-  await pageA.reload({ waitUntil: 'domcontentloaded' });
-  const offlineTitle = await pageA.title();
-  await contextA.setOffline(false);
-  check(offlineTitle === ORG_A.name, 'origin A still boots from its own cached configuration offline');
+  try {
+    await pageA.reload({ waitUntil: 'domcontentloaded' });
+    await pageA.waitForFunction(() => {
+      const root = document.getElementById('root');
+      return Boolean(root?.textContent?.trim()) &&
+        !root.textContent.includes('This workspace is unavailable.') &&
+        !root.textContent.includes('The workspace could not load');
+    }, { timeout: 30000 });
+    check((await pageA.title()) === ORG_A.name, 'origin A renders its own offline shell, not just a cached title');
+  } finally { await contextA.setOffline(false); }
 
   // ---- a wrong tenant fails closed -----------------------------------------
   const pageWrong = await (await open()).newPage();

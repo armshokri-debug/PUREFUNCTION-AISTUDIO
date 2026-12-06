@@ -36,11 +36,14 @@ function renderFatal() {
 function registerOfflineShell() {
   // Offline shell + installability. Production only, so development never serves stale files.
   if ('serviceWorker' in navigator && import.meta.env.PROD) {
-    window.addEventListener('load', () => {
+    const register = () => {
       navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {
         /* not available (private mode, http): the app works without it */
       });
-    });
+    };
+    // Runtime config/branding can finish after the window load event.
+    if (document.readyState === 'complete') register();
+    else window.addEventListener('load', register, { once: true });
   }
 }
 

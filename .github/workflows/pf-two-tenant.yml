@@ -79,8 +79,13 @@ jobs:
             sleep 2
           done
           psql "$base" -X -v ON_ERROR_STOP=1 -f supabase/qa/phase1/baseline_fixture.sql >/dev/null
+          # Restore only application DDL; include the existing referral dependency
+          # and core Auth hook without importing fixture data into either stack.
+          psql "$base" -X -v ON_ERROR_STOP=1 -c 'CREATE PUBLICATION supabase_realtime;' >/dev/null
+          psql "$base" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261101090000_pf2_referrals.sql >/dev/null
+          psql "$base" -X -v ON_ERROR_STOP=1 -f supabase/qa/phase1/two_tenant_auth_adapter.sql >/dev/null
           pg_dump --dbname="$base" --schema-only --format=custom --schema=public --schema=private \
-            --no-owner --no-acl --file "$RUNNER_TEMP/pf-app-schema.dump"
+            --no-owner --file "$RUNNER_TEMP/pf-app-schema.dump"
           test -s "$RUNNER_TEMP/pf-app-schema.dump"
           pg_restore -l "$RUNNER_TEMP/pf-app-schema.dump" > "$RUNNER_TEMP/pf-app.ddl"
           awk '!/^[0-9]+;.* SCHEMA - (public|private) /' "$RUNNER_TEMP/pf-app.ddl" > "$RUNNER_TEMP/pf-app.list"
@@ -105,7 +110,17 @@ jobs:
               text=text.replace(/^project_id\s*=.*$/m, `project_id = "pf-${id}"`);
               text=text.replace(/^(\s*)(port|shadow_port|inspector_port)\s*=\s*(\d+)\s*$/gm,
                 (_,pad,key,value)=>`${pad}${key} = ${Number(value)+Number(offset)}`);
-              fs.writeFileSync(file,text);
+              // CLI 3.2.0 supports these Auth overrides; avoid shared local keys.
+              const crypto=require("node:crypto");
+              const secret=crypto.randomBytes(48).toString("hex");
+              const encode=v=>Buffer.from(JSON.stringify(v)).toString("base64url");
+              const jwt=role=>{
+                const body=encode({alg:"HS256",typ:"JWT"})+"."+encode({role,iss:"supabase",iat:Math.floor(Date.now()/1000),exp:Math.floor(Date.now()/1000)+86400});
+                return body+"."+crypto.createHmac("sha256",secret).update(body).digest("base64url");
+              };
+              if(!/^\[auth\]\s*$/m.test(text)) throw Error("Missing auth section");
+              text=text.replace(/^\[auth\]\s*$/m,()=>["[auth]","jwt_secret = "+JSON.stringify(secret),"anon_key = "+JSON.stringify(jwt("anon")),"service_role_key = "+JSON.stringify(jwt("service_role"))].join("\n"));
+              fs.writeFileSync(file,text,{mode:0o600});
             ' supabase/config.toml "$1" "$2"
             if ! supabase start >"$RUNNER_TEMP/pf-stack-$1-start.log" 2>&1; then
               echo "BLOCKED: stack $1 failed to start"; tail -n 20 "$RUNNER_TEMP/pf-stack-$1-start.log"; exit 1
@@ -123,8 +138,12 @@ jobs:
           for id in a b; do
             db="$(node -e 'const s=require(process.env.RUNNER_TEMP+"/pf-stack-"+process.argv[1]+".json");process.stdout.write(s.DB_URL||s.db_url)' "$id")"
             node -e 'const u=new URL(process.argv[1]);if(!["localhost","127.0.0.1"].includes(u.hostname))process.exit(1)' "$db"
-            pg_restore --dbname="$db" --no-owner --no-acl --exit-on-error --single-transaction \
+            # The filtered archive deliberately omits CREATE SCHEMA private.
+            psql "$db" -X -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA IF NOT EXISTS private;' >/dev/null
+            pg_restore --dbname="$db" --no-owner --exit-on-error --single-transaction \
               --use-list="$RUNNER_TEMP/pf-app.list" "$RUNNER_TEMP/pf-app-schema.dump" >/dev/null
+            psql "$db" -X -v ON_ERROR_STOP=1 -f platform/sql/clean-target.sql >/dev/null
+            psql "$db" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261025060700_pf2_signup_allowed.sql >/dev/null
             psql "$db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1.sql >/dev/null
             psql "$db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1_realtime.sql >/dev/null
             psql "$db" -X -v ON_ERROR_STOP=1 -f platform/sql/tenant-plane.sql >/dev/null
@@ -155,7 +174,7 @@ jobs:
             dir="$RUNNER_TEMP/pf-stack-$id"
             if [[ -d "$dir" ]]; then (cd "$dir" && supabase stop --no-backup) || true; rm -rf "$dir"; fi
           done
-          rm -f "$RUNNER_TEMP"/pf-stack-*.json "$RUNNER_TEMP"/pf-stack-*-start.log
+          rm -f "$RUNNER_TEMP"/pf-stack-*.json "$RUNNER_TEMP"/pf-stack-*-start.log "$RUNNER_TEMP"/pf-app-schema.dump "$RUNNER_TEMP"/pf-app.ddl "$RUNNER_TEMP"/pf-app.list
 
   # Required check. A skipped or failed two-tenant job makes this job fail, so a
   # required check can never be satisfied by a job that never ran.
