@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   isolated-bootstrap:
-    if: ${{ !contains(github.event.head_commit.message, '[application-only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[application-only]') && !contains(github.event.head_commit.message, '[ddl-inventory-only]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -55,17 +55,20 @@ jobs:
         with:
           persist-credentials: false
       - name: Fetch pinned upstream Docker release
+        if: ${{ !contains(github.event.head_commit.message, '[ddl-inventory-only]') }}
         run: |
           set -euo pipefail
           git clone --quiet --depth 1 --branch self-hosted/v0.8.6 --sparse https://github.com/supabase/supabase.git "$RUNNER_TEMP/supabase-official"
           git -C "$RUNNER_TEMP/supabase-official" sparse-checkout set docker
           test "$(git -C "$RUNNER_TEMP/supabase-official" rev-parse HEAD)" = d65dacdb74d173f73839c98c09d74ddcc88a6502
       - name: Render two isolated official project definitions
+        if: ${{ !contains(github.event.head_commit.message, '[ddl-inventory-only]') }}
         run: |
           set -euo pipefail
           python3 platform/clean-install/bootstrap.py "$RUNNER_TEMP/pf-clean-control" "$RUNNER_TEMP/supabase-official" 18751
           python3 platform/clean-install/bootstrap.py "$RUNNER_TEMP/pf-clean-tenant" "$RUNNER_TEMP/supabase-official" 18752
       - name: Start official services on loopback only
+        if: ${{ !contains(github.event.head_commit.message, '[ddl-inventory-only]') }}
         run: |
           set -euo pipefail
           for name in pf-clean-control pf-clean-tenant; do
@@ -165,12 +168,17 @@ jobs:
                      "file": archive.name, "sha256": hashlib.sha256(archive.read_bytes()).hexdigest()}
           (root / "pf-schema-receipt.json").write_text(json.dumps(receipt))
           PYAPP
+      - name: Identify the application DDL permission boundary without applying it
+        if: ${{ contains(github.event.head_commit.message, '[ddl-inventory-only]') }}
+        run: python3 platform/clean-install/ddl-inventory.py "$RUNNER_TEMP/pf-schema-only.dump" 4127
       - name: Install verified application layers on the two fresh private stacks
+        if: ${{ !contains(github.event.head_commit.message, '[ddl-inventory-only]') }}
         run: |
           set -euo pipefail
           python3 platform/clean-install/application.py "$RUNNER_TEMP/pf-clean-control" control
           python3 platform/clean-install/application.py "$RUNNER_TEMP/pf-clean-tenant" tenant --approved-schema "$RUNNER_TEMP/pf-schema-receipt.json"
       - name: Verify the registry, tenant initialization, Auth boundaries and private Storage
+        if: ${{ !contains(github.event.head_commit.message, '[ddl-inventory-only]') }}
         run: python3 platform/clean-install/application-smoke.py "$RUNNER_TEMP/pf-clean-control" "$RUNNER_TEMP/pf-clean-tenant"
       - name: Remove ephemeral application schema and CA
         if: always()
