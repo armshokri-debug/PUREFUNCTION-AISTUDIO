@@ -60,9 +60,26 @@ def checked(args, input_file=None, output_file=None):
                     stderr=sp.PIPE, check=False, timeout=100, env=env)
     if result.returncode:
         # SQLSTATE makes these failures actionable without printing production DDL.
-        codes = re.findall(rb"(?:ERROR|FATAL):\s+([0-9A-Z]{5}):", result.stderr)
-        code = f" ({codes[-1].decode()})" if codes else ""
-        raise RuntimeError(f"{Path(args[0]).name} exited {result.returncode}{code}")
+        stderr = result.stderr.decode(errors="replace")
+        codes = re.findall(r"(?:ERROR|FATAL):\s+([0-9A-Z]{5}):", stderr)
+        sql_lines = re.findall(r"^psql:<stdin>:(\d+):", stderr, re.M)
+        phase = re.findall(rb"^PF_CLEAN_PHASE ([a-z-]+)$", result.stdout or b"", re.M)
+        command_failure = re.search(r"invalid command (\\[a-z_]+)", stderr)
+        metacommand = re.search(r"^psql:<stdin>:\d+: (.*)$", stderr, re.M)
+        safe_messages = ("backslash commands are restricted", "could not connect to server",
+                         "syntax error", "does not exist", "already exists", "permission denied",
+                         "expected the fresh official project", "Phase 1 baseline drifted",
+                         "fresh application scope did not pass", "already in transaction")
+        kinds = [hint for hint in safe_messages if hint.lower() in stderr.lower()]
+        # No DDL, identifiers from source, credentials, or query fragments in public logs.
+        details = [f"phase={phase[-1].decode()}" if phase else "",
+                   f"SQLSTATE={codes[-1]}" if codes else "",
+                   f"input-line={sql_lines[-1]}" if sql_lines else "",
+                   f"command={command_failure[1]}" if command_failure else "",
+                   f"class={', '.join(kinds)}" if kinds else "",
+                   f"driver-line={'present' if metacommand else 'absent'}"]
+        raise RuntimeError(f"{Path(args[0]).name} exited {result.returncode} " +
+                           " ".join(item for item in details if item))
     return result.stdout
 
 
@@ -116,7 +133,7 @@ def install(target, plane, baseline, pg_restore):
         work = Path(private)
         sqlfile = work / "transaction.sql"
         with sqlfile.open("wb") as out:
-            out.write(("\\set VERBOSITY verbose\n" + FRESH).encode())
+            out.write(("\\set VERBOSITY verbose\n\\echo PF_CLEAN_PHASE fresh-guard\n" + FRESH).encode())
             if plane == "control":
                 out.write(transaction_body(application_sql("platform/sql/control-plane.sql")).encode())
             else:
@@ -126,15 +143,15 @@ def install(target, plane, baseline, pg_restore):
                 ensure(not NO_DATA.search(toc), "schema archive contains data")
                 listing = work / "restore.list"
                 listing.write_text("\n".join(line for line in toc.splitlines() if not CREATE_BASE_SCHEMA.match(line)) + "\n")
-                out.write(BASE_ROLES.encode())
+                out.write(("\n\\echo PF_CLEAN_PHASE restore-app-structure\n" + BASE_ROLES).encode())
                 checked([pg_restore, "--schema-only", "--schema=public", "--schema=private", "--no-owner",
                          "--use-list", str(listing), "--file=-", str(archive)], output_file=out)
-                out.write(b"\n")
+                out.write(b"\n\\echo PF_CLEAN_PHASE app-authorization\n")
                 for path in ("platform/sql/clean-target.sql", "supabase/proposals/coaching_intelligence_phase1.sql",
                              "supabase/proposals/coaching_intelligence_phase1_realtime.sql",
                              "platform/sql/tenant-plane.sql"):
                     out.write(transaction_body(application_sql(path)).encode() + b"\n")
-                out.write((BUCKETS + reviewed_storage_policies() + ASSERT).encode())
+                out.write(("\n\\echo PF_CLEAN_PHASE storage-and-clean-assertions\n" + BUCKETS + reviewed_storage_policies() + ASSERT).encode())
             out.write(b"\nNOTIFY pgrst, 'reload schema';\n")
         with sqlfile.open("rb") as source:
             checked(apply_command, input_file=source)
