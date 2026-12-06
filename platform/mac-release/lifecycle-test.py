@@ -23,6 +23,10 @@ class LifecycleTest(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.base = Path(self.directory.name)
+        roles = self.base / "docker/volumes/db/roles.sql"
+        roles.parent.mkdir(parents=True)
+        roles.write_text("test only")
+        roles.chmod(0o644)
         self.boot = Bootstrap()
         self.calls = []
     def tearDown(self):

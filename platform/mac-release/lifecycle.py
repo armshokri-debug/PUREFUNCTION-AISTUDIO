@@ -37,10 +37,10 @@ def require(condition, reason):
         raise Blocked(reason)
 
 
-def private_run(args, timeout=60, data=None, cwd=None, diagnostic=None):
+def private_run(args, timeout=60, data=None, cwd=None, diagnostic=None, umask=-1):
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG") if k in os.environ}
     env.update(DOCKER_HOST="unix:///var/run/docker.sock", GIT_TERMINAL_PROMPT="0")
-    result = subprocess.run(args, input=data, capture_output=True, timeout=timeout, cwd=cwd, env=env)
+    result = subprocess.run(args, input=data, capture_output=True, timeout=timeout, cwd=cwd, env=env, umask=umask)
     if result.returncode and diagnostic:
         with diagnostic.open("ab") as out:
             out.write(result.stderr[-65536:])
@@ -91,7 +91,11 @@ class Release:
             staging = Path(tempfile.mkdtemp(prefix=name + "-", dir=self.base))
             private_run(["git", "init", "--quiet", str(staging)])
             private_run(["git", "-C", str(staging), "fetch", "--quiet", "--depth=1", repo, ref], 180)
-            private_run(["git", "-C", str(staging), "checkout", "--quiet", "--detach", "FETCH_HEAD"], 90)
+            # These are pinned, public sources. Non-root service UIDs must read the
+            # copies mounted into their containers. The enclosing state stays 0700;
+            # credentials and generated data never pass through this checkout.
+            private_run(["git", "-C", str(staging), "checkout", "--quiet", "--detach", "FETCH_HEAD"],
+                        90, umask=0o022)
             require(private_run(["git", "-C", str(staging), "rev-parse", "HEAD"]).strip() == expected,
                     f"{name} commit differs from the release pin")
             staging.rename(target)
@@ -149,6 +153,8 @@ class Release:
                 with socket.socket() as test:
                     test.bind(("127.0.0.1", PROJECTS[plane]))
             if not target.exists():
+                require((vendor / "docker/volumes/db/roles.sql").stat().st_mode & 0o004,
+                        "public upstream initialization scripts must be readable by the database UID")
                 bootstrap.build(target, vendor, PROJECTS[plane], app if plane == "tenant" else None)
             bootstrap.assert_ready(target)
         self.complete("definitions")

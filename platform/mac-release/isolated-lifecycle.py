@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from contextlib import nullcontext
 from unittest.mock import patch
 
 from lifecycle import APP, APP_TREE, REPO, UPSTREAM, Release, private_run, require
@@ -14,16 +15,17 @@ payload = repo / "platform" / "mac-release"
 sys.path.insert(0, str(repo / "platform" / "clean-install"))
 import bootstrap
 
-with tempfile.TemporaryDirectory(prefix="pf-release-ci-", dir=os.environ.get("RUNNER_TEMP"),
-                                 ignore_cleanup_errors=True) as directory:
+# The hosted runner is disposable. Docker owns these private test files and
+# the unprivileged test process has no reason to remove them or change ownership.
+with nullcontext(tempfile.mkdtemp(prefix="pf-release-ci-", dir=os.environ.get("RUNNER_TEMP"))) as directory:
     state = Path(directory)
     release = Release(state, payload)
     app = release.checkout("app-source", REPO, APP, APP, APP_TREE)
     vendor = release.checkout("upstream", "https://github.com/supabase/supabase.git",
                              "refs/tags/self-hosted/v0.8.6", UPSTREAM)
     # The simulated loss happens after Docker accepts stack startup and before journal commit.
-    def interrupted(args, timeout=60, data=None, cwd=None, diagnostic=None):
-        output = private_run(args, timeout, data, cwd, diagnostic)
+    def interrupted(args, timeout=60, data=None, cwd=None, diagnostic=None, umask=-1):
+        output = private_run(args, timeout, data, cwd, diagnostic, umask)
         if "up" in args and "pf-clean-control" in args:
             raise TimeoutError("simulated loss after first start")
         return output
