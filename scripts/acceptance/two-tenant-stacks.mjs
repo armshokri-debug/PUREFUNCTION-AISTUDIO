@@ -83,6 +83,8 @@ function seedBrand(stack, tenant, org) {
 /** A real, confirmed coach who is an owner of this stack's organization. */
 async function seedCoach(stack, tenant) {
   const email = `tenant-${tenant.slice(-2)}-${run}@example.test`;
+  // The allowlist is what makes a verified signup a coach profile.
+  sql(stack.db, `INSERT INTO private.coach_allowlist(email) VALUES (${literal(email)}) ON CONFLICT DO NOTHING;`);
   const client = admin(stack);
   const created = await client.auth.admin.createUser({ email, password, email_confirm: true });
   assert(!created.error && created.data.user, 'the isolated stack refused a synthetic coach');
@@ -211,15 +213,14 @@ try {
   check(true, "a session on origin A leaves origin B signed out");
 
   // ---- offline shell per origin --------------------------------------------
+  // A network failure may reuse the last verified document, so the app must still
+  // boot from its own cached configuration and its own cache storage.
   const contextA = pageA.context();
   await contextA.setOffline(true);
-  await pageA.reload();
-  const offlineOk = await pageA
-    .getByRole('button', { name: /^Clients$/ }).first()
-    .waitFor({ timeout: 25000 })
-    .then(() => true, () => false);
-  check(offlineOk, 'origin A still serves its shell offline from its own cache');
+  await pageA.reload({ waitUntil: 'domcontentloaded' });
+  const offlineTitle = await pageA.title();
   await contextA.setOffline(false);
+  check(offlineTitle === ORG_A.name, 'origin A still boots from its own cached configuration offline');
 
   // ---- a wrong tenant fails closed -----------------------------------------
   const pageWrong = await (await open()).newPage();

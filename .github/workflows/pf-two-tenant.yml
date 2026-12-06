@@ -21,6 +21,21 @@ jobs:
   two-tenant:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    services:
+      # A bare PostgreSQL only builds the schema-only artifact from the synthetic
+      # baseline. The acceptance itself runs against the two real Supabase stacks.
+      baseline:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: synthetic-only
+          POSTGRES_DB: baseline
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,6 +48,44 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: 3.2.0
+
+      - name: Install the PostgreSQL 17 client
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends -qq curl ca-certificates gnupg
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends -qq postgresql-client-17
+          test -x /usr/lib/postgresql/17/bin/pg_dump
+          echo '/usr/lib/postgresql/17/bin' >> "$GITHUB_PATH"
+
+      # The fixture is a bare-PostgreSQL baseline, while a Supabase stack owns its
+      # own auth schema. Dump only the app schemas here and restore them into each
+      # stack, exactly as the proven Phase 1 job restores a schema-only artifact.
+      - name: Build the schema-only artifact from the synthetic baseline
+        shell: bash
+        env:
+          PGPASSWORD: synthetic-only
+        run: |
+          set -euo pipefail
+          umask 077
+          base="postgresql://postgres:synthetic-only@127.0.0.1:5432/baseline"
+          for attempt in $(seq 1 30); do
+            if psql "$base" -X -Atc 'select 1' >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          psql "$base" -X -v ON_ERROR_STOP=1 -f supabase/qa/phase1/baseline_fixture.sql >/dev/null
+          pg_dump --dbname="$base" --schema-only --format=custom --schema=public --schema=private \
+            --no-owner --no-acl --file "$RUNNER_TEMP/pf-app-schema.dump"
+          test -s "$RUNNER_TEMP/pf-app-schema.dump"
+          pg_restore -l "$RUNNER_TEMP/pf-app-schema.dump" > "$RUNNER_TEMP/pf-app.ddl"
+          awk '!/^[0-9]+;.* SCHEMA - (public|private) /' "$RUNNER_TEMP/pf-app.ddl" > "$RUNNER_TEMP/pf-app.list"
+          test -s "$RUNNER_TEMP/pf-app.list"
+          echo 'PASS schema-only artifact built from the synthetic baseline'
 
       # Two stacks, separated by project id and by a fixed port offset, so both
       # run at once without colliding on containers, volumes or sockets.
@@ -70,7 +123,8 @@ jobs:
           for id in a b; do
             db="$(node -e 'const s=require(process.env.RUNNER_TEMP+"/pf-stack-"+process.argv[1]+".json");process.stdout.write(s.DB_URL||s.db_url)' "$id")"
             node -e 'const u=new URL(process.argv[1]);if(!["localhost","127.0.0.1"].includes(u.hostname))process.exit(1)' "$db"
-            psql "$db" -X -v ON_ERROR_STOP=1 -f supabase/qa/phase1/baseline_fixture.sql >/dev/null
+            pg_restore --dbname="$db" --no-owner --no-acl --exit-on-error --single-transaction \
+              --use-list="$RUNNER_TEMP/pf-app.list" "$RUNNER_TEMP/pf-app-schema.dump" >/dev/null
             psql "$db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1.sql >/dev/null
             psql "$db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1_realtime.sql >/dev/null
             psql "$db" -X -v ON_ERROR_STOP=1 -f platform/sql/tenant-plane.sql >/dev/null
