@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess as sp
 import tempfile
 
@@ -144,8 +145,14 @@ def install(target, plane, baseline, pg_restore):
                 listing = work / "restore.list"
                 listing.write_text("\n".join(line for line in toc.splitlines() if not CREATE_BASE_SCHEMA.match(line)) + "\n")
                 out.write(("\n\\echo PF_CLEAN_PHASE restore-app-structure\n" + BASE_ROLES).encode())
-                checked([pg_restore, "--schema-only", "--schema=public", "--schema=private", "--no-owner",
-                         "--use-list", str(listing), "--file=-", str(archive)], output_file=out)
+                # Render in a separate file. A child process writing to the buffered
+                # transaction descriptor can overtake the guard and schema creation.
+                render = work / "reviewed-app.sql"
+                with render.open("wb") as target_sql:
+                    checked([pg_restore, "--schema-only", "--schema=public", "--schema=private", "--no-owner",
+                             "--use-list", str(listing), "--file=-", str(archive)], output_file=target_sql)
+                with render.open("rb") as rendered:
+                    shutil.copyfileobj(rendered, out)
                 out.write(b"\n\\echo PF_CLEAN_PHASE app-authorization\n")
                 for path in ("platform/sql/clean-target.sql", "supabase/proposals/coaching_intelligence_phase1.sql",
                              "supabase/proposals/coaching_intelligence_phase1_realtime.sql",
