@@ -1,0 +1,155 @@
+name: Trusted schema-only export
+
+# The only approved read of the Production schema.
+#
+# It must live on a protected ref (main) and run behind the protected
+# environment `production-schema-readonly`, which holds SUPABASE_DB_URL and
+# requires the owner's review. No pull request and no release-branch workflow
+# can reach that secret through this file, because GitHub reads the workflow
+# and the environment from the ref being run, and that ref is `main`.
+#
+# The job writes no data: read-only DDL only, with a name-list assertion that
+# refuses any table data, and a receipt that binds the dump to its SHA-256.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  schema-only:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production-schema-readonly
+    steps:
+      - name: Refuse to run outside the protected branch
+        run: |
+          test "$GITHUB_REF" = 'refs/heads/main' || { echo 'BLOCKED: protected ref only'; exit 1; }
+
+      - name: Install the PostgreSQL 17 client for a schema-only export
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends -qq curl ca-certificates gnupg
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends -qq postgresql-client-17
+          test -x /usr/lib/postgresql/17/bin/pg_dump
+          echo '/usr/lib/postgresql/17/bin' >> "$GITHUB_PATH"
+
+      - name: Export only the app DDL, never a row
+        shell: bash
+        env:
+          SOURCE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          umask 077
+
+          # Fail closed when the protected environment has not supplied the URL.
+          test -n "${SOURCE_DB_URL:-}" || { echo 'BLOCKED: the protected environment supplied no schema URL'; exit 1; }
+
+          cat > "$RUNNER_TEMP/pf-source-ca.pem" <<'CA'
+          -----BEGIN CERTIFICATE-----
+          MIIDxDCCAqygAwIBAgIUbLxMod62P2ktCiAkxnKJwtE9VPYwDQYJKoZIhvcNAQEL
+          BQAwazELMAkGA1UEBhMCVVMxEDAOBgNVBAgMB0RlbHdhcmUxEzARBgNVBAcMCk5l
+          dyBDYXN0bGUxFTATBgNVBAoMDFN1cGFiYXNlIEluYzEeMBwGA1UEAwwVU3VwYWJh
+          c2UgUm9vdCAyMDIxIENBMB4XDTIxMDQyODEwNTY1M1oXDTMxMDQyNjEwNTY1M1ow
+          azELMAkGA1UEBhMCVVMxEDAOBgNVBAgMB0RlbHdhcmUxEzARBgNVBAcMCk5ldyBD
+          YXN0bGUxFTATBgNVBAoMDFN1cGFiYXNlIEluYzEeMBwGA1UEAwwVU3VwYWJhc2Ug
+          Um9vdCAyMDIxIENBMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqQXW
+          QyHOB+qR2GJobCq/CBmQ40G0oDmCC3mzVnn8sv4XNeWtE5XcEL0uVih7Jo4Dkx1Q
+          DmGHBH1zDfgs2qXiLb6xpw/CKQPypZW1JssOTMIfQppNQ87K75Ya0p25Y3ePS2t2
+          GtvHxNjUV6kjOZjEn2yWEcBdpOVCUYBVFBNMB4YBHkNRDa/+S4uywAoaTWnCJLUi
+          cvTlHmMw6xSQQn1UfRQHk50DMCEJ7Cy1RxrZJrkXXRP3LqQL2ijJ6F4yMfh+Gyb4
+          O4XajoVj/+R4GwywKYrrS8PrSNtwxr5StlQO8zIQUSMiq26wM8mgELFlS/32Uclt
+          NaQ1xBRizkzpZct9DwIDAQABo2AwXjALBgNVHQ8EBAMCAQYwHQYDVR0OBBYEFKjX
+          uXY32CztkhImng4yJNUtaUYsMB8GA1UdIwQYMBaAFKjXuXY32CztkhImng4yJNUt
+          aUYsMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBAB8spzNn+4VU
+          tVxbdMaX+39Z50sc7uATmus16jmmHjhIHz+l/9GlJ5KqAMOx26mPZgfzG7oneL2b
+          VW+WgYUkTT3XEPFWnTp2RJwQao8/tYPXWEJDc0WVQHrpmnWOFKU/d3MqBgBm5y+6
+          jB81TU/RG2rVerPDWP+1MMcNNy0491CTL5XQZ7JfDJJ9CCmXSdtTl4uUQnSuv/Qx
+          Cea13BX2ZgJc7Au30vihLhub52De4P/4gonKsNHYdbWjg7OWKwNv/zitGDVDB9Y2
+          CMTyZKG3XEu5Ghl1LEnI3QmEKsqaCLv12BnVjbkSeZsMnevJPs1Ye6TjjJwdik5P
+          o/bKiIz+Fq8=
+          -----END CERTIFICATE-----
+          CA
+
+          # The pinned Supabase root CA must match by fingerprint before use.
+          test "$(openssl x509 -in "$RUNNER_TEMP/pf-source-ca.pem" -noout -fingerprint -sha256 \
+            | cut -d= -f2 | tr -d : | tr A-F a-f)" \
+            = 807025ad50d4ed219d2c9c7d299c004f824eb00cf7f65afef607d07b72e6cafa
+
+          # Accept only the approved project, with a verified TLS chain.
+          export SOURCE_DB_URL="$(node <<'NODE'
+          try {
+            const u = new URL(process.env.SOURCE_DB_URL);
+            const ref = 'rugwzvztweiffprkxfdc';
+            const valid = (u.hostname === 'db.' + ref + '.supabase.co' && u.username === 'postgres')
+              || (u.hostname.endsWith('.pooler.supabase.com') && u.username === 'postgres.' + ref);
+            if (!valid || !['postgres:', 'postgresql:'].includes(u.protocol) || u.port !== '5432'
+                || u.pathname !== '/postgres' || !u.password) throw Error();
+            u.search = '';
+            u.searchParams.set('sslmode', 'verify-full');
+            u.searchParams.set('sslrootcert', process.env.RUNNER_TEMP + '/pf-source-ca.pem');
+            u.searchParams.set('connect_timeout', '20');
+            process.stdout.write(u.toString());
+          } catch { console.error('Cannot use the approved schema catalog connection'); process.exit(1); }
+          NODE
+          )"
+          test -n "$SOURCE_DB_URL"
+
+          # pg_dump takes a read-only snapshot. Only public/private definitions
+          # are exported, and no data is ever requested.
+          if ! pg_dump --dbname="$SOURCE_DB_URL" --schema-only --format=custom \
+              --schema=public --schema=private --no-owner --lock-wait-timeout=15000 \
+              --file "$RUNNER_TEMP/pf-schema-only.dump" 2>"$RUNNER_TEMP/pf-schema-error.log"; then
+            echo 'BLOCKED: the approved schema-only export failed (details suppressed)'
+            exit 1
+          fi
+          test -s "$RUNNER_TEMP/pf-schema-only.dump"
+
+      - name: Refuse any archive that carries rows, and record its digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          pg_restore --list pf-schema-only.dump > pf-schema-only.list
+          test -s pf-schema-only.list
+          if grep -Eq '^[0-9]+;.* (TABLE DATA|MATERIALIZED VIEW DATA|SEQUENCE SET|BLOB|BLOBS|LARGE OBJECT) ' pf-schema-only.list; then
+            echo 'BLOCKED: the archive contains rows'
+            exit 1
+          fi
+          sha="$(sha256sum pf-schema-only.dump | cut -d' ' -f1)"
+          node -e '
+            const fs = require("fs");
+            fs.writeFileSync("pf-schema-receipt.json", JSON.stringify({
+              scope: ["public", "private"],
+              containsData: false,
+              runId: process.env.GITHUB_RUN_ID,
+              commit: process.env.GITHUB_SHA,
+              sha256: process.argv[1]
+            }, null, 2));
+          ' "$sha"
+          echo "Schema-only DDL verified (sha256 $sha)"
+
+      - name: Publish the DDL artifact for a separate, secret-free job
+        uses: actions/upload-artifact@v4
+        with:
+          name: pf-schema-only
+          path: |
+            ${{ runner.temp }}/pf-schema-only.dump
+            ${{ runner.temp }}/pf-schema-only.list
+            ${{ runner.temp }}/pf-schema-receipt.json
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Remove private temporary files from the ephemeral runner
+        if: always()
+        run: |
+          rm -f -- "$RUNNER_TEMP"/pf-schema-only.dump "$RUNNER_TEMP"/pf-schema-only.list \
+            "$RUNNER_TEMP"/pf-schema-receipt.json "$RUNNER_TEMP"/pf-source-ca.pem "$RUNNER_TEMP"/pf-schema-error.log

@@ -1,8 +1,6 @@
-import {createRoot} from 'react-dom/client';
-import App from './App.tsx';
-import { loadOrganizationBrand } from './cloud/organizationBrand';
+import { createRoot } from 'react-dom/client';
 import './index.css';
-import { SessionProvider } from './cloud/Session';
+import { loadTenantConfig, setActiveTenant, type RuntimeTenant } from './cloud/tenantConfig';
 import {
   enableEndpointSink,
   installGlobalErrorMonitoring,
@@ -12,40 +10,87 @@ import {
 // Failure monitoring starts before the first render, so a first-screen crash is
 // recorded too. Everything here is best effort: it never throws and never waits.
 installGlobalErrorMonitoring();
-setMonitorContext({
-  build: import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY ? 'cloud' : 'demo'
-});
-// No error data leaves the device unless the owner approves an https receiver.
-const errorEndpoint = import.meta.env.VITE_ERROR_ENDPOINT ?? '';
-if (errorEndpoint) enableEndpointSink(errorEndpoint);
 
 const root = createRoot(document.getElementById('root')!);
-function renderApp() {
+
+/** Fail closed: an origin whose configuration is missing or wrong renders nothing else. */
+function renderUnavailable() {
+  root.render(
+    <main className="p-6" role="alert">
+      <p>This workspace is unavailable.</p>
+      <button type="button" className="min-h-11 underline" onClick={() => location.reload()}>Retry</button>
+    </main>
+  );
+}
+
+function renderFatal() {
+  root.render(
+    <main role="alert" className="max-w-md mx-auto p-6 space-y-3">
+      <h1 className="font-bold text-xl">The workspace could not load</h1>
+      <p>Check your connection and try again.</p>
+      <button type="button" className="min-h-[44px] rounded-xl bg-[#111827] text-white px-4" onClick={() => window.location.reload()}>Reload app</button>
+    </main>
+  );
+}
+
+function registerOfflineShell() {
+  // Offline shell + installability. Production only, so development never serves stale files.
+  if ('serviceWorker' in navigator && import.meta.env.PROD) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {
+        /* not available (private mode, http): the app works without it */
+      });
+    });
+  }
+}
+
+/**
+ * The tenant configuration is resolved before any application module is
+ * imported, so one build carries no organisation identity and a wrong
+ * configuration can never reach the Supabase client.
+ */
+async function boot() {
+  let tenant: RuntimeTenant;
+  try {
+    tenant = await loadTenantConfig();
+  } catch {
+    renderUnavailable();
+    return;
+  }
+  setActiveTenant(tenant);
+  setMonitorContext({ build: tenant.mode === 'cloud' ? 'cloud' : 'demo' });
+  // No error data leaves the device unless the owner approves an https receiver.
+  const errorEndpoint = import.meta.env.VITE_ERROR_ENDPOINT ?? '';
+  if (errorEndpoint) enableEndpointSink(errorEndpoint);
+  if (tenant.mode === 'cloud' && tenant.name) {
+    document.title = tenant.name;
+    document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', tenant.name);
+  }
+  if (tenant.mode === 'cloud') {
+    // The organisation identity is verified against the stored tenant id before
+    // the workspace mounts, and a mismatch fails closed.
+    try {
+      const { loadOrganizationBrand } = await import('./cloud/organizationBrand');
+      await loadOrganizationBrand();
+    } catch {
+      renderUnavailable();
+      return;
+    }
+  }
+  let loaded: [typeof import('./App.tsx'), typeof import('./cloud/Session')];
+  try {
+    loaded = await Promise.all([import('./App.tsx'), import('./cloud/Session')]);
+  } catch {
+    renderFatal();
+    return;
+  }
+  const [{ default: App }, { SessionProvider }] = loaded;
   root.render(
     <SessionProvider>
       <App />
     </SessionProvider>
   );
+  registerOfflineShell();
 }
 
-if (import.meta.env.VITE_PF_TENANT_ID) {
-  void loadOrganizationBrand().then(renderApp).catch(() => {
-    root.render(
-      <main className="p-6" role="alert">
-        <p>This workspace is unavailable.</p>
-        <button type="button" className="min-h-11 underline" onClick={() => location.reload()}>Retry</button>
-      </main>
-    );
-  });
-} else {
-  renderApp();
-}
-
-// Offline shell + installability. Production only, so development never serves stale files.
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {
-      /* not available (private mode, http): the app works without it */
-    });
-  });
-}
+void boot();

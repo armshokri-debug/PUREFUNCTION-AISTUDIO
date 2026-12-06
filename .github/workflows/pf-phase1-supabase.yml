@@ -1,12 +1,11 @@
 name: Phase 1 isolated Supabase acceptance
 
+# Manual only. This job reads the Production schema secret, and a pull-request
+# run executes the branch's own workflow file, so branch code could read it.
+# The approved Production read is pf-schema-export-trusted.yml on a protected
+# ref; this job stays runnable by the owner from a reviewed ref only.
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/pf-phase1-supabase.yml'
-      - 'scripts/migration/phase1-supabase-acceptance.mjs'
-      - 'supabase/qa/phase1/**'
-      - 'supabase/proposals/coaching_intelligence_phase1*.sql'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,7 +17,7 @@ env:
 
 jobs:
   isolated-phase1-supabase:
-    if: github.event.pull_request.head.repo.full_name == 'armshokri-debug/PUREFUNCTION-AISTUDIO' && github.event.pull_request.head.ref == 'feat/coaching-intelligence-20261205'
+    if: github.repository == 'armshokri-debug/PUREFUNCTION-AISTUDIO'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:

@@ -48,19 +48,25 @@ jobs:
       - run: npm run build
       - run: node e2e/responsive-check.cjs dist
       - run: npx vite build --outDir dist-cloud --base=/
-        env:
-          VITE_SUPABASE_URL: https://mock.supabase.co
-          VITE_SUPABASE_ANON_KEY: anon
+      - name: Provision the mock cloud tenant for the browser suite
+        run: |
+          node -e "require('fs').writeFileSync('dist-cloud/tenant.json', JSON.stringify({mode:'cloud',supabaseUrl:'https://mock.supabase.co',supabaseKey:'sb_publishable_test_anon'}, null, 2))"
       - run: node e2e/cloud-flow.cjs dist-cloud
       - run: node e2e/program-template-preview.cjs dist-cloud
-      # Build for the repository Pages path.
+      # Build for the repository Pages path. The tenant is no longer compiled in:
+      # this origin's tenant.json is written beside index.html below, so the same
+      # artifact can serve another organisation without a rebuild.
       - run: npx vite build --base=/${{ github.event.repository.name }}/
+        env:
+          VITE_ENABLE_SAFE_CLIENT_DELETE: ${{ inputs.enable_safe_client_delete && 'true' || 'false' }}
+      - name: Provision this origin's tenant configuration
         env:
           # Cloud project "pure-function-2". Both values are public by design;
           # access is enforced by Row Level Security in the database.
-          VITE_SUPABASE_URL: https://rugwzvztweiffprkxfdc.supabase.co
-          VITE_SUPABASE_ANON_KEY: sb_publishable_Z0naU2LSCJJNEUFWqkoyHg_0AJo4yiw
-          VITE_ENABLE_SAFE_CLIENT_DELETE: ${{ inputs.enable_safe_client_delete && 'true' || 'false' }}
+          PF_SUPABASE_URL: https://rugwzvztweiffprkxfdc.supabase.co
+          PF_SUPABASE_ANON_KEY: sb_publishable_Z0naU2LSCJJNEUFWqkoyHg_0AJo4yiw
+        run: |
+          node -e "require('fs').writeFileSync('dist/tenant.json', JSON.stringify({mode:'cloud',supabaseUrl:process.env.PF_SUPABASE_URL,supabaseKey:process.env.PF_SUPABASE_ANON_KEY}, null, 2))"
       - run: cp dist/index.html dist/404.html
       - uses: actions/upload-pages-artifact@v3
         with:

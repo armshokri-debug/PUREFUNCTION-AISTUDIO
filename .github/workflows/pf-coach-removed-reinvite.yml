@@ -1,20 +1,16 @@
 name: PF removed coach actual Auth regression
 
+# Manual only: this job reads the Production schema secret, so it must not be
+# reachable from a pull request or from branch code.
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/pf-coach-removed-reinvite.yml'
-      - 'scripts/migration/coach-removed-reinvite.mjs'
-      - 'supabase/proposals/coach_removed_reinvite.sql'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   isolated-actual-schema:
-    if: >-
-      github.event.pull_request.head.repo.full_name == 'armshokri-debug/PUREFUNCTION-AISTUDIO' &&
-      github.event.pull_request.head.ref == 'fix/removed-coach-reinvite-20261130'
+    if: github.repository == 'armshokri-debug/PUREFUNCTION-AISTUDIO'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:

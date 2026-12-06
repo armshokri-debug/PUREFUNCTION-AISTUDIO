@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { getActiveTenant } from './tenantConfig';
 
 interface OrganizationBrand {
   id: string;
@@ -6,8 +7,12 @@ interface OrganizationBrand {
   accent: string;
 }
 
-const expectedId = import.meta.env.VITE_PF_TENANT_ID?.trim().toLowerCase();
-export const useBaselineMark = !expectedId || import.meta.env.VITE_PF_USE_BASELINE_MARK === 'true';
+const tenant = getActiveTenant();
+const expectedId = tenant?.mode === 'cloud' ? tenant.tenantId : undefined;
+
+/** The organisation keeps its own logo unless the registry says otherwise. */
+export const useBaselineMark = !tenant || tenant.mode !== 'cloud' || tenant.useBaselineMark;
+
 export let organizationBrand: OrganizationBrand | null = null;
 
 function isOrganizationBrand(value: unknown): value is OrganizationBrand {
@@ -26,7 +31,7 @@ export async function loadOrganizationBrand() {
   const result = await supabase.rpc('pf_tenant_brand').abortSignal(AbortSignal.timeout(6000));
   let brand: unknown = result.data;
   if (result.error) {
-    // Offline starts can use the last verified visual identity for this build.
+    // Offline starts can use the last verified visual identity for this origin.
     // HTTP errors and a different tenant identity must always fail closed.
     if (result.status !== 0) throw new Error('Organization configuration unavailable.');
     try { brand = JSON.parse(localStorage.getItem(cacheKey) ?? 'null'); } catch { brand = null; }

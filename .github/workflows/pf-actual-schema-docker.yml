@@ -1,18 +1,16 @@
 name: PF actual schema-only Docker restore
 
+# Manual only: this job reads the Production schema secret, so it must not be
+# reachable from a pull request or from branch code.
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/pf-actual-schema-docker.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   isolated-actual-schema:
-    if: >-
-      github.event.pull_request.head.repo.full_name == 'armshokri-debug/PUREFUNCTION-AISTUDIO' &&
-      github.event.pull_request.head.ref == 'qa/real-schema-only-docker-20261122'
+    if: github.repository == 'armshokri-debug/PUREFUNCTION-AISTUDIO'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
