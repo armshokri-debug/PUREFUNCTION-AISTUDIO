@@ -128,12 +128,6 @@ jobs:
             psql "$db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1.sql >/dev/null
             psql "$db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1_realtime.sql >/dev/null
             psql "$db" -X -v ON_ERROR_STOP=1 -f platform/sql/tenant-plane.sql >/dev/null
-            # The profile-link trigger lives on auth.users, outside these files.
-            existing="$(psql "$db" -X -tA -c "select count(*) from pg_trigger t join pg_class c on c.oid=t.tgrelid join pg_namespace n on n.oid=c.relnamespace where n.nspname='auth' and c.relname='users' and t.tgname='on_auth_user_created' and not t.tgisinternal")"
-            if [[ "$existing" == '0' ]]; then
-              psql "$db" -X -v ON_ERROR_STOP=1 -c \
-                'CREATE TRIGGER on_auth_user_created AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION private.on_auth_user_created();' >/dev/null
-            fi
             psql "$db" -X -c "NOTIFY pgrst,'reload schema'" >/dev/null
             echo "PASS stack $id schema applied"
           done

@@ -83,13 +83,15 @@ function seedBrand(stack, tenant, org) {
 /** A real, confirmed coach who is an owner of this stack's organization. */
 async function seedCoach(stack, tenant) {
   const email = `tenant-${tenant.slice(-2)}-${run}@example.test`;
-  // The allowlist is what makes a verified signup a coach profile.
-  sql(stack.db, `INSERT INTO private.coach_allowlist(email) VALUES (${literal(email)}) ON CONFLICT DO NOTHING;`);
   const client = admin(stack);
   const created = await client.auth.admin.createUser({ email, password, email_confirm: true });
   assert(!created.error && created.data.user, 'the isolated stack refused a synthetic coach');
   const id = created.data.user.id;
+  // The synthetic baseline has no auth hook, so the profile is written here. It is
+  // the same row a verified signup would produce.
   sql(stack.db, `
+    INSERT INTO public.profiles(id, role, display_name)
+      VALUES (${literal(id)}::uuid, 'coach', 'Synthetic Owner') ON CONFLICT (id) DO NOTHING;
     INSERT INTO public.org_members(user_id, organization_id, org_role)
       SELECT ${literal(id)}::uuid, id, 'owner' FROM public.organizations ORDER BY id LIMIT 1
       ON CONFLICT DO NOTHING;`);
