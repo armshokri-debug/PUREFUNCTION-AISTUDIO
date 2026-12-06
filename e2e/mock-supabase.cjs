@@ -7,6 +7,7 @@
 const crypto = require('crypto');
 
 module.exports = function createMock({ coachEmail = 'coach@example.com', otherCoachEmail = 'othercoach@example.com' } = {}) {
+  const deliveryOnlyWorkoutIds = new Set();
   const db = { users: [], profiles: [], clients: [], workouts: [], exercises: [], files: {}, clientFiles: {}, emails: [], resetTokens: {}, verificationTokens: {}, inviteTokens: {}, coach_messages: [], coach_notes_secure: [], food_entries: [], food_items: [], posture_public_reports: [], program_templates: [], deletionJobs: {} };
   const log = [];
   const realtimeLog = [];
@@ -397,7 +398,9 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
     if (path === '/rest/v1/rpc/save_workout_results_secure') {
       const prof = profileOf(uidFrom(req)); const x = JSON.parse(req.postData() || '{}');
       const row = db.workouts.find(w => w.id === x.p_workout_id && w.client_id === x.p_client_id);
-      if (!prof || prof.role !== 'client' || prof.client_id !== x.p_client_id || !row) return json(route, 403, { code: '42501', message: 'Own workout only' });
+      const own = prof?.role === 'client' && prof.client_id === x.p_client_id;
+      const delivering = prof?.role === 'coach' && row && deliveryOnlyWorkoutIds.has(row.id) && canRead(prof, 'workouts', row);
+      if (!row || (!own && !delivering)) return json(route, 403, { code: '42501', message: 'Own workout only' });
       if (row.updated_at !== x.p_expected_version) return json(route, 409, { code: '40001', message: 'VERSION_CONFLICT' });
       const r = x.p_results;
       if (Object.keys(r).some(k => !['status','blocks','completedAt','sessionRpe','clientFeedback'].includes(k))) return json(route, 403, { code: '42501', message: 'Result fields only' });
@@ -489,7 +492,7 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       }
       if (method === 'PATCH') {
         const patch = JSON.parse(req.postData() || '{}');
-        const hit = rows.filter((r) => matches(r, url.searchParams) && canRead(prof, table, r) && (table === 'coach_messages' ? r.from_coach !== (prof.role === 'coach') : canWrite(prof, table, r)));
+        const hit = rows.filter((r) => !(table === 'workouts' && deliveryOnlyWorkoutIds.has(r.id)) && matches(r, url.searchParams) && canRead(prof, table, r) && (table === 'coach_messages' ? r.from_coach !== (prof.role === 'coach') : canWrite(prof, table, r)));
         if (table === 'exercises' && patch.owner_id && patch.owner_id !== prof?.id)
           return json(route, 403, { code: '42501', message: 'Exercise ownership cannot be changed' });
         for (const r of hit) {
@@ -580,5 +583,5 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
     });
   }
 
-  return { db, log, handler, wsHandler, broadcast, realtimeLog };
+  return { db, log, handler, wsHandler, broadcast, realtimeLog, deliveryOnlyWorkoutIds };
 };

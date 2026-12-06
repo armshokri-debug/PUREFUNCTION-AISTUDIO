@@ -2,7 +2,7 @@
 // the app verifies it and lets the user choose a new password. Always answers
 // the same way so it never reveals which emails have accounts.
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
-import { APP_URL, CooldownTracker, sendTransactionalEmail } from '../_shared/email.ts';
+import { APP_URL, ORGANIZATION_NAME, CooldownTracker, sendTransactionalEmail } from '../_shared/email.ts';
 import { handleResetPassword } from './handler.ts';
 import { transactionalAppUrl } from '../_shared/app-url.ts';
 
@@ -14,6 +14,7 @@ Deno.serve(async (req) => {
   });
 
   return handleResetPassword(req, {
+    brandName: ORGANIZATION_NAME,
     appUrl: transactionalAppUrl(APP_URL, Deno.env.get('SUPABASE_URL')),
     cooldown: resetCooldown,
     reserveAttempt: async (subject) => {

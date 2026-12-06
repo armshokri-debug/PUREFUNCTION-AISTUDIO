@@ -17,6 +17,10 @@ import {
   type SendResult
 } from './email-core.ts';
 
+const configuredBrand = Deno.env.get('PF_ORGANIZATION_NAME')?.trim();
+export const ORGANIZATION_NAME = configuredBrand && configuredBrand.length <= 100 &&
+  !/[\r\n]/.test(configuredBrand) ? configuredBrand : undefined;
+
 export const APP_URL = resolveAppUrl(Deno.env.get('APP_URL'));
 export { classifyMailFailure, CooldownTracker, cors, DEFAULT_FROM, isValidEmail, json, layout, resolveFromAddress };
 export type { SendEmailOptions, SendResult };

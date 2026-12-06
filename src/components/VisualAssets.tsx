@@ -2,6 +2,7 @@ import React from 'react';
 import { Exercise } from '../types';
 import { WEIGHT_UNIT, formatWeight } from '../lib/units';
 import { WeightInput } from './WeightInput';
+import { organizationBrand, useBaselineMark } from '../cloud/organizationBrand';
 
 export const PureFunctionLogo: React.FC<{
   compact?: boolean;
@@ -9,18 +10,31 @@ export const PureFunctionLogo: React.FC<{
   className?: string;
 }> = ({ compact = false, darkBg = false, className = '' }) => {
   const primaryColor = darkBg ? '#FFFFFF' : '#111827';
-  const accentColor = '#F5B800'; // Vibrant logo yellow matching #FFC809 / uploaded logo
+  const accentColor = organizationBrand?.accent ?? '#F5B800';
+  const accessibleName = organizationBrand?.name ?? 'Pure Function Fitness Center';
+  if (!useBaselineMark && organizationBrand) {
+    return (
+      <span
+        aria-label={accessibleName}
+        title={accessibleName}
+        className={`inline-block min-w-0 max-w-full truncate border-l-4 px-2 font-bold ${compact ? 'text-sm' : 'text-xl'} ${className}`}
+        style={{ borderColor: accentColor, color: primaryColor }}
+      >
+        {accessibleName}
+      </span>
+    );
+  }
 
   return (
     <div
       className={`inline-flex items-center select-none ${className}`}
-      aria-label="Pure Function Fitness Center"
+      aria-label={accessibleName}
     >
       <svg
         viewBox="0 0 1274 380"
         className={compact ? 'h-8 w-auto' : 'w-full max-w-[196px] h-auto'}
         role="img"
-        aria-label="Pure Function Fitness Center"
+        aria-label={accessibleName}
       >
         {/* ==================== TOP LEFT: P ==================== */}
         <path

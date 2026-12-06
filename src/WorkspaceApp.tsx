@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CoachAccounts } from './components/coach/CoachAccounts';
 import { FoodDiary } from './components/FoodDiary';
 import { PostureReports } from './components/PostureReports';
@@ -7,6 +7,7 @@ import { ProfilePhotoButton } from './components/client/ProfilePhotoButton';
 import { useSession, Profile } from './cloud/Session';
 import { LoadingScreen } from './cloud/AuthScreen';
 import { ClientsStore, SyncState, useCloudClientsStore } from './cloud/useClientsStore';
+import { liveRefreshDecision, startLiveSync, type LiveRefreshTarget } from './cloud/liveSync';
 import { ExerciseLibraryProvider } from './state/ExerciseLibrary';
 import { ReferView } from './components/client/ReferView';
 import { ReferralsPanel } from './components/coach/ReferralsPanel';
@@ -207,6 +208,38 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
   const clientUsesSidebar=desktopClientViewport&&!clientPreviewFrame;
   const [signingOut, setSigningOut] = useState(false);
   const [signOutWarning, setSignOutWarning] = useState(false);
+
+  // A live signal is never data: it asks for another authorized read, and a
+  // refused or unavailable channel leaves the workspace exactly as it was.
+  const liveStore = useRef(store);
+  useEffect(() => { liveStore.current = store; });
+  const liveHeld = useRef<Set<LiveRefreshTarget>>(new Set());
+  const liveUserId = profile?.id ?? null;
+  useEffect(() => {
+    if (!supabase || !liveUserId) return;
+    const live = startLiveSync({
+      client: supabase,
+      userId: liveUserId,
+      onChange: (change) => {
+        const decision = liveRefreshDecision({ change, sync: liveStore.current.sync });
+        if (!decision.apply) {
+          liveHeld.current.add(decision.target);
+          return;
+        }
+        // Only the roster is replaced here; a message or referral panel re-reads
+        // when it is opened, so text being written is never overwritten.
+        if (decision.target === 'roster') void liveStore.current.refreshRoster();
+      }
+    });
+    return () => live.stop();
+  }, [liveUserId]);
+  // A signal held during unsaved edits runs once they are saved, never before.
+  useEffect(() => {
+    if (sync !== 'saved') return;
+    const held = [...liveHeld.current];
+    liveHeld.current.clear();
+    if (held.includes('roster')) void liveStore.current.refreshRoster();
+  }, [sync]);
 
   const handleSignOut = async () => {
     if (signingOut) return;
