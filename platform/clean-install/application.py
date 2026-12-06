@@ -1,0 +1,155 @@
+"""Install reviewed application definitions into a freshly provisioned project."""
+import argparse
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import subprocess as sp
+import tempfile
+
+from bootstrap import APPLICATION, assert_ready, compose_command, ensure
+
+NO_DATA = re.compile(r"^\d+;.*\s(?:TABLE DATA|MATERIALIZED VIEW DATA|SEQUENCE SET|BLOB|BLOBS|LARGE OBJECT)(?:\s|$)", re.M)
+CREATE_BASE_SCHEMA = re.compile(r"^\d+;\s+\d+\s+\d+\s+SCHEMA\s+-\s+(?:public|private)\s+")
+ROOT = Path(__file__).resolve().parents[2]
+
+FRESH = """
+DO $guard$
+BEGIN
+ IF to_regclass('public.clients') IS NOT NULL OR to_regclass('public.organizations') IS NOT NULL
+ OR to_regclass('pf_platform.tenants') IS NOT NULL OR to_regclass('private.settings') IS NOT NULL
+ OR EXISTS(SELECT FROM auth.users) OR EXISTS(SELECT FROM storage.objects)
+ THEN RAISE EXCEPTION 'expected the fresh official project'; END IF;
+END $guard$;
+"""
+BASE_ROLES = """
+CREATE SCHEMA IF NOT EXISTS private;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+ REVOKE ALL ON TABLES FROM anon, authenticated;
+"""
+BUCKETS = """
+INSERT INTO storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
+VALUES
+ ('client-videos','client-videos',false,52428800,ARRAY['video/mp4','video/quicktime','video/webm','video/x-m4v']),
+ ('exercise-videos','exercise-videos',false,52428800,ARRAY['video/mp4','video/quicktime','video/webm','video/x-m4v']),
+ ('inbody-printouts','inbody-printouts',false,10485760,ARRAY['image/jpeg','image/png','image/webp','application/pdf']),
+ ('message-media','message-media',false,52428800,NULL);
+"""
+ASSERT = """
+DO $guard$
+BEGIN
+ IF EXISTS(SELECT FROM auth.users) OR EXISTS(SELECT FROM storage.objects)
+ OR EXISTS(SELECT FROM public.clients) OR EXISTS(SELECT FROM public.workouts)
+ OR (SELECT count(*) FROM storage.buckets WHERE NOT public AND id IN
+   ('client-videos','exercise-videos','inbody-printouts','message-media'))<>4
+ OR (SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND tgenabled IN ('O','A') AND tgname IN
+    ('on_auth_user_created','clients_live','workouts_live','coach_messages_live','referrals_live'))<>5
+ THEN RAISE EXCEPTION 'fresh application scope did not pass'; END IF;
+END $guard$;
+"""
+
+
+def checked(args, input_file=None, output_file=None):
+    """Archive SQL and database stderr stay private in the validator."""
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "TMPDIR") if k in os.environ}
+    if args[0] == "docker":
+        env["DOCKER_HOST"] = "unix:///var/run/docker.sock"
+    result = sp.run(args, stdin=input_file if input_file else sp.DEVNULL,
+                    stdout=output_file if output_file else sp.PIPE,
+                    stderr=sp.PIPE, check=False, timeout=100, env=env)
+    if result.returncode:
+        # SQLSTATE makes these failures actionable without printing production DDL.
+        codes = re.findall(rb"(?:ERROR|FATAL):\s+([0-9A-Z]{5}):", result.stderr)
+        code = f" ({codes[-1].decode()})" if codes else ""
+        raise RuntimeError(f"{Path(args[0]).name} exited {result.returncode}{code}")
+    return result.stdout
+
+
+def transaction_body(content):
+    lines = content.splitlines()
+    markers = [i for i, line in enumerate(lines) if line.strip() in {"BEGIN;", "COMMIT;"}]
+    ensure(len(markers) == 2 and lines[markers[0]].strip() == "BEGIN;" and
+           lines[markers[1]].strip() == "COMMIT;", "unexpected transaction boundaries")
+    return "\n".join(line for i, line in enumerate(lines) if i not in markers)
+
+
+def approved_baseline(manifest):
+    receipt = json.loads(manifest.read_text())
+    ensure(receipt["candidate"] == APPLICATION and receipt["scope"] == ["public", "private"] and
+           receipt["containsData"] is False, "application schema receipt is not approved for this candidate")
+    filename = receipt["file"]
+    ensure(re.fullmatch(r"[a-z0-9_-]+\.dump", filename), "unsafe application schema file name")
+    path = manifest.parent / filename
+    ensure(path.is_file() and not path.is_symlink() and path.stat().st_size <= 100 * 1024**2,
+           "application schema archive is unavailable")
+    digest = sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(chunk)
+    ensure(digest.hexdigest() == receipt["sha256"], "schema archive digest differs from approved receipt")
+    return path
+
+
+def application_sql(path):
+    return (ROOT / path).read_text()
+
+
+def reviewed_storage_policies():
+    source = application_sql("supabase/qa/migrations/20261122_storage_object_rls.sql")
+    details = application_sql("supabase/migrations/20261123120000_exercise_video_owner_isolation.sql")
+    base = [line for line in source.splitlines() if line.startswith("CREATE POLICY ") and " ON storage.objects " in line]
+    ensure(len(base) == 14, "Storage application policy inventory differs")
+    final_storage = details.split('-- New uploads must use', 1)[1]
+    final_storage = final_storage[final_storage.index("DROP POLICY"):]
+    ensure(final_storage.count("CREATE POLICY") == 3, "Storage ownership policy inventory differs")
+    return "\n".join(base) + "\n" + final_storage
+
+
+def install(target, plane, baseline, pg_restore):
+    assert_ready(target)
+    apply_command = compose_command(target) + [
+        "exec", "-T", "db", "psql", "-Xq", "-U", "postgres", "-d", "postgres",
+        "-1", "-v", "ON_ERROR_STOP=1", "-f", "-",
+    ]
+    with tempfile.TemporaryDirectory(prefix="pf-app-ddl-") as private:
+        work = Path(private)
+        sqlfile = work / "transaction.sql"
+        with sqlfile.open("wb") as out:
+            out.write(("\\set VERBOSITY verbose\n" + FRESH).encode())
+            if plane == "control":
+                out.write(transaction_body(application_sql("platform/sql/control-plane.sql")).encode())
+            else:
+                ensure(baseline, "reviewed app-only schema receipt required")
+                archive = approved_baseline(baseline)
+                toc = checked([pg_restore, "--list", str(archive)]).decode()
+                ensure(not NO_DATA.search(toc), "schema archive contains data")
+                listing = work / "restore.list"
+                listing.write_text("\n".join(line for line in toc.splitlines() if not CREATE_BASE_SCHEMA.match(line)) + "\n")
+                out.write(BASE_ROLES.encode())
+                checked([pg_restore, "--schema-only", "--schema=public", "--schema=private", "--no-owner",
+                         "--use-list", str(listing), "--file=-", str(archive)], output_file=out)
+                out.write(b"\n")
+                for path in ("platform/sql/clean-target.sql", "supabase/proposals/coaching_intelligence_phase1.sql",
+                             "supabase/proposals/coaching_intelligence_phase1_realtime.sql",
+                             "platform/sql/tenant-plane.sql"):
+                    out.write(transaction_body(application_sql(path)).encode() + b"\n")
+                out.write((BUCKETS + reviewed_storage_policies() + ASSERT).encode())
+            out.write(b"\nNOTIFY pgrst, 'reload schema';\n")
+        with sqlfile.open("rb") as source:
+            checked(apply_command, input_file=source)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("project", type=Path)
+    parser.add_argument("plane", choices=("control", "tenant"))
+    parser.add_argument("--approved-schema", type=Path)
+    parser.add_argument("--pg-restore", default="pg_restore")
+    opt = parser.parse_args()
+    install(opt.project.resolve(), opt.plane, opt.approved_schema, opt.pg_restore)
+    print(f"PASS reviewed clean {opt.plane} definitions")
+
+
+if __name__ == "__main__":
+    main()

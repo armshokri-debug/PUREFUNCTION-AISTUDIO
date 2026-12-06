@@ -16,7 +16,6 @@ import tempfile
 from urllib.parse import urlparse
 
 UPSTREAM = "d65dacdb74d173f73839c98c09d74ddcc88a6502"
-UPSTREAM_URL = "https://github.com/supabase/supabase.git"
 TAG = "self-hosted/v0.8.6"
 APPLICATION = "d9dae99b83993c220d0f7b40c04d8596136c27c3"
 IMAGES = {
@@ -167,10 +166,16 @@ def build(root, vendor, port, app=None):
                    cwd=vendor).strip(), "upstream Docker files are modified")
     root.mkdir(mode=0o700)
     try:
-        shutil.copytree(source, root, dirs_exist_ok=True)
+        # No files from the vendor's persisted database or Storage paths are copied,
+        # including tracked placeholder files and any ignored data in the checkout.
+        persisted = {source / "volumes/db/data", source / "volumes/storage"}
+
+        def omit_data(folder, members):
+            return {name for name in members if Path(folder) / name in persisted}
+
+        shutil.copytree(source, root, dirs_exist_ok=True, ignore=omit_data)
         for data in (root / "volumes/db/data", root / "volumes/storage"):
-            ensure(not data.is_symlink() and (not data.exists() or
-                   all(x.name == ".gitignore" for x in data.iterdir())), "upstream checkout has copied persistent data")
+            data.mkdir(mode=0o700, parents=True, exist_ok=False)
         private = f"http://127.0.0.1:{port}"
         values = parsed_env(run(["sh", "utils/generate-keys.sh"], cwd=root))
         ensure(REQUIRED_KEYS <= values.keys() and all(values[k] for k in REQUIRED_KEYS),
