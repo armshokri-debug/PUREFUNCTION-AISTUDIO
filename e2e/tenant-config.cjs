@@ -84,7 +84,7 @@ const digest = (buffer) => crypto.createHash('sha256').update(buffer).digest('he
     await context.route('https://mock.supabase.co/**', (route) => {
       const url = new URL(route.request().url());
       if (url.pathname === '/rest/v1/rpc/pf_tenant_brand') {
-        return route.fulfill({ json: brand });
+        return route.fulfill({ json: typeof brand === 'function' ? brand() : brand });
       }
       return route.abort('internetdisconnected');
     });
@@ -139,16 +139,21 @@ const digest = (buffer) => crypto.createHash('sha256').update(buffer).digest('he
 
     // 5. Changing the configuration on an origin discards the previous tenant's state.
     holderC.config = cloudConfig(TENANT_A);
-    const before = await open(c.origin, ALPHA);
+    let currentBrand = ALPHA;
+    const before = await open(c.origin, () => currentBrand);
     await before.page.getByText(ALPHA.name, { exact: true }).first().waitFor({ timeout: 15000 });
-    await before.page.evaluate((id) => {
-      localStorage.setItem(`pf.brand.${id}`, JSON.stringify(ALPHA));
+    const seeded = await before.page.evaluate(({ id, brand }) => {
+      localStorage.setItem(`pf.brand.${id}`, JSON.stringify(brand));
       localStorage.setItem(`pf.auth.${id}`, 'stale-session');
-    }, TENANT_A);
-    await before.context.close();
+      return Boolean(localStorage.getItem(`pf.brand.${id}`) && localStorage.getItem(`pf.auth.${id}`));
+    }, { id: TENANT_A, brand: ALPHA });
+    ok(seeded, 'old tenant state is present before switching');
 
+    // Keep the SAME browser context and origin so the cache really survives.
     holderC.config = cloudConfig(TENANT_B);
-    const after = await open(c.origin, BETA);
+    currentBrand = BETA;
+    await before.page.reload();
+    const after = before;
     await after.page.getByText(BETA.name, { exact: true }).first().waitFor({ timeout: 15000 });
     const leftovers = await after.page.evaluate((id) => ({
       brand: localStorage.getItem(`pf.brand.${id}`),

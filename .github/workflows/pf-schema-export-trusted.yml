@@ -1,15 +1,16 @@
-name: Trusted schema-only export
+name: Trusted schema-only export (encrypted)
 
-# The only approved read of the Production schema.
+# The only approved schema export; scheduled backup has a distinct boundary.
 #
-# It must live on a protected ref (main) and run behind the protected
-# environment `production-schema-readonly`, which holds SUPABASE_DB_URL and
-# requires the owner's review. No pull request and no release-branch workflow
-# can reach that secret through this file, because GitHub reads the workflow
-# and the environment from the ref being run, and that ref is `main`.
+# It lives on main and runs behind the protected environment
+# `production-schema-readonly` (owner review, main only). GitHub reads the
+# workflow and the environment from the ref being run, so a pull request or a
+# mutable release branch can neither reach the secret nor run this file.
 #
-# The job writes no data: read-only DDL only, with a name-list assertion that
-# refuses any table data, and a receipt that binds the dump to its SHA-256.
+# Nothing it produces is readable to anyone but the owner: the dump is encrypted
+# with the owner's age public key before it leaves the runner, so a public
+# repository artifact discloses no DDL. Read-only DDL only; the archive is
+# refused if it carries any table data.
 on:
   workflow_dispatch:
 
@@ -24,34 +25,34 @@ jobs:
     environment: production-schema-readonly
     steps:
       - name: Refuse to run outside the protected branch
-        run: |
-          test "$GITHUB_REF" = 'refs/heads/main' || { echo 'BLOCKED: protected ref only'; exit 1; }
+        run: test "$GITHUB_REF" = 'refs/heads/main' || { echo 'BLOCKED: protected ref only'; exit 1; }
 
-      - name: Install the PostgreSQL 17 client for a schema-only export
+      - name: Install the PostgreSQL 17 client and the encryption tool
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends -qq curl ca-certificates gnupg
+          sudo apt-get install -y --no-install-recommends -qq curl ca-certificates gnupg age
           sudo install -d /usr/share/postgresql-common/pgdg
           sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends -qq postgresql-client-17
           test -x /usr/lib/postgresql/17/bin/pg_dump
+          command -v age >/dev/null
           echo '/usr/lib/postgresql/17/bin' >> "$GITHUB_PATH"
 
       - name: Export only the app DDL, never a row
         shell: bash
         env:
-          SOURCE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SOURCE_DB_URL: ${{ secrets.PF_SCHEMA_EXPORT_DB_URL }}
+          AGE_RECIPIENT: ${{ vars.PF_SCHEMA_AGE_RECIPIENT }}
+          PGOPTIONS: '-c default_transaction_read_only=on'
         run: |
           set -euo pipefail
           umask 077
-
-          # Fail closed when the protected environment has not supplied the URL.
           test -n "${SOURCE_DB_URL:-}" || { echo 'BLOCKED: the protected environment supplied no schema URL'; exit 1; }
-
+          [[ "$AGE_RECIPIENT" =~ ^age1[0-9a-z]+$ ]] || { echo 'BLOCKED: owner-confirmed age recipient is missing'; exit 1; }
           cat > "$RUNNER_TEMP/pf-source-ca.pem" <<'CA'
           -----BEGIN CERTIFICATE-----
           MIIDxDCCAqygAwIBAgIUbLxMod62P2ktCiAkxnKJwtE9VPYwDQYJKoZIhvcNAQEL
@@ -77,13 +78,9 @@ jobs:
           o/bKiIz+Fq8=
           -----END CERTIFICATE-----
           CA
-
-          # The pinned Supabase root CA must match by fingerprint before use.
           test "$(openssl x509 -in "$RUNNER_TEMP/pf-source-ca.pem" -noout -fingerprint -sha256 \
             | cut -d= -f2 | tr -d : | tr A-F a-f)" \
             = 807025ad50d4ed219d2c9c7d299c004f824eb00cf7f65afef607d07b72e6cafa
-
-          # Accept only the approved project, with a verified TLS chain.
           export SOURCE_DB_URL="$(node <<'NODE'
           try {
             const u = new URL(process.env.SOURCE_DB_URL);
@@ -101,9 +98,6 @@ jobs:
           NODE
           )"
           test -n "$SOURCE_DB_URL"
-
-          # pg_dump takes a read-only snapshot. Only public/private definitions
-          # are exported, and no data is ever requested.
           if ! pg_dump --dbname="$SOURCE_DB_URL" --schema-only --format=custom \
               --schema=public --schema=private --no-owner --lock-wait-timeout=15000 \
               --file "$RUNNER_TEMP/pf-schema-only.dump" 2>"$RUNNER_TEMP/pf-schema-error.log"; then
@@ -112,8 +106,10 @@ jobs:
           fi
           test -s "$RUNNER_TEMP/pf-schema-only.dump"
 
-      - name: Refuse any archive that carries rows, and record its digest
+      - name: Refuse any archive that carries rows, then encrypt it
         shell: bash
+        env:
+          AGE_RECIPIENT: ${{ vars.PF_SCHEMA_AGE_RECIPIENT }}
         run: |
           set -euo pipefail
           umask 077
@@ -125,25 +121,26 @@ jobs:
             exit 1
           fi
           sha="$(sha256sum pf-schema-only.dump | cut -d' ' -f1)"
+          tar -cf - pf-schema-only.dump pf-schema-only.list | age -r "$AGE_RECIPIENT" -o "$RUNNER_TEMP/pf-schema-only.tar.age"
+          test -s "$RUNNER_TEMP/pf-schema-only.tar.age"
           node -e '
             const fs = require("fs");
             fs.writeFileSync("pf-schema-receipt.json", JSON.stringify({
-              scope: ["public", "private"],
-              containsData: false,
-              runId: process.env.GITHUB_RUN_ID,
-              commit: process.env.GITHUB_SHA,
+              scope: ["public", "private"], containsData: false, encrypted: "age",
+              runId: process.env.GITHUB_RUN_ID, commit: process.env.GITHUB_SHA,
               sha256: process.argv[1]
             }, null, 2));
           ' "$sha"
-          echo "Schema-only DDL verified (sha256 $sha)"
+          # Remove plaintext before any third-party upload action starts.
+          rm -f -- pf-schema-only.dump pf-schema-only.list pf-schema-error.log pf-source-ca.pem
+          echo "Schema-only DDL verified and encrypted (sha256 $sha)"
 
-      - name: Publish the DDL artifact for a separate, secret-free job
-        uses: actions/upload-artifact@v4
+      - name: Publish the encrypted artifact only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 pinned
         with:
-          name: pf-schema-only
+          name: pf-schema-only-encrypted
           path: |
-            ${{ runner.temp }}/pf-schema-only.dump
-            ${{ runner.temp }}/pf-schema-only.list
+            ${{ runner.temp }}/pf-schema-only.tar.age
             ${{ runner.temp }}/pf-schema-receipt.json
           retention-days: 1
           if-no-files-found: error
@@ -152,4 +149,5 @@ jobs:
         if: always()
         run: |
           rm -f -- "$RUNNER_TEMP"/pf-schema-only.dump "$RUNNER_TEMP"/pf-schema-only.list \
-            "$RUNNER_TEMP"/pf-schema-receipt.json "$RUNNER_TEMP"/pf-source-ca.pem "$RUNNER_TEMP"/pf-schema-error.log
+            "$RUNNER_TEMP"/pf-schema-only.tar.age "$RUNNER_TEMP"/pf-schema-receipt.json \
+            "$RUNNER_TEMP"/pf-source-ca.pem "$RUNNER_TEMP"/pf-schema-error.log

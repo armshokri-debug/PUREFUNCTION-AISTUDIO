@@ -144,7 +144,7 @@ let browser;
 try {
   // ---- each stack carries its own identity -----------------------------------
   const coachA = await provisionCoach(A, TENANT_A, ORG_A);
-  await provisionCoach(B, TENANT_B, ORG_B);
+  const coachB = await provisionCoach(B, TENANT_B, ORG_B);
   const anonA = createClient(A.api, A.anon, { auth: { persistSession: false } });
   const anonB = createClient(B.api, B.anon, { auth: { persistSession: false } });
 
@@ -154,6 +154,11 @@ try {
   check(brandB.data?.name === ORG_B.name && brandB.data?.id === TENANT_B, 'stack B serves its own brand');
 
   // ---- cross-tenant credentials are refused ---------------------------------
+  // Assert actual GoTrue access-token signing identity, not merely API-key inequality.
+  const header = (token) => JSON.parse(Buffer.from(token.split(".")[0], "base64url").toString("utf8"));
+  const ha = header(coachA.token), hb = header(coachB.token);
+  assert(ha.alg === "ES256" && hb.alg === "ES256" && ha.kid && hb.kid && ha.kid !== hb.kid, "independent GoTrue ES256 signing keys are required");
+  console.log("PASS independent GoTrue signing key identities");
   const crossRead = await fetch(`${B.api}/rest/v1/clients?select=id`, {
     headers: { apikey: B.anon, authorization: `Bearer ${coachA.token}` },
   });
@@ -168,6 +173,15 @@ try {
     method: 'POST', headers: { apikey: B.anon, authorization: `Bearer ${coachA.token}`, 'content-type': 'application/json' }, body: '{}',
   });
   check([401, 403].includes(crossBrand.status), "tenant B rejects tenant A's invalid bearer even on a public branding RPC");
+
+  const reverseRead = await fetch(`${A.api}/rest/v1/clients?select=id`, {
+    headers: { apikey: A.anon, authorization: `Bearer ${coachB.token}` },
+  });
+  check([401, 403].includes(reverseRead.status), "tenant B's token is rejected by tenant A");
+  const ownB = await fetch(`${B.api}/rest/v1/clients?select=id`, {
+    headers: { apikey: B.anon, authorization: `Bearer ${coachB.token}` },
+  });
+  check(ownB.ok, "tenant B's token is accepted by tenant B");
 
   // ---- one build, three origins --------------------------------------------
   const originA = await serve(tenantDoc(A, TENANT_A, ORG_A));

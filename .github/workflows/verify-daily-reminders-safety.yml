@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   verify:
+    environment: production-reminders
     if: ${{ github.repository == 'armshokri-debug/PUREFUNCTION-AISTUDIO' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -35,7 +36,7 @@ jobs:
 
       - name: Confirm token exists without exposing its value
         env:
-          HAS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN != '' }}
+          HAS_TOKEN: ${{ secrets.PF_REMINDERS_ACCESS_TOKEN != '' }}
         run: |
           if [[ "$HAS_TOKEN" != "true" ]]; then
             echo "FAIL: SUPABASE_ACCESS_TOKEN is not configured."
@@ -45,5 +46,5 @@ jobs:
       - name: Verify pause configuration and auth gate (no SQL, no emails, no deploy)
         env:
           SUPABASE_PROJECT_REF: rugwzvztweiffprkxfdc
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.PF_REMINDERS_ACCESS_TOKEN }}
         run: node scripts/email/verify-daily-reminders-paused.cjs --post-deploy
