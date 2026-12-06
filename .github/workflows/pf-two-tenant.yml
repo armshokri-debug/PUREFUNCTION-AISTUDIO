@@ -1,0 +1,110 @@
+name: Two-tenant isolated acceptance
+
+# Two real, independent Supabase stacks on one runner, one built artifact.
+# Proves per-origin runtime tenant configuration, per-tenant branding, refusal of
+# one tenant's token by the other, session isolation, the offline shell and a
+# fail-closed mismatch. Synthetic accounts only; no secret, no Production access.
+on:
+  pull_request:
+  push:
+    branches: [release/2026-12]
+
+permissions:
+  contents: read
+
+env:
+  SUPABASE_TELEMETRY_DISABLED: '1'
+  DO_NOT_TRACK: '1'
+  SUPABASE_NO_UPDATE_NOTIFIER: '1'
+
+jobs:
+  two-tenant:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.2.0
+
+      # Two stacks, separated by project id and by a fixed port offset, so both
+      # run at once without colliding on containers, volumes or sockets.
+      - name: Start two isolated Supabase stacks
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          for spec in "a 0" "b 100"; do
+            set -- $spec
+            dir="$RUNNER_TEMP/pf-stack-$1"
+            mkdir -p "$dir" && cd "$dir"
+            supabase init >/dev/null
+            node -e '
+              const fs=require("fs"); const [file,id,offset]=process.argv.slice(1);
+              let text=fs.readFileSync(file,"utf8");
+              text=text.replace(/^project_id\s*=.*$/m, `project_id = "pf-${id}"`);
+              text=text.replace(/^(\s*)(port|shadow_port|inspector_port)\s*=\s*(\d+)\s*$/gm,
+                (_,pad,key,value)=>`${pad}${key} = ${Number(value)+Number(offset)}`);
+              fs.writeFileSync(file,text);
+            ' supabase/config.toml "$1" "$2"
+            if ! supabase start >"$RUNNER_TEMP/pf-stack-$1-start.log" 2>&1; then
+              echo "BLOCKED: stack $1 failed to start"; tail -n 20 "$RUNNER_TEMP/pf-stack-$1-start.log"; exit 1
+            fi
+            supabase status -o json > "$RUNNER_TEMP/pf-stack-$1.json"
+          done
+          echo 'PASS two isolated Supabase stacks started with no production data'
+
+      # The app schema, Phase 1 authorization, secure live delivery and the
+      # tenant plane, applied to each stack from committed synthetic SQL.
+      - name: Apply the app schema to both stacks
+        shell: bash
+        run: |
+          set -euo pipefail
+          for id in a b; do
+            db="$(node -e 'const s=require(process.env.RUNNER_TEMP+"/pf-stack-"+process.argv[1]+".json");process.stdout.write(s.DB_URL||s.db_url)' "$id")"
+            node -e 'const u=new URL(process.argv[1]);if(!["localhost","127.0.0.1"].includes(u.hostname))process.exit(1)' "$db"
+            psql "$db" -X -v ON_ERROR_STOP=1 -f supabase/qa/phase1/baseline_fixture.sql >/dev/null
+            psql "$db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1.sql >/dev/null
+            psql "$db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1_realtime.sql >/dev/null
+            psql "$db" -X -v ON_ERROR_STOP=1 -f platform/sql/tenant-plane.sql >/dev/null
+            # The profile-link trigger lives on auth.users, outside these files.
+            existing="$(psql "$db" -X -tA -c "select count(*) from pg_trigger t join pg_class c on c.oid=t.tgrelid join pg_namespace n on n.oid=c.relnamespace where n.nspname='auth' and c.relname='users' and t.tgname='on_auth_user_created' and not t.tgisinternal")"
+            if [[ "$existing" == '0' ]]; then
+              psql "$db" -X -v ON_ERROR_STOP=1 -c \
+                'CREATE TRIGGER on_auth_user_created AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION private.on_auth_user_created();' >/dev/null
+            fi
+            psql "$db" -X -c "NOTIFY pgrst,'reload schema'" >/dev/null
+            echo "PASS stack $id schema applied"
+          done
+
+      - name: Install browser and build one artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx playwright install --with-deps chromium
+          # No tenant value is compiled in: the document is written per origin.
+          npm run build -- --outDir dist-two-tenant
+
+      - name: Two real stacks, one artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --import tsx scripts/acceptance/two-tenant-stacks.mjs \
+            "$RUNNER_TEMP/pf-stack-a.json" "$RUNNER_TEMP/pf-stack-b.json" dist-two-tenant
+
+      - name: Stop both stacks and remove private temporary files
+        if: always()
+        shell: bash
+        run: |
+          for id in a b; do
+            dir="$RUNNER_TEMP/pf-stack-$id"
+            if [[ -d "$dir" ]]; then (cd "$dir" && supabase stop --no-backup) || true; rm -rf "$dir"; fi
+          done
+          rm -f "$RUNNER_TEMP"/pf-stack-*.json "$RUNNER_TEMP"/pf-stack-*-start.log

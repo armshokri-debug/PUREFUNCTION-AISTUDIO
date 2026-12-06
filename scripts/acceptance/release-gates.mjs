@@ -20,6 +20,8 @@ const EVIDENCE = [
   ['security: live delivery rollback', 'supabase/proposals/coaching_intelligence_phase1_realtime_rollback.sql'],
   ['application: isolated acceptance on the real stack', 'scripts/migration/phase1-supabase-acceptance.mjs'],
   ['application: signal routing and unsaved edits', 'src/cloud/liveSync.ts'],
+  ['application: runtime tenant configuration', 'src/cloud/tenantConfig.ts'],
+  ['application: two real stacks, one artifact', 'scripts/acceptance/two-tenant-stacks.mjs'],
   ['recovery: encrypted backup and rehearsal tooling', 'scripts/backup/run-backup.cjs'],
   ['recovery: isolated restore rehearsal', 'scripts/backup/isolated-restore-rehearsal.cjs'],
   ['email: transactional senders and their tests', 'supabase/functions/_shared/email-core.ts'],

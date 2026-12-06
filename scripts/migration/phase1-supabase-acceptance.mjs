@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { chromium } from 'playwright';
@@ -150,9 +150,12 @@ try {
   console.log('PASS deactivation and reinstatement of the existing coach session');
 
   phase = 'shared coaching through the actual application';
-  execFileSync('npm', ['run', 'build', '--', '--outDir', 'dist-phase1-service'], {
-    env: { ...process.env, VITE_SUPABASE_URL: api, VITE_SUPABASE_ANON_KEY: anon }, stdio: 'pipe', timeout: 90000,
-  });
+  // One artifact, configuration per origin: the tenant document is written beside
+  // index.html after the build, so nothing about this stack is compiled in.
+  execFileSync('npm', ['run', 'build', '--', '--outDir', 'dist-phase1-service'], { stdio: 'pipe', timeout: 90000 });
+  writeFileSync('dist-phase1-service/tenant.json', JSON.stringify({
+    mode: 'cloud', supabaseUrl: new URL(api).origin, supabaseKey: anon, useBaselineMark: true,
+  }), { mode: 0o600 });
   server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--outDir', 'dist-phase1-service', '--host', '127.0.0.1', '--port', '4179', '--strictPort'], { stdio: 'ignore' });
   await eventually('isolated application started', () => fetch(app).then(response => response.ok, () => false));
   browser = await chromium.launch();
