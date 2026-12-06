@@ -12,6 +12,9 @@ import tempfile
 from bootstrap import APPLICATION, assert_ready, compose_command, ensure
 
 NO_DATA = re.compile(r"^\d+;.*\s(?:TABLE DATA|MATERIALIZED VIEW DATA|SEQUENCE SET|BLOB|BLOBS|LARGE OBJECT)(?:\s|$)", re.M)
+VENDOR_DEFAULT_ACL = re.compile(
+    r"^\d+;\s+\d+\s+\d+\s+DEFAULT ACL\s+(?:public|private)\s+.*\s+supabase_admin\s*$"
+)
 CREATE_BASE_SCHEMA = re.compile(r"^\d+;\s+\d+\s+\d+\s+SCHEMA\s+-\s+(?:public|private)\s+")
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -92,6 +95,14 @@ def transaction_body(content):
     return "\n".join(line for i, line in enumerate(lines) if i not in markers)
 
 
+def filtered_toc(toc):
+    ensure(not NO_DATA.search(toc), "schema archive contains data")
+    # Vendor-role defaults belong to the initialized destination, while all
+    # app object grants (and app-owner defaults) are retained from this archive.
+    return "\n".join(line for line in toc.splitlines()
+                     if not (CREATE_BASE_SCHEMA.match(line) or VENDOR_DEFAULT_ACL.match(line))) + "\n"
+
+
 def approved_baseline(manifest):
     receipt = json.loads(manifest.read_text())
     ensure(receipt["candidate"] == APPLICATION and receipt["scope"] == ["public", "private"] and
@@ -127,7 +138,8 @@ def reviewed_storage_policies():
 def install(target, plane, baseline, pg_restore):
     assert_ready(target)
     apply_command = compose_command(target) + [
-        "exec", "-T", "db", "psql", "-Xq", "-U", "postgres", "-d", "postgres",
+        "exec", "-T", "db", "psql", "-Xq", "-U", "supabase_admin" if plane == "tenant" else "postgres",
+        "-d", "postgres",
         "-1", "-v", "ON_ERROR_STOP=1", "-f", "-",
     ]
     with tempfile.TemporaryDirectory(prefix="pf-app-ddl-") as private:
@@ -141,10 +153,9 @@ def install(target, plane, baseline, pg_restore):
                 ensure(baseline, "reviewed app-only schema receipt required")
                 archive = approved_baseline(baseline)
                 toc = checked([pg_restore, "--list", str(archive)]).decode()
-                ensure(not NO_DATA.search(toc), "schema archive contains data")
                 listing = work / "restore.list"
-                listing.write_text("\n".join(line for line in toc.splitlines() if not CREATE_BASE_SCHEMA.match(line)) + "\n")
-                out.write(("\n\\echo PF_CLEAN_PHASE restore-app-structure\n" + BASE_ROLES).encode())
+                listing.write_text(filtered_toc(toc))
+                out.write(("\n\\echo PF_CLEAN_PHASE restore-app-structure\nSET LOCAL ROLE postgres;\n" + BASE_ROLES).encode())
                 # Render in a separate file. A child process writing to the buffered
                 # transaction descriptor can overtake the guard and schema creation.
                 render = work / "reviewed-app.sql"
@@ -154,11 +165,25 @@ def install(target, plane, baseline, pg_restore):
                 with render.open("rb") as rendered:
                     shutil.copyfileobj(rendered, out)
                 out.write(b"\n\\echo PF_CLEAN_PHASE app-authorization\n")
-                for path in ("platform/sql/clean-target.sql", "supabase/proposals/coaching_intelligence_phase1.sql",
-                             "supabase/proposals/coaching_intelligence_phase1_realtime.sql",
-                             "platform/sql/tenant-plane.sql"):
-                    out.write(transaction_body(application_sql(path)).encode() + b"\n")
-                out.write(("\n\\echo PF_CLEAN_PHASE storage-and-clean-assertions\n" + BUCKETS + reviewed_storage_policies() + ASSERT).encode())
+                clean = transaction_body(application_sql("platform/sql/clean-target.sql"))
+                auth_hook = ("CREATE TRIGGER on_auth_user_created AFTER INSERT ON auth.users"
+                             "\n  FOR EACH ROW EXECUTE FUNCTION private.on_auth_user_created();")
+                ensure(clean.count(auth_hook) == 1, "reviewed app Auth hook changed")
+                out.write(clean.replace(auth_hook, "RESET ROLE;\n" + auth_hook +
+                                     "\nSET LOCAL ROLE postgres;", 1).encode() + b"\n")
+                out.write(transaction_body(application_sql(
+                    "supabase/proposals/coaching_intelligence_phase1.sql")).encode() + b"\n")
+                realtime = transaction_body(application_sql(
+                    "supabase/proposals/coaching_intelligence_phase1_realtime.sql"))
+                start, stop = "GRANT USAGE ON SCHEMA realtime", "-- Signal each change"
+                ensure(realtime.count(start) == 1 and realtime.count(stop) == 1,
+                       "reviewed managed Realtime policy boundary changed")
+                realtime = realtime.replace(start, "RESET ROLE;\n" + start, 1)
+                realtime = realtime.replace(stop, "SET LOCAL ROLE postgres;\n" + stop, 1)
+                out.write(realtime.encode() + b"\n")
+                out.write(transaction_body(application_sql("platform/sql/tenant-plane.sql")).encode() + b"\n")
+                out.write(("\n\\echo PF_CLEAN_PHASE storage-and-clean-assertions\nRESET ROLE;\n" +
+                           BUCKETS + reviewed_storage_policies() + ASSERT).encode())
             out.write(b"\nNOTIFY pgrst, 'reload schema';\n")
         with sqlfile.open("rb") as source:
             checked(apply_command, input_file=source)
