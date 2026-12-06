@@ -37,10 +37,13 @@ def require(condition, reason):
         raise Blocked(reason)
 
 
-def private_run(args, timeout=60, data=None):
+def private_run(args, timeout=60, data=None, cwd=None, diagnostic=None):
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG") if k in os.environ}
     env.update(DOCKER_HOST="unix:///var/run/docker.sock", GIT_TERMINAL_PROMPT="0")
-    result = subprocess.run(args, input=data, capture_output=True, timeout=timeout, env=env)
+    result = subprocess.run(args, input=data, capture_output=True, timeout=timeout, cwd=cwd, env=env)
+    if result.returncode and diagnostic:
+        with diagnostic.open("ab") as out:
+            out.write(result.stderr[-65536:])
     require(result.returncode == 0, f"{Path(args[0]).name} exit {result.returncode} ({args[1]})")
     return result.stdout.decode()
 
@@ -151,11 +154,20 @@ class Release:
         self.complete("definitions")
         for plane, target, _ in paths:
             self.mark(plane + "-services", "running")
-            command = bootstrap.compose_command(target)
+            # Match the frozen passed invocation, including the project working directory.
+            command = ["docker", "compose", "-p", target.name, "-f", "docker-compose.yml",
+                       "-f", "compose.private.yml"]
+            diagnostic = self.base / (plane + "-compose.log")
             if plane + "-images" not in self.state:
-                private_run(command + ["pull", "--quiet", *SERVICES], 540)
+                private_run(command + ["pull", "--quiet", *SERVICES], 540, cwd=target, diagnostic=diagnostic)
                 self.complete(plane + "-images")
-            private_run(command + ["up", "--wait", "--wait-timeout", "210", "--quiet-pull", *SERVICES], 245)
+            try:
+                private_run(command + ["up", "--wait", "--wait-timeout", "210", "--quiet-pull", *SERVICES],
+                            245, cwd=target, diagnostic=diagnostic)
+            except (Blocked, subprocess.TimeoutExpired):
+                with diagnostic.open("a") as out:
+                    out.write(private_run(command + ["ps", "--all"], 15, cwd=target))
+                raise
         self.complete("projects")
 
     def rollback(self, bootstrap):

@@ -14,15 +14,16 @@ payload = repo / "platform" / "mac-release"
 sys.path.insert(0, str(repo / "platform" / "clean-install"))
 import bootstrap
 
-with tempfile.TemporaryDirectory(prefix="pf-release-ci-") as directory:
+with tempfile.TemporaryDirectory(prefix="pf-release-ci-", dir=os.environ.get("RUNNER_TEMP"),
+                                 ignore_cleanup_errors=True) as directory:
     state = Path(directory)
     release = Release(state, payload)
     app = release.checkout("app-source", REPO, APP, APP, APP_TREE)
     vendor = release.checkout("upstream", "https://github.com/supabase/supabase.git",
                              "refs/tags/self-hosted/v0.8.6", UPSTREAM)
     # The simulated loss happens after Docker accepts stack startup and before journal commit.
-    def interrupted(args, timeout=60, data=None):
-        output = private_run(args, timeout, data)
+    def interrupted(args, timeout=60, data=None, cwd=None, diagnostic=None):
+        output = private_run(args, timeout, data, cwd, diagnostic)
         if "up" in args and "pf-clean-control" in args:
             raise TimeoutError("simulated loss after first start")
         return output
@@ -63,5 +64,20 @@ with tempfile.TemporaryDirectory(prefix="pf-release-ci-") as directory:
         subprocess.run(["python3", str(payload / "pg-restore"), "--list", str(dump)], check=True,
                        stdout=subprocess.DEVNULL, timeout=95)
         print("PASS version-matched isolated PostgreSQL CLI dependency", flush=True)
+    except Exception:
+        for report in sorted(state.glob("*-compose.log")):
+            print(report.name, flush=True)
+            print(report.read_text(errors="replace")[-12000:], flush=True)
+        for _, target, _ in release.projects():
+            if release.ownership(target):
+                proc = subprocess.run(bootstrap.compose_command(target) + ["logs", "--no-color", "--tail", "12"],
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=35)
+                report = proc.stdout.decode(errors="replace")
+                for line in (target / ".env").read_text().splitlines():
+                    key, _, value = line.partition("=")
+                    if len(value) >= 8 and any(s in key for s in ("PASSWORD", "KEY", "SECRET", "TOKEN")):
+                        report = report.replace(value, "<disposable-credential>")
+                print(report[-12000:], flush=True)
+        raise
     finally:
         release.rollback(bootstrap)

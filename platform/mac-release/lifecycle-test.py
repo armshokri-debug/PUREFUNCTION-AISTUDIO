@@ -27,13 +27,13 @@ class LifecycleTest(unittest.TestCase):
         self.calls = []
     def tearDown(self):
         self.directory.cleanup()
-    def command(self, args, timeout=60, data=None):
+    def command(self, args, timeout=60, data=None, cwd=None, diagnostic=None):
         self.calls.append(args)
         return ""
     def test_interruption_after_pull_preserves_first_project_and_resumes(self):
-        def interrupted(args, timeout=60):
+        def interrupted(args, timeout=60, cwd=None, diagnostic=None):
             self.command(args)
-            if args[2] == "up" and args[1].endswith("tenant"):
+            if "up" in args and cwd.name.endswith("tenant"):
                 raise lifecycle.Blocked("test interruption")
             return ""
         first = lifecycle.Release(self.base, self.base)
@@ -45,7 +45,7 @@ class LifecycleTest(unittest.TestCase):
         with patch.object(lifecycle, "private_run", side_effect=self.command), patch.object(second,"ownership",return_value=True):
             second.prepare(self.boot, self.base, self.base)
         self.assertEqual(len(self.boot.renders), 2)
-        self.assertEqual([cmd[2] for cmd in self.calls], ["up", "up"])
+        self.assertEqual([cmd[8] for cmd in self.calls], ["up", "up"])
         self.assertIn("projects", json.loads(second.record.read_text()))
     def test_rollback_stops_only_owned_projects_and_preserves_receipts(self):
         release = lifecycle.Release(self.base, self.base)
