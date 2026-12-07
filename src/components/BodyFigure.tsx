@@ -3,7 +3,8 @@
  * Safe to redesign (e.g. in AI Studio) — read docs/BODY_FIGURE.md first:
  * keep the props, follow solve(view, pose) joints, keep the viewBox.
  */
-import React from 'react';
+import React, { useId } from 'react';
+import { AnatomyBackdrop, AnatomyLighting, HeadSurface, LimbSurface, TorsoSurface, type AnatomyModel, type SurfaceSegment } from './AnatomySurface';
 import { Joints, Pose, Pt, View, solve } from '../lib/bodyModel';
 import { LABEL_VIEWBOX_FRONT, LABEL_VIEWBOX_SIDE, PlacedLabel, layoutLabels } from '../lib/labelLayout';
 
@@ -34,10 +35,8 @@ export interface FigureArc {
   text?: string;
 }
 
-const OUTLINE = '#111827';
-const FILL = '#F3F4F6';
-const FAR_OUTLINE = '#6B7280';
-const FAR_FILL = '#E5E7EB';
+const OUTLINE = '#382c29';
+const FILL = '#b88e77';
 
 const f1 = (n: number) => n.toFixed(1);
 const P = (p: Pt) => `${f1(p[0])},${f1(p[1])}`;
@@ -307,26 +306,21 @@ function shinFootPath(
 ): string {
   const { len, pt } = limbFrame(a, b, outSide);
   if (view === 'side') {
-    const tPt: Pt = toePt ?? [b[0] + 34, b[1] + 6];
-    const heel: Pt = [b[0] - 13.5, b[1] + 12.5];
-    const soleArch: Pt = [b[0] + 8, tPt[1] + 7.5];
-    const toeTip: Pt = [tPt[0] + 10.5, tPt[1] + 6.0];
-    const toeTop: Pt = [tPt[0] + 9.0, tPt[1] - 1.5];
-    const instep: Pt = [b[0] + 12.0, b[1] - 2.0];
+    const toe = toePt ?? [b[0] + 34, b[1] + 6];
+    const heel: Pt = [b[0] - 8, b[1] + 10];
+    const toeTip: Pt = [toe[0] + 9, toe[1] + 4];
+    const toeTop: Pt = [toe[0] + 7, toe[1] - 3];
+    // Walk the posterior calf into the heel, and the dorsum into the anterior
+    // shin. The order stays the same when the sole rotates toward the shin.
     return [
-      `M ${P(pt(0, -13.0))}`,
-      // Rounded knee cap matching thigh
-      `C ${P(pt(-12.5, -10.0))} ${P(pt(-12.5, 10.0))} ${P(pt(0, 12.5))}`,
-      // Prominent posterior gastrocnemius calf bulge tapering to slender Achilles tendon
-      `C ${P(pt(len * 0.24, 20.5))} ${P(pt(len * 0.54, 16.2))} ${P(pt(len * 0.86, 8.2))}`,
-      // Sculpted heel & plantar sole
-      `C ${P([b[0] - 11.5, b[1] + 3.5])} ${P([heel[0] - 1.5, heel[1] - 2.5])} ${P(heel)}`,
-      `C ${P([b[0] - 3.0, heel[1] + 2.5])} ${P(soleArch)} ${P(toeTip)}`,
-      // Rounded toes & dorsum of foot up to anterior ankle
-      `C ${P([toeTip[0] + 4.0, toeTip[1] - 2.8])} ${P([toeTop[0] + 2.5, toeTop[1] - 1.2])} ${P(toeTop)}`,
-      `C ${P([b[0] + 24.0, b[1] - 1.5])} ${P(instep)} ${P(pt(len * 0.92, -7.4))}`,
-      // Anterior shin (tibia) line back up to patella
-      `C ${P(pt(len * 0.58, -9.6))} ${P(pt(len * 0.24, -12.2))} ${P(pt(0, -13.0))}`,
+      `M ${P(pt(0, 12.6))}`,
+      `C ${P(pt(-13, 9.5))} ${P(pt(-13, -10))} ${P(pt(0, -13.1))}`,
+      `C ${P(pt(len * .26, -20.1))} ${P(pt(len * .60, -14.2))} ${P(pt(len * .9, -7.3))}`,
+      `C ${P([b[0] - 6, b[1] + 1])} ${P([heel[0] - 3, heel[1] - 2])} ${P(heel)}`,
+      `C ${P([b[0] + 3, b[1] + 15])} ${P([toe[0] - 8, toe[1] + 5.5])} ${P(toeTip)}`,
+      `C ${P([toeTip[0] + 4, toeTip[1]])} ${P([toeTip[0] + 4, toeTop[1]])} ${P(toeTop)}`,
+      `C ${P([toe[0] - 12, toe[1] - 5])} ${P([b[0] + 13, b[1] - 3])} ${P(pt(len * .94, 6.7))}`,
+      `C ${P(pt(len * .58, 9.5))} ${P(pt(len * .24, 11.6))} ${P(pt(0, 12.6))}`,
       'Z'
     ].join(' ');
   }
@@ -440,13 +434,14 @@ function frontHeadNeckPath(j: Joints): string {
  * Shoulders ≈ 2.2–2.3 head-widths wide; chest/lat taper to natural waist at elbow level (y≈205);
  * hips/pelvis flare to real anatomical width (narrower than shoulders, wider than waist).
  */
-function frontTorsoPath(j: Joints, seated?: boolean): string {
+function frontTorsoPath(j: Joints, seated: boolean, model: AnatomyModel): string {
   const { neck, shL, shR, hipL, hipR } = j.p;
   const hipMidY = (hipL[1] + hipR[1]) / 2;
   const waistY = (shL[1] + hipL[1]) * 0.49; // ~205px (right at elbow level)
-  const waistL: Pt = [150 + 38.5, waistY];
-  const waistR: Pt = [150 - 38.5, waistY];
-  const hipOut = seated ? 28.0 : 22.0;
+  const waist = model === 'female' ? 34 : 38.5;
+  const waistL: Pt = [150 + waist, waistY];
+  const waistR: Pt = [150 - waist, waistY];
+  const hipOut = (seated ? 28.0 : 22.0) + (model === 'female' ? 2 : 0);
   const pelvisDrop = seated ? 22.0 : 19.0;
 
   return [
@@ -523,7 +518,7 @@ function sideHeadNeckPath(j: Joints): string {
  * Real front-to-back depth: chest in front, upper-back & scapula curve behind,
  * belly in front, lumbar lordosis curve behind, and full rounded glutes.
  */
-function sideTorsoPath(j: Joints): string {
+function sideTorsoPath(j: Joints, model: AnatomyModel): string {
   const { hip, neck, sh } = j.p;
   const dx = neck[0] - hip[0];
   const dy = neck[1] - hip[1];
@@ -538,6 +533,7 @@ function sideTorsoPath(j: Joints): string {
     hip[1] + uy * (len * upFrac) + fy * fwd
   ];
   const shFwd = Math.max(0, (sh[0] - neck[0]) * fx + (sh[1] - neck[1]) * fy);
+  const profile = model === 'female' ? 2 : 0;
 
   return [
     // Base of posterior neck / C7
@@ -545,7 +541,7 @@ function sideTorsoPath(j: Joints): string {
     // Suprasternal notch / anterior neck base
     `L ${P(tp(0.96, 12.5 + shFwd * 0.25))}`,
     // Prominent chest (pectoral) projection in front
-    `C ${P(tp(0.88, 31.5 + shFwd * 0.35))} ${P(tp(0.72, 35.5 + shFwd * 0.25))} ${P(tp(0.56, 28.5))}`,
+    `C ${P(tp(0.88, 31.5 + shFwd * 0.35))} ${P(tp(0.72, 35.5 + profile + shFwd * 0.25))} ${P(tp(0.56, 28.5))}`,
     // Upper waist & natural anterior belly / abdomen curve down to pelvis
     `C ${P(tp(0.44, 24.8))} ${P(tp(0.28, 27.2))} ${P(tp(0.12, 24.5))}`,
     `C ${P(tp(0.04, 22.5))} ${P(tp(-0.04, 18.5))} ${P(tp(-0.08, 12.0))}`,
@@ -560,7 +556,7 @@ function sideTorsoPath(j: Joints): string {
   ].join(' ');
 }
 
-function buildBodyPaths(j: Joints, view: View, pose?: Pose) {
+function buildBodyPaths(j: Joints, view: View, model: AnatomyModel, pose?: Pose) {
   if (view === 'front') {
     const { shL, elL, wrL, shR, elR, wrR, hipL, knL, anL, hipR, knR, anR } = j.p;
     const seated = !!pose?.seated;
@@ -588,10 +584,9 @@ function buildBodyPaths(j: Joints, view: View, pose?: Pose) {
     const thRPath = thighPath(hipR, knR, -1, 'front', seated, sagLegR);
     const shRPath = shinFootPath(knR, anR, -1, 'front', undefined, seated, sagLegR);
 
-    const mainPaths: string[] = [
-      frontHeadNeckPath(j),
-      frontTorsoPath(j, seated)
-    ];
+    const head = frontHeadNeckPath(j);
+    const torso = frontTorsoPath(j, seated, model);
+    const mainPaths = [head, torso];
     const nearArmPaths: string[] = [];
 
     if (seated) {
@@ -646,6 +641,13 @@ function buildBodyPaths(j: Joints, view: View, pose?: Pose) {
     }
 
     return {
+      head, torso,
+      segments: new Map<string, SurfaceSegment>([
+        [uaLPath, { a: shL, b: elLUse, part: 'upperArm' }], [faLPath, { a: elLUse, b: wrLUse, part: 'forearm' }],
+        [uaRPath, { a: shR, b: elRUse, part: 'upperArm' }], [faRPath, { a: elRUse, b: wrRUse, part: 'forearm' }],
+        [thLPath, { a: hipL, b: knL, part: 'thigh' }], [shLPath, { a: knL, b: anL, part: 'calf' }],
+        [thRPath, { a: hipR, b: knR, part: 'thigh' }], [shRPath, { a: knR, b: anR, part: 'calf' }],
+      ]),
       farPaths: [] as string[],
       mainPaths,
       nearArmPaths,
@@ -710,22 +712,22 @@ function buildBodyPaths(j: Joints, view: View, pose?: Pose) {
   const thNear = thighPath(hip, kn, 1, 'side');
   const shNear = shinFootPath(kn, an, 1, 'side', toe);
 
+  const head = sideHeadNeckPath(j);
+  const torso = sideTorsoPath(j, model);
+  const farThigh = thighPath(farHip, farKn, 1, 'side');
+  const farCalf = shinFootPath(farKn, farAn, 1, 'side', farToe);
+  const farUpper = upperArmPath(farSh, farEl, 1, 'side');
+  const farLower = forearmHandPath(farEl, farWr, 1, 'side');
   return {
-    farPaths: isShRot
-      ? [
-          thighPath(farHip, farKn, 1, 'side'),
-          shinFootPath(farKn, farAn, 1, 'side', farToe)
-        ]
-      : [
-          thighPath(farHip, farKn, 1, 'side'),
-          shinFootPath(farKn, farAn, 1, 'side', farToe),
-          upperArmPath(farSh, farEl, 1, 'side'),
-          forearmHandPath(farEl, farWr, 1, 'side')
-        ],
-    mainPaths:
-      isHipAbd || seated || isHipFlexSide || isSlrSide
-        ? [sideHeadNeckPath(j), sideTorsoPath(j)]
-        : [sideHeadNeckPath(j), sideTorsoPath(j), thNear, shNear],
+    head, torso,
+    segments: new Map<string, SurfaceSegment>([
+      [thNear, { a: hip, b: kn, part: 'thigh' }], [shNear, { a: kn, b: an, part: 'calf' }],
+      [uaNear, { a: sh, b: elNear, part: 'upperArm' }], [faNear, { a: elNear, b: wrNear, part: 'forearm' }],
+      [farThigh, { a: farHip, b: farKn, part: 'thigh' }], [farCalf, { a: farKn, b: farAn, part: 'calf' }],
+      [farUpper, { a: farSh, b: farEl, part: 'upperArm' }], [farLower, { a: farEl, b: farWr, part: 'forearm' }],
+    ]),
+    farPaths: isShRot ? [farThigh, farCalf] : [farThigh, farCalf, farUpper, farLower],
+    mainPaths: isHipAbd || seated || isHipFlexSide || isSlrSide ? [head, torso] : [head, torso, thNear, shNear],
     nearArmPaths:
       isHipAbd || seated || isHipFlexSide || isSlrSide
         ? [thNear, shNear, uaNear, faNear]
@@ -766,8 +768,49 @@ const SilhouetteLayer: React.FC<{
   );
 };
 
-/** Clean line-art body (one continuous outline). Animate by passing a new pose. */
-export const BodyFigure: React.FC<{
+function PaintedBody({ id, body, joints, view, model }: {
+  id: string;
+  body: ReturnType<typeof buildBodyPaths>;
+  joints: Joints;
+  view: View;
+  model: AnatomyModel;
+}) {
+  const layer = (paths: string[], name: string) => {
+    const layerId = `${id}-${name}`;
+    return (
+      <g>
+        <g fill="#4a332d" stroke="#755649" strokeWidth="1.3" strokeLinejoin="round">
+          {paths.map((path, i) => <path key={i} d={path} />)}
+        </g>
+        {paths.map((d, i) => {
+          const segment = body.segments.get(d);
+          const clip = `${layerId}-clip-${i}`;
+          return (
+            <g key={i} data-body-contour={segment?.part || (d === body.head ? 'head' : 'torso')}>
+              <path d={d} fill={`url(#${id}-skin)`} />
+              {segment ? <LimbSurface id={`${id}-limb-${name}-${i}`} d={d} segment={segment} model={model} /> : <>
+                <clipPath id={clip}><path d={d} /></clipPath>
+                <g clipPath={d === body.torso ? `url(#${clip})` : undefined}>
+                  {d === body.head
+                    ? <HeadSurface id={id} joints={joints} view={view} model={model} />
+                    : <TorsoSurface id={id} joints={joints} view={view} model={model} />}
+                </g>
+              </>}
+            </g>
+          );
+        })}
+      </g>
+    );
+  };
+  return <g aria-hidden="true">
+    <g opacity=".79">{layer(body.farPaths, 'far')}</g>
+    {layer(body.mainPaths, 'main')}
+    {layer(body.nearArmPaths, 'near')}
+  </g>;
+}
+
+/** Articulated anatomical illustration. The pose and its overlays share one solver. */
+type BodyFigureProps = {
   view: View;
   pose?: Pose;
   ghost?: Pose;
@@ -781,7 +824,10 @@ export const BodyFigure: React.FC<{
   plumb?: boolean;
   className?: string;
   title?: string;
-}> = ({
+  model?: AnatomyModel;
+};
+
+export const BodyFigure = React.memo(function BodyFigure({
   view,
   pose,
   ghost,
@@ -794,13 +840,19 @@ export const BodyFigure: React.FC<{
   labels,
   plumb,
   className,
-  title
-}) => {
+  title,
+  model = 'male'
+}: BodyFigureProps) {
+  const id = 'anatomy-' + useId();
   const j = solve(view, pose);
   const g = ghost ? solve(view, ghost) : null;
 
-  const body = buildBodyPaths(j, view, pose);
-  const ghostBody = g ? buildBodyPaths(g, view, ghost) : null;
+  const body = buildBodyPaths(j, view, model, pose);
+  const ghostBody = g ? buildBodyPaths(g, view, model, ghost) : null;
+  const stanceAnkle = view === 'side'
+    ? [...body.segments.values()].reduce<Pt>((anchor, limb) =>
+      limb.part === 'calf' && limb.b[1] >= anchor[1] ? limb.b : anchor, j.p.an)
+    : undefined;
   const ghostPaths = ghostBody
     ? (ghostKeys ?? Object.keys(ghostBody.limbByKey)).flatMap((k) => ghostBody.limbByKey[k] ?? [])
     : [];
@@ -887,6 +939,11 @@ export const BodyFigure: React.FC<{
       onClick={l.onClick}
       className={l.onClick ? 'cursor-pointer' : undefined}
       role={l.onClick ? 'button' : undefined}
+      aria-label={l.onClick ? l.text : undefined}
+      tabIndex={l.onClick ? 0 : undefined}
+      onKeyDown={l.onClick ? (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); l.onClick?.(); }
+      } : undefined}
     >
       <line x1={l.jointX} y1={l.jointY} x2={l.lineX} y2={l.lineY} stroke={l.color} strokeWidth={1.5} />
       <circle cx={l.jointX} cy={l.jointY} r={3} fill={l.color} />
@@ -908,20 +965,17 @@ export const BodyFigure: React.FC<{
     ? view === 'side'
       ? LABEL_VIEWBOX_SIDE
       : LABEL_VIEWBOX_FRONT
-    : '-10 -70 320 620';
+    : view === 'front' ? '-80 -60 460 635' : '-110 -65 610 640';
 
   return (
-    <svg viewBox={svgViewBox} className={className} role="img" aria-label={title ?? 'Body model'}>
-      <defs>
-        <radialGradient id="pf-floor" cx="50%" cy="50%" r="50%">
-          <stop offset="0" stopColor="#111827" stopOpacity="0.12" />
-          <stop offset="1" stopColor="#111827" stopOpacity="0" />
-        </radialGradient>
-      </defs>
+    <svg viewBox={svgViewBox} className={className} role={onDotClick ? 'group' : 'img'}
+      aria-label={title ?? 'Body model'} data-anatomy-model={model} data-anatomy-view={view}>
+      <AnatomyLighting id={id} />
+      <AnatomyBackdrop id={id} center={stanceAnkle ? stanceAnkle[0] + 8 : undefined} floor={stanceAnkle ? stanceAnkle[1] + 18 : 548} />
       {pose?.seated || (view === 'side' && pose?.hipFlex != null && (pose?.kneeFlex ?? 0) > 0) ? (
         view === 'front' ? (
           <g aria-label="Examination stool">
-            <ellipse cx={150} cy={488} rx={82} ry={8} fill="url(#pf-floor)" />
+            <ellipse cx={150} cy={488} rx={82} ry={8} fill={`url(#${id}-floor)`} />
             {/* Stool legs & footrest in the same clean outline/fill style */}
             <line x1={102} y1={330} x2={90} y2={484} stroke={OUTLINE} strokeWidth={3.2} strokeLinecap="round" />
             <line x1={198} y1={330} x2={210} y2={484} stroke={OUTLINE} strokeWidth={3.2} strokeLinecap="round" />
@@ -941,7 +995,7 @@ export const BodyFigure: React.FC<{
           </g>
         ) : (
           <g aria-label="Examination stool">
-            <ellipse cx={155} cy={488} rx={82} ry={8} fill="url(#pf-floor)" />
+            <ellipse cx={155} cy={488} rx={82} ry={8} fill={`url(#${id}-floor)`} />
             <line x1={116} y1={334} x2={106} y2={484} stroke={OUTLINE} strokeWidth={3.2} strokeLinecap="round" />
             <line x1={184} y1={334} x2={194} y2={484} stroke={OUTLINE} strokeWidth={3.2} strokeLinecap="round" />
             <line x1={150} y1={334} x2={150} y2={486} stroke={OUTLINE} strokeWidth={2.8} strokeLinecap="round" />
@@ -959,7 +1013,7 @@ export const BodyFigure: React.FC<{
           </g>
         )
       ) : (
-        <ellipse cx={150} cy={548} rx={78} ry={8} fill="url(#pf-floor)" />
+        null
       )}
       {plumb && (
         <line
@@ -972,19 +1026,12 @@ export const BodyFigure: React.FC<{
         />
       )}
       {ghostPaths.length > 0 && (
-        <g opacity={0.28}>
+        <g opacity={0.35} data-reference-limb="">
           <SilhouetteLayer paths={ghostPaths} outline="#64748B" fill="#CBD5E1" outlineWidth={2.6} />
         </g>
       )}
 
-      {/* Far-side limbs (side view) */}
-      <SilhouetteLayer paths={body.farPaths} outline={FAR_OUTLINE} fill={FAR_FILL} outlineWidth={3.0} />
-
-      {/* Main anatomical silhouette: one continuous #111827 (~1.8px) outline & #F3F4F6 fill */}
-      <SilhouetteLayer paths={body.mainPaths} outline={OUTLINE} fill={FILL} outlineWidth={3.6} />
-
-      {/* Near arm in side view (or seated/foreshortened limbs in front view) */}
-      <SilhouetteLayer paths={body.nearArmPaths} outline={OUTLINE} fill={FILL} outlineWidth={3.6} />
+      <PaintedBody id={id} body={body} joints={j} view={view} model={model} />
 
       {/* 90/90 shoulder rotation foreshortened upper-arm cue & horizontal 0° reference line */}
       {view === 'side' && pose?.shRot != null && (
@@ -1014,7 +1061,7 @@ export const BodyFigure: React.FC<{
       )}
 
       {/* Dashed segment separation lines on chest/shoulders and hips (matching InBodySegmentSilhouette) */}
-      <g stroke="#6B7280" strokeWidth={1.3} fill="none" strokeDasharray="3.5 3.5" strokeLinecap="round">
+      <g stroke="#e1c4ad" strokeOpacity=".31" strokeWidth={1.3} fill="none" strokeDasharray="3.5 3.5" strokeLinecap="round">
         {view === 'front' ? (
           <>
             {/* Left & Right Shoulder segment lines */}
@@ -1110,11 +1157,11 @@ export const BodyFigure: React.FC<{
                 x={mid[0]}
                 y={mid[1]}
                 dy={4}
-                fontSize={14}
+                fontSize={19}
                 fontWeight={800}
                 textAnchor="middle"
                 fill={a.color}
-                stroke="#fff"
+                stroke="#151820"
                 strokeWidth={3}
                 paintOrder="stroke"
               >
@@ -1134,15 +1181,23 @@ export const BodyFigure: React.FC<{
             return (
               <g
                 key={k}
+                data-solved-joint={k}
+                role={clickable ? 'button' : undefined}
+                tabIndex={clickable ? 0 : undefined}
+                aria-label={clickable ? `Inspect joint ${k}` : undefined}
+                onKeyDown={clickable ? (e) => {
+                  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onDotClick?.(k); }
+                } : undefined}
                 onClick={clickable ? () => onDotClick?.(k) : undefined}
                 className={clickable ? 'cursor-pointer' : undefined}
               >
-                {c && <circle cx={p[0]} cy={p[1]} r={11} fill={c} opacity={0.18} />}
-                <circle cx={p[0]} cy={p[1]} r={c ? 5.5 : 3.6} fill={c ?? '#fff'} stroke="#111827" strokeWidth={1.3} />
+                {clickable && <circle cx={p[0]} cy={p[1]} r={14} fill="transparent" />}
+                {c && <circle cx={p[0]} cy={p[1]} r={9} fill={c} fillOpacity={0.28} stroke={c} strokeWidth={1.4} />}
+                <circle cx={p[0]} cy={p[1]} r={c ? 4.3 : 2.4} fill={c ? '#fff2d6' : '#f0d7b6'} stroke={c ?? '#372d25'} strokeWidth={1.3} />
               </g>
             );
           })}
       {placedLabels.map(tag)}
     </svg>
   );
-};
+});

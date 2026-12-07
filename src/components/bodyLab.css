@@ -1,0 +1,84 @@
+.pf-body-lab {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+  margin-bottom: 24px;
+  container-type: inline-size;
+}
+.pf-body-panel {
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  gap: 12px;
+  min-width: 0;
+  padding: clamp(8px, 1.4vw, 16px);
+  border: 1px solid #e4e6ed;
+  border-radius: 20px;
+  background: linear-gradient(155deg, #fff, #f8f9fc);
+  box-shadow: 0 7px 22px #1927480c, 0 2px 6px #1927480b;
+}
+.pf-body-header { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+.pf-movement-options button { white-space: normal; text-align: left; }
+.pf-model-switch { margin-top: auto; display: flex; flex-wrap: wrap; gap: 4px; }
+.pf-model-switch button { background: #edf0f5; color: #333946; border: 1px solid #e3e5ec; }
+.pf-model-switch button[aria-pressed=true] { background: #171b24; color: #ffda66; border-color: #171b24; }
+.pf-anatomy-stage {
+  position: relative;
+  min-width: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  isolation: isolate;
+  border: 1px solid #313741;
+  background: radial-gradient(ellipse at 29% -12%, #d7dbe1 -8%, #83888e 12%, #3c4249 29%, transparent 58%),
+              radial-gradient(ellipse at 62% 83%, #333841, #171b22 70%, #11141a);
+}
+.pf-anatomy-viewport { height: clamp(365px, 42vw, 530px); padding: 48px 0 4px; }
+.pf-anatomy-stage .pf-active-view { border-color: #ffce37; box-shadow: 0 0 0 1px #ffce3770; }
+.pf-body-lab :is(button, input, [tabindex]):focus-visible { outline: 2px solid #ca8b00; outline-offset: 3px; }
+.pf-posture-list { display: grid; align-content: start; gap: 6px; }
+.pf-posture-finding {
+  display: grid;
+  grid-template-columns: 39px minmax(0, 1fr);
+  align-items: start;
+  gap: 9px;
+  padding: 8px;
+  border: 1px solid #e3e6ee;
+  border-radius: 12px;
+  background: linear-gradient(145deg, #fff, #f5f6fa);
+  box-shadow: 0 2px 3px #1c253610;
+}
+.pf-posture-detail { border-left: 2px solid #ffd449; padding-left: 9px; }
+.pf-posture-detail > div { flex-wrap: wrap; gap: 4px 8px; }
+.pf-anatomy-icon {
+  display: grid;
+  place-items: center;
+  width: 39px;
+  height: 39px;
+  border-radius: 10px;
+  color: #ffd34a;
+  background: radial-gradient(ellipse at 0% 0%, #55555a, #252830 45%, #131720);
+  border: 1px solid #282d34;
+}
+.pf-motion-timeline {
+  border-radius: 12px;
+  background: linear-gradient(#f7f8fb, #ebedf3);
+  border: 1px solid #e2e5ed;
+  padding: 5px 12px 10px;
+}
+.pf-motion-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  color: white;
+  background: radial-gradient(ellipse at 100% 140%, #8a641c, transparent 56%), linear-gradient(130deg, #35363c, #171a20 60%);
+}
+@media (min-width: 1024px) {
+  .pf-body-lab-wide { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
+  .pf-body-lab-wide .pf-body-panel { grid-row: span 3; grid-template-rows: subgrid; }
+}
+@container (max-width: 340px) {
+  .pf-anatomy-stage button { padding-inline: 8px; }
+}

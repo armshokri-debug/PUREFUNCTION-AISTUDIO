@@ -67,3 +67,11 @@ Template editor source is in main from cd78c8745679db1fb74e7150b9351f6d7a2f00cb;
 ## Status — reliability and error monitoring, 2026-12-05
 
 Strict mode cannot be switched off silently: `node scripts/check-strict.cjs` runs in `validate.yml` and `deploy.yml` before lint, and its nine synthetic self-test cases prove the guard fails on a missing, disabled or string `strict` and on a turned-off null/`any` flag. Failure monitoring is centralized in `src/lib/monitoring.ts` and records allowlisted machine values only (release, build, role, category, code, class, count, times, online); unknown codes, releases, messages, names, notes, workout values, tokens and passwords are dropped, not stored. See [the record](docs/ERROR_MONITORING_2026-12-05.md). Delivery is bounded on every path (one attempt per second, 20 per minute, one request in flight, 8-second timeout, deltas that sum to the session total, separate attempted/delivered/failed/dropped counters) and a receiver that fails three times is paused instead of retried; a role, build or signed-in account change, including a same-role switch, ends the session and makes older responses stale. The prepared receiver lives in `server/monitor/` with [deployment requirements](docs/MONITORING_RECEIVER_DEPLOYMENT.md); it is **not deployed**. Nothing is sent anywhere by default: delivery needs an owner-approved https endpoint in `VITE_ERROR_ENDPOINT`, and monitoring never throws into a save, a sign-in or a render. No production, Supabase, Contabo or deployment change, and no paid service, was made.
+
+## Status — anatomy review, 2026-12-07
+
+Use the approved three reference images for this review branch. Its authored
+front and side SVG surfaces attach to the same projected joints. Protect the
+engine and the data boundaries above. See `docs/BODY_FIGURE.md` for the
+Chromium and WebKit verification command. A physical Safari review is separate
+from the Playwright runs.
