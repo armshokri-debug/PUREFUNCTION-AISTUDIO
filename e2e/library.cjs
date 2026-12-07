@@ -68,10 +68,10 @@ const ok = (c, m) => {
     const search = p.getByRole('searchbox', { name: 'Search exercises' });
     await search.fill('hip airplane');
     await p.waitForTimeout(200);
-    ok(await p.locator('.pf-group-cover[data-muscle-group="Hips & Adductors"] svg').count()>0, 'muscle group vector cover shown');
+    ok(await p.locator('.pf-group-cover[data-muscle-group="Hips & Adductors"] img.pf-group-reference-art').count()>0, 'muscle group reference cover shown');
     await search.fill('calf raise');
     await p.waitForTimeout(200);
-    ok(await p.locator('.pf-group-cover[data-muscle-group="Calves"] svg').count()>0, 'distinct calves vector cover shown');
+    ok(await p.locator('.pf-group-cover[data-muscle-group="Calves"] img.pf-group-reference-art').count()>0, 'distinct calves reference cover shown');
     await search.fill('db bench');
     await p.waitForTimeout(200);
     const r1 = await names(p);

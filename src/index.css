@@ -477,6 +477,7 @@
  .pf-library-redesign .pf-exercise-card {padding:5px 5px 9px;gap:6px;}
  .pf-library-redesign .pf-exercise-media > div {aspect-ratio:2.55/1;}
  .pf-library-redesign .pf-exercise-media video,.pf-library-redesign .pf-exercise-media img {object-fit:cover;object-position:center;}
+ .pf-library-redesign .pf-exercise-media img.pf-group-reference-art {object-position:center top;}
  .pf-program-create {padding:13px 18px;gap:9px;}
  .pf-program-redesign .pf-template-gallery {background:#fff;border-color:#e6e8ed;border-radius:18px;}
  .pf-template-card img {object-position:center 48%;}

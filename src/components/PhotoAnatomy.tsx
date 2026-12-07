@@ -1,5 +1,5 @@
 import React, { useId } from 'react';
-import { ClinicalFace } from './ClinicalFace';
+import { PhotoJointMesh } from './PhotoJointMesh';
 import { type Joints, type Pose, type Pt, type View } from '../lib/bodyModel';
 import { type AnatomyModel } from './AnatomySurface';
 import calibration from '../assets/anatomy/photo/calibration.json';
@@ -90,9 +90,7 @@ function layers(view: View, j: Joints, pose: Pose): Layer[] {
     { key: 'shF', plate: 'sh', a: farKnee, b: farAnkle, part: 'calf', far: true },
     { key: 'footF', plate: 'foot', a: farAnkle, b: at(farToe, 0, 9), part: 'foot', far: true, rigid: 'standingFoot' },
     torso,
-    ...limbs.filter(limb => limb.key === 'th' || limb.key === 'sh').map(limb => ({
-      ...limb, plate: raised ? (limb.key === 'th' ? 'raisedTh' : 'raisedSh') : limb.plate,
-    })),
+    ...limbs.filter(limb => limb.key === 'th' || limb.key === 'sh'),
     { key: 'foot', plate: 'foot', a: nearFoot.a, b: footEnd, part: 'foot', rigid: raised ? 'raisedFoot' : 'standingFoot' },
     ...limbs.filter(limb => limb.key === 'ua' || limb.key === 'fa'),
     head,
@@ -128,9 +126,22 @@ export function PhotoAnatomy({ model, view, joints, pose = {}, only }: {
   const key = `${model}-${view}` as const;
   const atlas = calibration[key];
   const photos: Record<string, Plate> = atlas.pieces;
-  const draw = layers(view, joints, pose).filter(layer => !only || only.includes(layer.key)
+  const chain = layers(view, joints, pose);
+  const draw = chain.filter(layer => !only || only.includes(layer.key)
     || (layer.part === 'foot' && only.includes(layer.key.replace('foot', 'sh'))));
-  const scale = view === 'front' ? 1.02 : 1.20;
+  const scale = 1;
+  const connected = (layer: Layer, atStart: boolean) => {
+    const [start, end] = atStart ? [layer.a, 'b'] as const : [layer.b, 'a'] as const;
+    return chain.find(other => other.key !== layer.key && other.part !== 'torso' && other.part !== 'head'
+      && Math.hypot(start[0] - other[end][0], start[1] - other[end][1]) < 0.0001);
+  };
+  const bend = (layer: Layer, other?: Layer) => {
+    if (!other) return 0;
+    const [ax, ay] = [layer.b[0] - layer.a[0], layer.b[1] - layer.a[1]];
+    const [bx, by] = [other.b[0] - other.a[0], other.b[1] - other.a[1]];
+    const lengths = Math.hypot(ax, ay) * Math.hypot(bx, by);
+    return lengths > 1e-4 ? .35 * (ax * by - ay * bx) / lengths : 0;
+  };
   return <g aria-hidden="true" data-photo-anatomy={key}>
     {draw.map(layer => {
       const photo = photos[layer.plate];
@@ -138,24 +149,26 @@ export function PhotoAnatomy({ model, view, joints, pose = {}, only }: {
       const source = layer.rigid === 'profile' ? { ...photo, b: [photo.a[0], photo.b[1]] }
         : layer.rigid === 'raisedFoot' ? { ...photo, b: [photo.b[0], photo.a[1] + 8] } : photo;
       const transform = photographTransform(source, layer.a, layer.b, scale, Boolean(layer.rigid));
-      const blend = layer.part === 'thigh' ? 8
-        : ['forearm', 'calf', 'foot'].includes(layer.part) ? 5 : 0;
+      const blend = layer.part === 'thigh' ? 13
+        : ['forearm', 'calf', 'foot'].includes(layer.part) ? 9 : 0;
       const seam = `${id}-${layer.key}-join`;
       const [ax, ay] = photo.a;
       const dx = photo.b[0] - ax;
       const dy = photo.b[1] - ay;
       const span = Math.hypot(dx, dy);
+      const entry = bend(layer, connected(layer, true));
+      const exit = bend(layer, connected(layer, false));
       const photoImage = <image href={sources[key]} x={-x} y={-y} width={atlas.size[0]} height={atlas.size[1]} />;
+      const skin = !layer.rigid && layer.part !== 'torso' && Math.abs(entry) + Math.abs(exit) > .05
+        ? <PhotoJointMesh id={`${seam}-mesh`} a={[ax, ay]} b={[photo.b[0], photo.b[1]]}
+            width={width} height={height} entry={entry} exit={exit}>{photoImage}</PhotoJointMesh>
+        : photoImage;
       return <g key={layer.key} transform={`matrix(${transform.join(' ')})`}
         data-photo-layer={layer.key} data-rigid={layer.rigid} data-source-anchor={source.a.join(',')} data-source-end={source.b.join(',')}
         data-surface-part={layer.part} data-attach={layer.a.join(',')} data-end={layer.b.join(',')}
         style={layer.far ? { filter: 'brightness(.65)' } : undefined}>
         <svg width={width} height={height} overflow="hidden" focusable="false">
-          {layer.part === 'head'
-            ? <ClinicalFace id={`${id}-face`} model={model} view={view} width={width} height={height}>
-                {photoImage}
-              </ClinicalFace>
-            : blend > 0
+          {blend > 0
               ? <g>
                   <defs>
                     <linearGradient id={`${seam}-fade`} gradientUnits="userSpaceOnUse"
@@ -167,9 +180,9 @@ export function PhotoAnatomy({ model, view, joints, pose = {}, only }: {
                       <rect width={width} height={height} fill={`url(#${seam}-fade)`} />
                     </mask>
                   </defs>
-                  <g mask={`url(#${seam})`}>{photoImage}</g>
+                  <g mask={`url(#${seam})`}>{skin}</g>
                 </g>
-              : photoImage}
+              : skin}
         </svg>
       </g>;
     })}

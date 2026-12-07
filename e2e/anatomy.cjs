@@ -124,44 +124,47 @@ async function run(browser, options, mode, base) {
     await motion.getByRole('button', { name: 'Play', exact: true }).click();
     await page.waitForFunction(() => Number(document.querySelector('[aria-label="Scrub movement"]').value) < .99,
       undefined, {timeout: 5500});
-    for (const move of [
-      'Shoulder internal rotation', 'Shoulder external rotation', 'Shoulder abduction',
-      'Shoulder flexion', 'Hip abduction', 'Hip flexion', 'Straight leg raise',
-      'Hip internal rotation', 'Hip external rotation', 'Ankle dorsiflexion',
-    ]) {
-      await motion.getByRole('button', { name: move, exact: true }).click();
-      for (const view of ['Front', 'Side']) {
-        await motion.getByRole('button', { name: view, exact: true }).click();
-        await motion.getByRole('button', { name: 'Show end of range' }).click();
-        const issues = await photos.evaluate(plate => {
-          const root = plate.ownerSVGElement;
-          const box = root.viewBox.baseVal;
-          const layers = [...plate.querySelectorAll('[data-photo-layer]')];
-          const points = (layer, attr) => layer.getAttribute(attr).split(',').map(Number);
-          const invalid = layers.filter(layer => {
-            const matrix = layer.transform.baseVal.getItem(0).matrix;
-            const source = points(layer, 'data-source-anchor');
-            const pivot = points(layer, 'data-attach');
-            const end = points(layer, 'data-end');
-            const actual = new DOMPoint(...source).matrixTransform(matrix);
-            const tip = new DOMPoint(...points(layer, 'data-source-end')).matrixTransform(matrix);
-            const rigid = layer.hasAttribute('data-rigid');
-            const endError = !rigid && Math.hypot(tip.x - end[0], tip.y - end[1]) > 0.2;
-            const faceError = layer.dataset.photoLayer === 'head' &&
-              (Math.abs(matrix.a * matrix.c + matrix.b * matrix.d) > 1e-5 ||
-               Math.abs(Math.hypot(matrix.a, matrix.b) - Math.hypot(matrix.c, matrix.d)) > 1e-5);
-            const crop = layer.querySelector('svg');
-            const w = crop.width.baseVal.value, h = crop.height.baseVal.value;
-            const cropClipped = [[0, 0], [w, 0], [0, h], [w, h]].some(point => {
-              const { x, y } = new DOMPoint(...point).matrixTransform(matrix);
-              return x < box.x || y < box.y || x > box.x + box.width || y > box.y + box.height;
+    for (const model of ['Male', 'Female']) {
+      await posture.getByRole('button', { name: model, exact: true }).click();
+      for (const move of [
+        'Shoulder internal rotation', 'Shoulder external rotation', 'Shoulder abduction',
+        'Shoulder flexion', 'Hip abduction', 'Hip flexion', 'Straight leg raise',
+        'Hip internal rotation', 'Hip external rotation', 'Ankle dorsiflexion',
+      ]) {
+        await motion.getByRole('button', { name: move, exact: true }).click();
+        for (const view of ['Front', 'Side']) {
+          await motion.getByRole('button', { name: view, exact: true }).click();
+          await motion.getByRole('button', { name: 'Show end of range' }).click();
+          const issues = await photos.evaluate(plate => {
+            const root = plate.ownerSVGElement;
+            const box = root.viewBox.baseVal;
+            const layers = [...plate.querySelectorAll('[data-photo-layer]')];
+            const points = (layer, attr) => layer.getAttribute(attr).split(',').map(Number);
+            const invalid = layers.filter(layer => {
+              const matrix = layer.transform.baseVal.getItem(0).matrix;
+              const source = points(layer, 'data-source-anchor');
+              const pivot = points(layer, 'data-attach');
+              const end = points(layer, 'data-end');
+              const actual = new DOMPoint(...source).matrixTransform(matrix);
+              const tip = new DOMPoint(...points(layer, 'data-source-end')).matrixTransform(matrix);
+              const rigid = layer.hasAttribute('data-rigid');
+              const endError = !rigid && Math.hypot(tip.x - end[0], tip.y - end[1]) > 0.2;
+              const faceError = layer.dataset.photoLayer === 'head' &&
+                (Math.abs(matrix.a * matrix.c + matrix.b * matrix.d) > 1e-5 ||
+                 Math.abs(Math.hypot(matrix.a, matrix.b) - Math.hypot(matrix.c, matrix.d)) > 1e-5);
+              const crop = layer.querySelector('svg');
+              const w = crop.width.baseVal.value, h = crop.height.baseVal.value;
+              const cropClipped = [[0, 0], [w, 0], [0, h], [w, h]].some(point => {
+                const { x, y } = new DOMPoint(...point).matrixTransform(matrix);
+                return x < box.x || y < box.y || x > box.x + box.width || y > box.y + box.height;
+              });
+              return Math.hypot(actual.x - pivot[0], actual.y - pivot[1]) > 1e-3 || endError || faceError || cropClipped;
             });
-            return Math.hypot(actual.x - pivot[0], actual.y - pivot[1]) > 1e-3 || endError || faceError || cropClipped;
+            return { count: layers.length, invalid: invalid.map(layer => layer.dataset.photoLayer) };
           });
-          return { count: layers.length, invalid: invalid.map(layer => layer.dataset.photoLayer) };
-        });
-        assert.ok(issues.count >= 12, `${move} ${view} must show articulated photo layers`);
-        assert.deepEqual(issues.invalid, [], `${move} ${view} must pivot at its solver anchors`);
+          assert.ok(issues.count >= 12, `${move} ${view} must show articulated photo layers`);
+          assert.deepEqual(issues.invalid, [], `${move} ${view} must pivot at its solver anchors`);
+        }
       }
     }
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
