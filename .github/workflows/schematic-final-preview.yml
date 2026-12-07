@@ -12,9 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: schematic-v1615cf9f11f02a99481408640c19ad0893
           persist-credentials: false
-      - run: test "$(git rev-parse HEAD)" = "schematic-v1615cf9f11f02a99481408640c19ad0893"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -27,7 +25,7 @@ jobs:
           VITE_ERROR_ENDPOINT: ''
         run: |
           test -z "$(git ls-files '.env' '.env.local' '.env.production' '.env.production.local')"
-          GITHUB_SHA=schematic-v1615cf9f11f02a99481408640c19ad0893 npm run build
+          npm run build
           test -s dist/index.html
       - run: npm run lint
       - run: npm test
@@ -65,7 +63,7 @@ jobs:
           EOF
           chmod 755 PF-Anatomy-Preview/Start-Pure-Function.command
           bash -n PF-Anatomy-Preview/Start-Pure-Function.command
-          printf '%s\n' 'Exact source: schematic-v1615cf9f11f02a99481408640c19ad0893' 'Synthetic data only. No deployment. Open Start-Pure-Function.command; requires Python 3.' > PF-Anatomy-Preview/README.txt
+          printf '%s\n' "Exact source: $(git rev-parse HEAD)" 'Synthetic data only. No deployment. Open Start-Pure-Function.command; requires Python 3.' > PF-Anatomy-Preview/README.txt
           zip -qr PF-Anatomy-Preview-schematic-v1.zip PF-Anatomy-Preview
           unzip -tq PF-Anatomy-Preview-schematic-v1.zip
       - uses: actions/upload-artifact@v4
