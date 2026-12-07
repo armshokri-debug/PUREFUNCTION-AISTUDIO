@@ -1,0 +1,3 @@
+# Schematic visual acceptance candidate
+
+Isolated preview derived from e49ff63615cf9f11f02a99481408640c19ad0893. Restores the solver-driven path renderer from ce9b53e98abcf34b77cc5d75072840bb2ddd8d7c instead of the rejected segmented photographs. Neutral satin titanium, featureless clinical head, quieter surface shading and fixed background guides. Library images and assessment engine remain from the exact base commit. No production deployment. Existing numerical tests retained; additional schematic boundary and browser captures for both models. Visual acceptance is mandatory and is not implied by automated tests.
