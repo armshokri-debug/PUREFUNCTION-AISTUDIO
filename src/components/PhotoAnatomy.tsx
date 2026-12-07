@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useId } from 'react';
+import { ClinicalFace } from './ClinicalFace';
 import { type Joints, type Pose, type Pt, type View } from '../lib/bodyModel';
 import { type AnatomyModel } from './AnatomySurface';
 import calibration from '../assets/anatomy/photo/calibration.json';
@@ -123,6 +124,7 @@ export function PhotoAnatomy({ model, view, joints, pose = {}, only }: {
   pose?: Pose;
   only?: string[];
 }) {
+  const id = useId();
   const key = `${model}-${view}` as const;
   const atlas = calibration[key];
   const photos: Record<string, Plate> = atlas.pieces;
@@ -136,12 +138,38 @@ export function PhotoAnatomy({ model, view, joints, pose = {}, only }: {
       const source = layer.rigid === 'profile' ? { ...photo, b: [photo.a[0], photo.b[1]] }
         : layer.rigid === 'raisedFoot' ? { ...photo, b: [photo.b[0], photo.a[1] + 8] } : photo;
       const transform = photographTransform(source, layer.a, layer.b, scale, Boolean(layer.rigid));
+      const blend = layer.part === 'thigh' ? 8
+        : ['forearm', 'calf', 'foot'].includes(layer.part) ? 5 : 0;
+      const seam = `${id}-${layer.key}-join`;
+      const [ax, ay] = photo.a;
+      const dx = photo.b[0] - ax;
+      const dy = photo.b[1] - ay;
+      const span = Math.hypot(dx, dy);
+      const photoImage = <image href={sources[key]} x={-x} y={-y} width={atlas.size[0]} height={atlas.size[1]} />;
       return <g key={layer.key} transform={`matrix(${transform.join(' ')})`}
         data-photo-layer={layer.key} data-rigid={layer.rigid} data-source-anchor={source.a.join(',')} data-source-end={source.b.join(',')}
         data-surface-part={layer.part} data-attach={layer.a.join(',')} data-end={layer.b.join(',')}
         style={layer.far ? { filter: 'brightness(.65)' } : undefined}>
         <svg width={width} height={height} overflow="hidden" focusable="false">
-          <image href={sources[key]} x={-x} y={-y} width={atlas.size[0]} height={atlas.size[1]} />
+          {layer.part === 'head'
+            ? <ClinicalFace id={`${id}-face`} model={model} view={view} width={width} height={height}>
+                {photoImage}
+              </ClinicalFace>
+            : blend > 0
+              ? <g>
+                  <defs>
+                    <linearGradient id={`${seam}-fade`} gradientUnits="userSpaceOnUse"
+                      x1={ax - blend * dx / span} y1={ay - blend * dy / span} x2={ax} y2={ay}>
+                      <stop stopColor="white" stopOpacity=".16" />
+                      <stop offset="1" stopColor="white" />
+                    </linearGradient>
+                    <mask id={seam} maskUnits="userSpaceOnUse" x={0} y={0} width={width} height={height}>
+                      <rect width={width} height={height} fill={`url(#${seam}-fade)`} />
+                    </mask>
+                  </defs>
+                  <g mask={`url(#${seam})`}>{photoImage}</g>
+                </g>
+              : photoImage}
         </svg>
       </g>;
     })}
