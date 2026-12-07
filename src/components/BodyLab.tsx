@@ -1,5 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Pause, Play, RotateCcw } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUpRight, CircleCheck, Eye, Pause, Play, RotateCcw, TriangleAlert } from 'lucide-react';
+import type { AnatomyModel } from './AnatomySurface';
+import './bodyLab.css';
 import { ClientProfile, PostureAngles } from '../types';
 import {
   MOVEMENTS,
@@ -26,6 +28,24 @@ const sevBg: Record<Severity, string> = {
   work: 'bg-red-50 text-red-700'
 };
 const sevText: Record<Severity, string> = { ok: 'OK', watch: 'Watch', work: 'Work on' };
+const StatusIcon = { ok: CircleCheck, watch: Eye, work: TriangleAlert };
+const postureIcons: Record<string, string> = {
+  shoulderTilt: 'M8 3v3c0 3-3 3-5 5l-1 6m14-14v3c0 3 3 3 5 5l1 6M4 13l16-2m-13 5v4m10-4v4',
+  pelvisTilt: 'M5 5C2 4 2 9 4 12l3 4c1 1 4 0 4-2v-3m8-6c3-1 3 4 1 7l-3 4c-1 1-4 0-4-2v-3M5 8l7 3 7-3m-11 8-1 4m9-4 1 4',
+  headTilt: 'M6 20v-4H4v-3l-2-1 3-4c0-4 3-6 7-6 5 0 8 3 8 7 0 3-2 5-3 7v4M8 8l7-1',
+  knee: 'M8 2l1 6L7 12l1 3-1 7m9-20-1 6 2 4-1 3 1 7M7 12c3-2 7-2 10 0m-9 3c3 2 5 2 8 0',
+  alignment: 'M12 2v3m-2 1c2 2 2 5 2 7s2 3 2 5v3M5 4v16m13-13 3 3-3 3',
+};
+
+function PostureIcon({ field }: { field: keyof PostureAngles }) {
+  const shape = postureIcons[field] ?? (field.startsWith('knee') ? postureIcons.knee
+    : field === 'headForward' ? postureIcons.headTilt
+    : field === 'roundedShoulders' ? postureIcons.shoulderTilt : postureIcons.alignment);
+  return <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true">
+    <path d={shape} fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>;
+}
+
 const sevRank: Record<Severity, number> = { work: 2, watch: 1, ok: 0 };
 
 function shortFindingLabel(label: string): string {
@@ -130,6 +150,7 @@ export const BodyLab: React.FC<{
   const hasPosture = POSTURE.some((d) => posture[d.key] != null);
 
   // Separate Front / Side toggles for Body map and Movements
+  const [model, setModel] = useState<AnatomyModel>('male');
   const [mapView, setMapView] = useState<View>('front');
   const [moveViewPref, setMoveViewPref] = useState<View | null>(null);
   // Natural view is the default; a user can freely choose the other view.
@@ -148,14 +169,14 @@ export const BodyLab: React.FC<{
   const measuredTarget = finding ? (side === 'L' ? finding.left : finding.right) : null;
   const target = measuredTarget ?? normal;
 
-  const selectMovement = (targetMoveId: string, preferredSide?: 'L' | 'R' | null) => {
+  const selectMovement = useCallback((targetMoveId: string, preferredSide?: 'L' | 'R' | null) => {
     const m = MOVEMENTS.find((x) => x.id === targetMoveId || x.sopKey === targetMoveId);
     if (!m) return;
     setUserMoveId(m.id);
     setSideSel(preferredSide ?? null);
     setMoveViewPref(m.view);
     setPlaying(true);
-  };
+  }, []);
 
   const setPosture = (key: keyof PostureAngles, raw: string) => {
     if (!onUpdateClient) return;
@@ -297,7 +318,11 @@ export const BodyLab: React.FC<{
     });
 
     return { pose, dots, labels, lines, dotMoveMap, limitedFindings };
-  }, [posture, mapView, findings]);
+  }, [posture, mapView, findings, selectMovement]);
+  const inspectJoint = useCallback((key: string) => {
+    const target = bodyMapData.dotMoveMap[key];
+    if (target) selectMovement(target.moveId, target.side);
+  }, [bodyMapData.dotMoveMap, selectMovement]);
 
   // ---------------- Movement figure
   const movementFigure = (() => {
@@ -316,12 +341,19 @@ export const BodyLab: React.FC<{
         const e0 = neutral[sideKey(move.end)];
         const zeroScreen = c0 && e0 ? screenDeg(c0, e0) : screenDeg(c, e);
         const sev = measuredTarget !== null ? rateRom(target, normal) : 'ok';
+        const comparison = move.id === 'slr' && moveView === 'side'
+          ? solve(moveView, movementPose(move, moveView, normal, side)).p
+          : null;
+        const guide = comparison
+          ? { radius: 165, endDeg: screenDeg(comparison.hip, comparison.an) }
+          : undefined;
         arcs.push({
           center: c,
           fromDeg: zeroScreen,
           toDeg: screenDeg(c, e),
           color: SEVERITY_COLOR[sev],
-          r: move.id === 'shoulder-ir' || move.id === 'shoulder-er' ? 52 : 48,
+          guide,
+          r: move.id === 'shoulder-ir' || move.id === 'shoulder-er' ? 52 : 64,
           text: `${Math.round(v)}°`
         });
       }
@@ -342,6 +374,7 @@ export const BodyLab: React.FC<{
     return (
       <BodyFigure
         view={moveView}
+        model={model}
         pose={pose}
         ghost={showGhost ? movementPose(move, moveView, normal, side) : undefined}
         ghostKeys={ghostKeys}
@@ -355,19 +388,22 @@ export const BodyLab: React.FC<{
   const postureRow = (d: PostureDef) => {
     const v = posture[d.key] as number | undefined;
     const sev = ratePosture(d, v);
+    const Signal = sev ? StatusIcon[sev] : null;
     return (
-      <div key={d.key} className="py-2 border-b border-gray-100 last:border-0">
+      <div key={d.key} className="pf-posture-finding">
+        <span className="pf-anatomy-icon"><PostureIcon field={d.key} /></span>
+        <div className="pf-posture-detail">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <div className="text-sm font-semibold text-[#111827]">{d.label}</div>
+            <div className="text-sm font-bold text-[#111827]">{d.label}</div>
             <div className="text-xs text-gray-500">
               {v != null ? d.describe(v) : 'Not measured'} · OK ≤ {d.ok}°
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {sev && (
-              <span className={`text-[11px] font-bold px-2.5 py-1 rounded-full ${sevBg[sev]}`}>
-                {sevText[sev]}
+            {sev && Signal && (
+              <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-full ${sevBg[sev]}`}>
+                <Signal size={12} aria-hidden="true" />{sevText[sev]}
               </span>
             )}
             {onUpdateClient && (
@@ -379,7 +415,7 @@ export const BodyLab: React.FC<{
                   value={v ?? ''}
                   onChange={(e) => setPosture(d.key, e.target.value)}
                   aria-label={`${d.label} in degrees`}
-                  className="w-12 text-sm font-semibold text-right focus:outline-none bg-transparent"
+                  className="w-11 min-h-11 text-base font-semibold text-right focus:outline-none bg-transparent"
                 />
                 <span className="text-xs text-gray-400 ml-0.5">°</span>
               </label>
@@ -389,6 +425,7 @@ export const BodyLab: React.FC<{
         {sev && sev !== 'ok' && (
           <p className="text-xs text-gray-500 mt-1 leading-relaxed">{d.meaning}</p>
         )}
+        </div>
       </div>
     );
   };
@@ -398,13 +435,14 @@ export const BodyLab: React.FC<{
     const sevR = finding?.right != null ? rateRom(finding.right, normal) : null;
     return (
       <div className="space-y-3 mt-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div>
-            <div className="text-base font-bold text-[#111827]">{m.label}</div>
-            <div className="text-xs text-gray-500">Normal (Full): {normal}°</div>
+        <div className="pf-motion-summary">
+          <span className="pf-anatomy-icon"><ArrowUpRight size={20} aria-hidden="true" /></span>
+          <div className="mr-auto">
+            <div className="text-base font-bold">{m.label}</div>
+            <div className="text-xs text-slate-300">Normal (Full): {normal}°</div>
           </div>
           {finding && (
-            <div className="text-xs font-bold text-[#111827]">{finding.diffText}</div>
+            <div className="text-xs font-semibold text-[#ffe398]">{finding.diffText}</div>
           )}
         </div>
         {m.setup && <div className="text-xs text-gray-500">{m.setup}</div>}
@@ -466,10 +504,10 @@ export const BodyLab: React.FC<{
   };
 
   return (
-    <div className={`grid grid-cols-1 w-full min-w-0 gap-6 mb-6 ${compact ? '' : 'lg:grid-cols-2'}`}>
+    <div className={`pf-body-lab ${compact ? '' : 'pf-body-lab-wide'}`}>
       {/* CARD A: Body map */}
-      <section className="w-full min-w-0 bg-white rounded-[28px] border border-gray-100 shadow-[0_2px_14px_rgba(0,0,0,0.04)] p-4 sm:p-6 flex flex-col">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+      <section className="pf-body-panel">
+        <div className="pf-body-header">
           <div>
             <h2 className="text-lg font-bold text-[#111827]">Body map</h2>
             <p className="text-xs text-gray-500">
@@ -477,7 +515,7 @@ export const BodyLab: React.FC<{
               {posture.measuredOn ? ` · ${posture.measuredOn}` : ''}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="pf-body-legend flex flex-wrap items-center gap-2">
             <span className="flex items-center gap-1 text-[11px] text-gray-500">
               <i className="w-2 h-2 rounded-full bg-green-600 inline-block" /> OK
             </span>
@@ -488,18 +526,25 @@ export const BodyLab: React.FC<{
               <i className="w-2 h-2 rounded-full bg-red-500 inline-block" /> Work on
             </span>
           </div>
+          <div className="pf-model-switch" role="group" aria-label="Anatomy model">
+            {(['male', 'female'] as const).map((option) => (
+              <button key={option} type="button" className={pill} aria-pressed={model === option}
+                onClick={() => setModel(option)}>{option === 'male' ? 'Male' : 'Female'}</button>
+            ))}
+          </div>
         </div>
 
-        <div className="relative w-full min-w-0 rounded-[24px] border border-gray-100 bg-[radial-gradient(circle_at_50%_38%,#ffffff,#F1F3F6)] overflow-hidden">
+        <div className="pf-anatomy-stage" aria-label="Posture visualization">
           <div className="absolute left-3 top-3 z-10 flex gap-1.5">
             {(['front', 'side'] as const).map((v) => (
               <button
                 key={v}
                 type="button"
                 onClick={() => setMapView(v)}
+                aria-pressed={mapView === v}
                 className={`${pill} border ${
                   mapView === v
-                    ? 'bg-[#111827] border-[#111827] text-white'
+                    ? 'pf-active-view bg-[#111827] border-[#111827] text-white'
                     : 'bg-white border-gray-200 text-gray-600'
                 }`}
               >
@@ -507,15 +552,13 @@ export const BodyLab: React.FC<{
               </button>
             ))}
           </div>
-          <div className={`mx-auto ${compact ? 'h-[360px]' : 'h-[420px] sm:h-[460px]'} pt-10 pb-2`}>
+          <div className="pf-anatomy-viewport">
             <BodyFigure
               view={mapView}
+              model={model}
               pose={bodyMapData.pose}
               dots={bodyMapData.dots}
-              onDotClick={(jointKey) => {
-                const targetMove = bodyMapData.dotMoveMap[jointKey];
-                if (targetMove) selectMovement(targetMove.moveId, targetMove.side);
-              }}
+              onDotClick={inspectJoint}
               labels={bodyMapData.labels}
               lines={bodyMapData.lines}
               plumb
@@ -526,7 +569,7 @@ export const BodyLab: React.FC<{
           </div>
         </div>
 
-        <div className="mt-4">
+        <div className="pf-posture-list">
           {POSTURE.filter((d) => d.view === mapView).map(postureRow)}
           {!hasPosture && (
             <p className="text-xs text-gray-500 mt-2">
@@ -539,17 +582,16 @@ export const BodyLab: React.FC<{
       </section>
 
       {/* CARD B: Movements */}
-      <section className="w-full min-w-0 bg-white rounded-[28px] border border-gray-100 shadow-[0_2px_14px_rgba(0,0,0,0.04)] p-4 sm:p-6 flex flex-col">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+      <section className="pf-body-panel">
+        <div className="pf-body-header">
           <div>
             <h2 className="text-lg font-bold text-[#111827]">Movements</h2>
             <p className="text-xs text-gray-500">
               Client’s measured range vs Full — synced with Spectrum of Patterns
             </p>
           </div>
-        </div>
 
-        <div className="flex flex-wrap min-w-0 gap-1.5 pb-2 mb-3">
+        <div className="pf-movement-options flex flex-wrap min-w-0 gap-1.5">
           {MOVEMENTS.map((m) => {
             const f = findingsByKey.get(m.sopKey);
             const sev = f?.severity ?? null;
@@ -557,6 +599,7 @@ export const BodyLab: React.FC<{
               <button
                 key={m.id}
                 type="button"
+                aria-pressed={move.id === m.id}
                 onClick={() => selectMovement(m.id)}
                 className={`${pill} border flex items-center gap-1.5 ${
                   move.id === m.id
@@ -575,8 +618,9 @@ export const BodyLab: React.FC<{
             );
           })}
         </div>
+        </div>
 
-        <div className="relative w-full min-w-0 rounded-[24px] border border-gray-100 bg-[radial-gradient(circle_at_50%_38%,#ffffff,#F1F3F6)] overflow-hidden">
+        <div className="pf-anatomy-stage" aria-label="Movement visualization">
           {/* Front / Side toggle on Movements card */}
           <div className="absolute left-3 top-3 z-10 flex gap-1.5">
             {(['front', 'side'] as const).map((v) => {
@@ -586,10 +630,11 @@ export const BodyLab: React.FC<{
                   key={v}
                   type="button"
                   title={`Show ${v} view`}
+                  aria-pressed={active}
                   onClick={() => setMoveViewPref(v)}
                   className={`${pill} border ${
                     active
-                      ? 'bg-[#111827] border-[#111827] text-white'
+                      ? 'pf-active-view bg-[#111827] border-[#111827] text-white'
                       : 'bg-white border-gray-200 text-gray-600'
                   }`}
                 >
@@ -604,7 +649,7 @@ export const BodyLab: React.FC<{
               type="button"
               onClick={() => setPlaying(!playing)}
               aria-label={playing ? 'Pause' : 'Play'}
-              className="w-9 h-9 rounded-full bg-[#111827] text-white flex items-center justify-center cursor-pointer"
+              className="w-11 h-11 rounded-full bg-[#111827] text-white flex items-center justify-center cursor-pointer"
             >
               {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
             </button>
@@ -615,17 +660,20 @@ export const BodyLab: React.FC<{
                 setT(1);
               }}
               aria-label="Show end of range"
-              className="w-9 h-9 rounded-full bg-white border border-gray-200 flex items-center justify-center cursor-pointer"
+              className="w-11 h-11 rounded-full bg-white border border-gray-200 flex items-center justify-center cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
             </button>
           </div>
 
-          <div className={`mx-auto ${compact ? 'h-[360px]' : 'h-[420px] sm:h-[460px]'} pt-10 pb-2`}>
+          <div className="pf-anatomy-viewport">
             {movementFigure}
           </div>
 
-          <div className="px-4 pb-4">
+        </div>
+
+        <div>
+          <div className="pf-motion-timeline">
             <input
               type="range"
               min={0}
@@ -637,7 +685,8 @@ export const BodyLab: React.FC<{
                 setT(Number(e.target.value));
               }}
               aria-label="Scrub movement"
-              className="w-full accent-[#111827]"
+              aria-valuetext={`${Math.round(t * target)}° · Full ${normal}°`}
+              className="w-full min-h-8 accent-[#e9ad00]"
             />
             <div className="flex justify-between text-[11px] text-gray-500">
               <span>Start</span>
@@ -651,9 +700,8 @@ export const BodyLab: React.FC<{
               </div>
             )}
           </div>
+          {movePanel(move)}
         </div>
-
-        {movePanel(move)}
       </section>
     </div>
   );
