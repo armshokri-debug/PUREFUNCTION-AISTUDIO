@@ -53,3 +53,27 @@ jobs:
           VITE_SUPABASE_ANON_KEY: anon
       - run: node e2e/cloud-flow.cjs dist-cloud
       - run: node e2e/program-template-preview.cjs dist-cloud
+  anatomy-visualization:
+    name: Anatomy · Chromium and WebKit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npm run build
+      - run: node e2e/anatomy.cjs dist anatomy-visual-review chromium,webkit
+      - name: Save anatomy screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: anatomy-visual-review
+          path: anatomy-visual-review/*.png
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,7 +1,7 @@
 .pf-body-lab {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+  gap: clamp(10px, 1.15vw, 16px);
   min-width: 0;
   margin-bottom: 24px;
   container-type: inline-size;
@@ -11,7 +11,7 @@
   grid-template-rows: auto auto 1fr;
   gap: 12px;
   min-width: 0;
-  padding: clamp(8px, 1.4vw, 16px);
+  padding: clamp(8px, 1.1vw, 14px);
   border: 1px solid #e4e6ed;
   border-radius: 20px;
   background: linear-gradient(155deg, #fff, #f8f9fc);
@@ -29,10 +29,10 @@
   overflow: hidden;
   isolation: isolate;
   border: 1px solid #313741;
-  background: radial-gradient(ellipse at 29% -12%, #d7dbe1 -8%, #83888e 12%, #3c4249 29%, transparent 58%),
-              radial-gradient(ellipse at 62% 83%, #333841, #171b22 70%, #11141a);
+  background: radial-gradient(ellipse at 35% -19%, #edf0f4 3%, #aeb3ba 17%, #484e55 41%, transparent 69%),
+              radial-gradient(ellipse at 52% 103%, #414750, #262a31 30%, #15191f 73%, #101217);
 }
-.pf-anatomy-viewport { height: clamp(365px, 42vw, 530px); padding: 48px 0 4px; }
+.pf-anatomy-viewport { height: clamp(365px, 40vw, 520px); padding: 41px 0 2px; }
 .pf-anatomy-stage .pf-active-view { border-color: #ffce37; box-shadow: 0 0 0 1px #ffce3770; }
 .pf-body-lab :is(button, input, [tabindex]):focus-visible { outline: 2px solid #ca8b00; outline-offset: 3px; }
 .pf-posture-list { display: grid; align-content: start; gap: 6px; }
@@ -78,6 +78,15 @@
 @media (min-width: 1024px) {
   .pf-body-lab-wide { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
   .pf-body-lab-wide .pf-body-panel { grid-row: span 3; grid-template-rows: subgrid; }
+  .pf-body-panel:first-child .pf-body-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto 1fr auto;
+    align-items: start;
+  }
+  .pf-body-panel:first-child .pf-body-header > div:first-child { grid-column: 1 / -1; }
+  .pf-body-legend { grid-column: 1; grid-row: 3; align-self: center; }
+  .pf-model-switch { grid-column: 2; grid-row: 3; }
 }
 @container (max-width: 340px) {
   .pf-anatomy-stage button { padding-inline: 8px; }

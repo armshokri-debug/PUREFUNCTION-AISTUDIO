@@ -32,6 +32,7 @@ export interface FigureArc {
   toDeg: number;
   color: string;
   r?: number;
+  guide?: { radius: number; endDeg: number };
   text?: string;
 }
 
@@ -47,7 +48,7 @@ const P = (p: Pt) => `${f1(p[0])},${f1(p[1])}`;
  * (`+` = lateral/outward away from body centerline when `outSide` is +1 for L / -1 for R;
  * in side view `outSide = 1` puts `+out` posterior/back and `-out` anterior/front when limb points down).
  */
-function limbFrame(a: Pt, b: Pt, outSide: 1 | -1 = 1) {
+function limbFrame(a: Pt, b: Pt, outSide: 1 | -1 = 1, bodyWidth = 1) {
   const dx = b[0] - a[0];
   const dy = b[1] - a[1];
   const len = Math.hypot(dx, dy);
@@ -55,7 +56,7 @@ function limbFrame(a: Pt, b: Pt, outSide: 1 | -1 = 1) {
   const uy = len > 1e-4 ? dy / len : 1;
   const ox = uy * outSide;
   const oy = -ux * outSide;
-  const pt = (t: number, out: number): Pt => [a[0] + ux * t + ox * out, a[1] + uy * t + oy * out];
+  const pt = (t: number, out: number): Pt => [a[0] + ux * t + ox * out * bodyWidth, a[1] + uy * t + oy * out * bodyWidth];
   return { len, pt, ux, uy, ox, oy };
 }
 
@@ -66,8 +67,8 @@ function limbFrame(a: Pt, b: Pt, outSide: 1 | -1 = 1) {
  * - Front view: sculpted deltoid cap at shoulder, bicep/tricep taper to elbow at waist level.
  * - Side view: full adult arm thickness (bicep in front, tricep/deltoid behind).
  */
-function upperArmPath(a: Pt, b: Pt, outSide: 1 | -1, view: View, foreshortened?: boolean): string {
-  const { len, pt } = limbFrame(a, b, outSide);
+function upperArmPath(a: Pt, b: Pt, outSide: 1 | -1, view: View, foreshortened = false, bodyWidth = 1): string {
+  const { len, pt } = limbFrame(a, b, outSide, bodyWidth);
   if (view === 'side' && len < 24 && !foreshortened) {
     // Side-view 90/90 shoulder rotation: upper arm abducted 90° pointing at the viewer,
     // foreshortened from shoulder `a` to round elbow `b` in front of the shoulder.
@@ -136,8 +137,8 @@ function upperArmPath(a: Pt, b: Pt, outSide: 1 | -1, view: View, foreshortened?:
  * Anatomical forearm + wrist + hand with fingers (`el -> wr`).
  * Extends past `wr` so fingertips naturally reach mid-thigh (`y ≈ 352`) when arms hang at side.
  */
-function forearmHandPath(a: Pt, b: Pt, outSide: 1 | -1, view: View, foreshortened?: boolean): string {
-  const { len, pt } = limbFrame(a, b, outSide);
+function forearmHandPath(a: Pt, b: Pt, outSide: 1 | -1, view: View, foreshortened = false, bodyWidth = 1): string {
+  const { len, pt } = limbFrame(a, b, outSide, bodyWidth);
   const wristT = len + 16;
 
   if (foreshortened) {
@@ -557,6 +558,7 @@ function sideTorsoPath(j: Joints, model: AnatomyModel): string {
 }
 
 function buildBodyPaths(j: Joints, view: View, model: AnatomyModel, pose?: Pose) {
+  const armWidth = model === 'female' ? .86 : 1;
   if (view === 'front') {
     const { shL, elL, wrL, shR, elR, wrR, hipL, knL, anL, hipR, knR, anR } = j.p;
     const seated = !!pose?.seated;
@@ -575,10 +577,10 @@ function buildBodyPaths(j: Joints, view: View, model: AnatomyModel, pose?: Pose)
     const wrLUse: Pt = seated ? [knL[0] + 3, knL[1] - 48] : wrL;
     const wrRUse: Pt = seated ? [knR[0] - 3, knR[1] - 48] : wrR;
 
-    const uaLPath = upperArmPath(shL, elLUse, 1, 'front', sagArmL);
-    const faLPath = forearmHandPath(elLUse, wrLUse, 1, 'front', sagArmL || rotArmL);
-    const uaRPath = upperArmPath(shR, elRUse, -1, 'front', sagArmR);
-    const faRPath = forearmHandPath(elRUse, wrRUse, -1, 'front', sagArmR || rotArmR);
+    const uaLPath = upperArmPath(shL, elLUse, 1, 'front', sagArmL, armWidth);
+    const faLPath = forearmHandPath(elLUse, wrLUse, 1, 'front', sagArmL || rotArmL, armWidth);
+    const uaRPath = upperArmPath(shR, elRUse, -1, 'front', sagArmR, armWidth);
+    const faRPath = forearmHandPath(elRUse, wrRUse, -1, 'front', sagArmR || rotArmR, armWidth);
     const thLPath = thighPath(hipL, knL, 1, 'front', seated, sagLegL);
     const shLPath = shinFootPath(knL, anL, 1, 'front', undefined, seated, sagLegL);
     const thRPath = thighPath(hipR, knR, -1, 'front', seated, sagLegR);
@@ -707,8 +709,8 @@ function buildBodyPaths(j: Joints, view: View, model: AnatomyModel, pose?: Pose)
   const elNear: Pt = isHipFlexSide ? [sh[0] - 8, sh[1] + 84] : el;
   const wrNear: Pt = isHipFlexSide ? [elNear[0] + 22, elNear[1] + 62] : wr;
 
-  const uaNear = upperArmPath(sh, elNear, 1, 'side', isShAbd);
-  const faNear = forearmHandPath(elNear, wrNear, 1, 'side', isShAbd);
+  const uaNear = upperArmPath(sh, elNear, 1, 'side', isShAbd, armWidth);
+  const faNear = forearmHandPath(elNear, wrNear, 1, 'side', isShAbd, armWidth);
   const thNear = thighPath(hip, kn, 1, 'side');
   const shNear = shinFootPath(kn, an, 1, 'side', toe);
 
@@ -716,8 +718,8 @@ function buildBodyPaths(j: Joints, view: View, model: AnatomyModel, pose?: Pose)
   const torso = sideTorsoPath(j, model);
   const farThigh = thighPath(farHip, farKn, 1, 'side');
   const farCalf = shinFootPath(farKn, farAn, 1, 'side', farToe);
-  const farUpper = upperArmPath(farSh, farEl, 1, 'side');
-  const farLower = forearmHandPath(farEl, farWr, 1, 'side');
+  const farUpper = upperArmPath(farSh, farEl, 1, 'side', false, armWidth);
+  const farLower = forearmHandPath(farEl, farWr, 1, 'side', false, armWidth);
   return {
     head, torso,
     segments: new Map<string, SurfaceSegment>([
@@ -779,7 +781,7 @@ function PaintedBody({ id, body, joints, view, model }: {
     const layerId = `${id}-${name}`;
     return (
       <g>
-        <g fill="#4a332d" stroke="#755649" strokeWidth="1.3" strokeLinejoin="round">
+        <g fill="#4a332d" stroke="#513b35" strokeWidth=".65" strokeLinejoin="round">
           {paths.map((path, i) => <path key={i} d={path} />)}
         </g>
         {paths.map((d, i) => {
@@ -788,7 +790,7 @@ function PaintedBody({ id, body, joints, view, model }: {
           return (
             <g key={i} data-body-contour={segment?.part || (d === body.head ? 'head' : 'torso')}>
               <path d={d} fill={`url(#${id}-skin)`} />
-              {segment ? <LimbSurface id={`${id}-limb-${name}-${i}`} d={d} segment={segment} model={model} /> : <>
+              {segment ? <LimbSurface id={`${id}-limb-${name}-${i}`} lighting={id} d={d} segment={segment} model={model} /> : <>
                 <clipPath id={clip}><path d={d} /></clipPath>
                 <g clipPath={d === body.torso ? `url(#${clip})` : undefined}>
                   {d === body.head
@@ -796,6 +798,7 @@ function PaintedBody({ id, body, joints, view, model }: {
                     : <TorsoSurface id={id} joints={joints} view={view} model={model} />}
                 </g>
               </>}
+              <path d={d} fill="none" stroke={`url(#${id}-rim)`} strokeWidth=".7" />
             </g>
           );
         })}
@@ -807,6 +810,36 @@ function PaintedBody({ id, body, joints, view, model }: {
     {layer(body.mainPaths, 'main')}
     {layer(body.nearArmPaths, 'near')}
   </g>;
+}
+
+function RangeGuide({ arc }: { arc: FigureArc & { guide: NonNullable<FigureArc['guide']> } }) {
+  const { center, fromDeg, toDeg, guide } = arc;
+  const point = (angle: number, radius: number): Pt => {
+    const radians = angle * Math.PI / 180;
+    return [center[0] + Math.cos(radians) * radius, center[1] + Math.sin(radians) * radius];
+  };
+  const fullSweep = guide.endDeg - fromDeg;
+  const first = point(fromDeg, guide.radius);
+  const last = point(guide.endDeg, guide.radius);
+  const measured = point(toDeg, guide.radius);
+  const label = point(toDeg, guide.radius + 22);
+  return (
+    <g data-range-guide="" pointerEvents="none">
+      <path d={`M${P(first)} A${guide.radius},${guide.radius} 0 ${Math.abs(fullSweep) > 180 ? 1 : 0} ${fullSweep > 0 ? 1 : 0} ${P(last)}`}
+        fill="none" stroke="#ffd442" strokeOpacity=".64" strokeWidth="1.25" />
+      {Array.from({ length: 10 }, (_, index) => {
+        const angle = fromDeg + fullSweep * index / 9;
+        const [x1, y1] = point(angle, guide.radius - (index % 3 === 0 ? 7 : 4));
+        const [x2, y2] = point(angle, guide.radius);
+        return <line key={index} x1={x1} x2={x2} y1={y1} y2={y2} stroke="#ffd442" strokeOpacity=".82" />;
+      })}
+      <line x1={center[0]} y1={center[1]} x2={measured[0]} y2={measured[1]} stroke="#ffda54" strokeWidth="1.4" />
+      <circle cx={center[0]} cy={center[1]} r="4" fill="#ffda54" stroke="#3b2b14" strokeWidth="1" />
+      <circle cx={measured[0]} cy={measured[1]} r="3" fill="#ffda54" />
+      <text x={label[0]} y={label[1]} fill="#ffdc54" fontSize="22" fontWeight="800" textAnchor="middle"
+        stroke="#171a21" strokeWidth="3" paintOrder="stroke">{arc.text}</text>
+    </g>
+  );
 }
 
 /** Articulated anatomical illustration. The pose and its overlays share one solver. */
@@ -1152,7 +1185,8 @@ export const BodyFigure = React.memo(function BodyFigure({
         return (
           <g key={i}>
             <path d={d} fill={a.color} fillOpacity={0.16} stroke={a.color} strokeWidth={1.6} />
-            {a.text && (
+            {a.guide && <RangeGuide arc={{ ...a, guide: a.guide }} />}
+            {a.text && !a.guide && (
               <text
                 x={mid[0]}
                 y={mid[1]}

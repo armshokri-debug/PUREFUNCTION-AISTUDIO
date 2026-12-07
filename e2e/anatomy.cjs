@@ -65,6 +65,7 @@ async function run(browser, options, mode, base) {
     await motion.getByRole('button', { name: 'Show end of range' }).click();
     await currentAngle(motion, 70);
     assert.equal(await figure.locator('[data-reference-limb]').count(), 1);
+    assert.equal(await figure.locator('[data-range-guide] line').count(), 11);
     const calf = figure.locator('[data-surface-part="calf"]').last();
     const thigh = figure.locator('[data-surface-part="thigh"]').last();
     const hip = (await thigh.getAttribute('data-attach')).split(',').map(Number);

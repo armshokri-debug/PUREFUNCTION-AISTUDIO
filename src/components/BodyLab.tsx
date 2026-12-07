@@ -341,11 +341,18 @@ export const BodyLab: React.FC<{
         const e0 = neutral[sideKey(move.end)];
         const zeroScreen = c0 && e0 ? screenDeg(c0, e0) : screenDeg(c, e);
         const sev = measuredTarget !== null ? rateRom(target, normal) : 'ok';
+        const comparison = move.id === 'slr' && moveView === 'side'
+          ? solve(moveView, movementPose(move, moveView, normal, side)).p
+          : null;
+        const guide = comparison
+          ? { radius: 165, endDeg: screenDeg(comparison.hip, comparison.an) }
+          : undefined;
         arcs.push({
           center: c,
           fromDeg: zeroScreen,
           toDeg: screenDeg(c, e),
           color: SEVERITY_COLOR[sev],
+          guide,
           r: move.id === 'shoulder-ir' || move.id === 'shoulder-er' ? 52 : 64,
           text: `${Math.round(v)}°`
         });
