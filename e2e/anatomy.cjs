@@ -23,12 +23,16 @@ async function currentAngle(panel, degrees) {
   await panel.locator('svg[data-anatomy-model] text').filter({ hasText: new RegExp(`^${degrees}°$`) }).waitFor();
 }
 
-async function openAssessment(page, mobile) {
-  const tile = page.locator('[data-client-workspace-action="assessment"]');
-  if (mobile && !await tile.first().isVisible()) {
-    await page.locator('section[aria-label="Client list"]').getByText('Alex Carter', { exact: true }).click();
-  }
-  await tile.first().click();
+async function openAssessment(page) {
+  const tile = page.locator('[data-client-workspace-action="assessment"]:visible');
+  const tab = page.locator('[data-client-section-tab="assessment"]:visible');
+  const navigation = tile.or(tab);
+  const row = page.locator('section[aria-label="Client list"]').getByText('Alex Carter', { exact: true });
+  await row.or(navigation).first().waitFor();
+  // Opening the roster lands on workspace tiles or directly in the client
+  // workspace according to the actual viewport. Both expose Assessment.
+  if (!await navigation.count()) await row.click();
+  await navigation.first().click();
   await page.locator('.pf-body-lab').waitFor();
 }
 
@@ -39,7 +43,7 @@ async function run(browser, options, mode, base) {
   page.on('pageerror', (error) => errors.push(error.message));
   try {
     await page.goto(base);
-    await openAssessment(page, mode !== 'chromium-desktop' && mode !== 'webkit-desktop');
+    await openAssessment(page);
     const lab = page.locator('.pf-body-lab');
     const posture = lab.locator('.pf-body-panel').first();
     const motion = lab.locator('.pf-body-panel').last();
