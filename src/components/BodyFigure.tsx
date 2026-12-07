@@ -231,7 +231,7 @@ export const BodyFigure = React.memo(function BodyFigure({
         : pose?.hipFlex != null && !pose.kneeFlex ? '-92 -32 560 632' : '-110 -65 610 670';
 
   return (
-    <svg viewBox={svgViewBox} className={className} role={onDotClick ? 'group' : 'img'}
+    <svg viewBox={svgViewBox} className={`overflow-hidden ${className ?? ''}`} role={onDotClick ? 'group' : 'img'}
       aria-label={title ?? 'Body model'} data-anatomy-model={model} data-anatomy-view={view}>
       <AnatomyLighting id={id} />
       <AnatomyBackdrop id={id} center={stanceAnkle ? stanceAnkle[0] + 8 : undefined} floor={stanceAnkle ? stanceAnkle[1] + 18 : 548} />
