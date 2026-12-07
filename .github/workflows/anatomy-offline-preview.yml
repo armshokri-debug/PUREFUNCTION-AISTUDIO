@@ -1,0 +1,65 @@
+name: Offline anatomy preview (isolated)
+on:
+  push:
+    branches: [preview/anatomy-e49ff63]
+    paths: ['.github/workflows/anatomy-offline-preview.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e49ff63615cf9f11f02a99481408640c19ad0893
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "e49ff63615cf9f11f02a99481408640c19ad0893"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - name: Build synthetic local demo only
+        env:
+          VITE_SUPABASE_URL: ''
+          VITE_SUPABASE_ANON_KEY: ''
+          VITE_ERROR_ENDPOINT: ''
+        run: |
+          test -z "$(git ls-files '.env' '.env.local' '.env.production' '.env.production.local')"
+          GITHUB_SHA=e49ff63615cf9f11f02a99481408640c19ad0893 npm run build
+          test -s dist/index.html
+      - name: Package loopback-only Mac launcher
+        run: |
+          mkdir -p PF-Anatomy-Preview
+          cp -a dist PF-Anatomy-Preview/site
+          cat > PF-Anatomy-Preview/Start-Pure-Function.command <<'EOF'
+          #!/bin/bash
+          set -eu
+          cd "$(dirname "$0")"
+          if ! command -v python3 >/dev/null 2>&1; then
+            echo "Python 3 is required to open this local preview."
+            exit 1
+          fi
+          exec python3 - <<'PY'
+          import functools, http.server, os, threading, webbrowser
+          handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=os.path.abspath("site"))
+          with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+              url = "http://127.0.0.1:%s/" % server.server_port
+              print("Pure Function synthetic demo:", url, flush=True)
+              print("Close this terminal to stop the preview.", flush=True)
+              threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+              server.serve_forever()
+          PY
+          EOF
+          chmod 755 PF-Anatomy-Preview/Start-Pure-Function.command
+          bash -n PF-Anatomy-Preview/Start-Pure-Function.command
+          printf '%s\n' 'Exact source: e49ff63615cf9f11f02a99481408640c19ad0893' 'Synthetic data only. No deployment. Open Start-Pure-Function.command; requires Python 3.' > PF-Anatomy-Preview/README.txt
+          zip -qr PF-Anatomy-Preview-e49ff63.zip PF-Anatomy-Preview
+          unzip -tq PF-Anatomy-Preview-e49ff63.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PF-Anatomy-Preview-e49ff63
+          path: PF-Anatomy-Preview-e49ff63.zip
+          retention-days: 7
+          if-no-files-found: error
