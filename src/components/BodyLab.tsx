@@ -689,7 +689,8 @@ export const BodyLab: React.FC<{
               className="w-full min-h-8 accent-[#e9ad00]"
             />
             <div className="flex justify-between text-[11px] text-gray-500">
-              <span>Start</span>
+              <button type="button" className="pf-motion-start" aria-label="Reset to start"
+                onClick={() => { setPlaying(false); setT(0); }}>Start</button>
               <span>
                 {measuredTarget !== null ? `${side === 'L' ? 'Left' : 'Right'} ${target}°` : 'Not measured'} · Full {normal}°
               </span>
