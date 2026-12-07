@@ -89,3 +89,31 @@ describe('Anatomy renderer parity', () => {
     }
   });
 });
+
+describe('Photo plate joint attachments', () => {
+  it('pins each animated crop to its solver joint during isolated elbow, knee and ankle motion', () => {
+    const cases = [
+      { view: 'side', pose: { elFlex: 72, kneeFlex: 64, ankleDorsi: 21, grounded: true },
+        joints: { fa: 'el', sh: 'kn', foot: 'an', th: 'hip', ua: 'sh', head: 'neck' } },
+      { view: 'front', pose: { elFlexL: 72, kneeFlexR: 64, hipFlexR: 35, headTilt: 23 },
+        joints: { faL: 'elL', shR: 'knR', footR: 'anR', thR: 'hipR', uaL: 'shL', head: 'neck' } },
+    ] as const;
+    for (const { view, pose, joints } of cases) {
+      const expected = solve(view, pose).p;
+      for (const model of ['male', 'female'] as const) {
+        const html = renderToStaticMarkup(<BodyFigure view={view} pose={pose} model={model} />);
+        const photos = [...html.matchAll(/<g transform="matrix\(([^"]+)\)" data-photo-layer="([^"]+)"[^>]*data-source-anchor="([^"]+)"/g)];
+        expect(photos.length).toBeGreaterThan(10);
+        for (const [layer, joint] of Object.entries(joints)) {
+          const photo = photos.find(([, , name]) => name === layer);
+          expect(photo).toBeDefined();
+          const [, coefficients, , anchor] = photo!;
+          const [a, b, c, d, x, y] = coefficients.split(' ').map(Number);
+          const [sx, sy] = anchor.split(',').map(Number);
+          expect(a * sx + c * sy + x).toBeCloseTo(expected[joint][0], 10);
+          expect(b * sx + d * sy + y).toBeCloseTo(expected[joint][1], 10);
+        }
+      }
+    }
+  });
+});

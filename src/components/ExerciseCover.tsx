@@ -6,6 +6,22 @@ import { thumbnailUrl } from '../lib/media';
 import { loadVideoFile } from '../lib/videoStore';
 import { videoUrl } from '../cloud/videos';
 
+import hipsArtwork from '../assets/anatomy/photo/library-hips.webp';
+import coreArtwork from '../assets/anatomy/photo/library-core.webp';
+import quadsArtwork from '../assets/anatomy/photo/library-quads.webp';
+import glutesArtwork from '../assets/anatomy/photo/library-glutes.webp';
+import shouldersArtwork from '../assets/anatomy/photo/library-shoulders.webp';
+import tricepsArtwork from '../assets/anatomy/photo/library-triceps.webp';
+
+const approvedArtwork: Partial<Record<MuscleGroup, string>> = {
+  'Hips & Adductors': hipsArtwork,
+  'Core': coreArtwork,
+  'Quads': quadsArtwork,
+  'Glutes': glutesArtwork,
+  'Shoulders': shouldersArtwork,
+  'Triceps': tricepsArtwork,
+};
+
 const regions: Record<MuscleGroup, string[]> = {
   Chest: ['M37 28 Q46 25 49 31 L49 40 Q39 44 34 36Z','M63 28 Q54 25 51 31 L51 40 Q61 44 66 36Z'],
   Back: ['M35 29 Q50 20 65 29 L60 48 L50 53 L40 48Z'],
@@ -28,9 +44,11 @@ const coverBody = 'M43 19Q42 18 42 13Q41 5 50 5Q59 5 58 13Q58 18 56 21L55 24C60 
 /** Scalable, original front and rear silhouettes for the catalog’s existing muscle groups. */
 export const ExerciseGroupCover: React.FC<{ group: MuscleGroup; hasVideo?: boolean }> = ({ group, hasVideo }) => {
   const id = 'exercise-muscles-' + React.useId();
+  const artwork = approvedArtwork[group];
   return (
     <div className="pf-group-cover" data-cover-state="icon" data-muscle-group={group}>
-      <svg viewBox="0 0 100 116" className="pf-group-art" aria-hidden="true" fill="none">
+      {artwork ? <img src={artwork} alt="" className="pf-group-reference-art" loading="lazy" decoding="async" />
+        : <svg viewBox="0 0 100 116" className="pf-group-art" aria-hidden="true" fill="none">
         <defs>
           <linearGradient id={id + '-body'} x2=".92" y2=".38">
             <stop stopColor="#212326" /><stop offset=".25" stopColor="#474948" />
@@ -54,7 +72,7 @@ export const ExerciseGroupCover: React.FC<{ group: MuscleGroup; hasVideo?: boole
           {regions[group].map((d,i)=><path key={i} d={d} fill={`url(#${id}-target)`} stroke="#ffd065" strokeWidth=".45" strokeLinejoin="round"/>)}
         </g>
         {group==='Mobility & Breathing' && <path d="M29 46Q19 54 28 65M71 46Q81 54 72 65" stroke="#ffc809" strokeOpacity=".75" strokeWidth="1.15" strokeLinecap="round"/>}
-      </svg>
+      </svg>}
       <span className="pf-cover-indicator" title={hasVideo ? 'Video cover unavailable' : 'No video yet'}>{hasVideo ? <Play size={13}/> : <VideoOff size={14}/>}<span className="sr-only">{hasVideo ? 'Video cover unavailable' : 'No video yet'}</span></span>
     </div>
   );
