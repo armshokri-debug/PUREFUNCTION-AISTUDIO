@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { verifyEmail, verifyMonitor, verifyReview } from '../bin/operational-acceptance.mjs';
+import { verifyEmail, verifyMonitor, verifyReview, verifySecondTenant } from '../bin/operational-acceptance.mjs';
 import { createMonitorReceiver } from '../../server/monitor/receiver.mjs';
 
 const releaseSha = 'a'.repeat(40);
@@ -49,4 +50,65 @@ test('package refuses CI and emits only the failing gate', () => {
   assert.throws(() => execFileSync(process.execPath, [target, releaseSha, '/missing/plan', hash],
     { env: { ...process.env, CI: 'true' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }),
   error => error.status === 1 && !error.stdout && error.stderr.trim() === 'HOLD: checkout and isolation');
+});
+
+test('second tenant requires separate signers, applied revision, empty quotas and private registry', async () => {
+  const token = 'eyJhbGciOiJIUzI1NiJ9.' + Buffer.from(JSON.stringify({ role: 'authenticated' })).toString('base64url') + '.fixture';
+  const firstId = '30000000-0000-4000-8000-000000000001';
+  const secondId = '30000000-0000-4000-8000-000000000002';
+  const state = { id: secondId, name: 'Second synthetic tenant', accent: '#aabbcc',
+    revision: 2, applied_revision: 2, provisioning: 'applied', plan: 'standard', subscription: 'trial',
+    max_clients: 20, max_coaches: 2, clients_used: 0, coaches_used: 0 };
+  let shared = false, publicRegistry = false, wrongBrand = false;
+  const servers = [];
+  async function stack(label) {
+    const server = createServer((req, res) => {
+      const reply = (status, value) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
+      if (req.headers.apikey !== 'sb_publishable_' + label) return reply(401, {});
+      if (req.url === '/auth/v1/.well-known/jwks.json' && req.method === 'GET') {
+        if (req.headers.authorization) return reply(403, {});
+        return reply(200, { keys: [{ kty: 'EC', crv: 'P-256', x: shared && label === 'second' ? 'first' : label, y: 'fixture' }] });
+      }
+      if (label === 'second' && req.url === '/rest/v1/rpc/pf_tenant_brand' && req.method === 'POST' && !req.headers.authorization) {
+        return reply(200, { id: wrongBrand ? firstId : secondId, name: state.name, accent: state.accent });
+      }
+      if (label === 'control' && req.url === '/rest/v1/rpc/pf_platform_snapshot' && req.method === 'POST') {
+        if (publicRegistry || req.headers.authorization === 'Bearer ' + token) return reply(200, { tenants: [state] });
+        return reply(401, {});
+      }
+      return reply(404, {});
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    servers.push(server);
+    return 'http://127.0.0.1:' + server.address().port;
+  }
+  try {
+    const first = { origin: await stack('first'), tenantId: firstId, publicKey: 'sb_publishable_first' };
+    const spec = { origin: await stack('second'), controlOrigin: await stack('control'), tenantId: secondId,
+      publicKey: 'sb_publishable_second', controlPublicKey: 'sb_publishable_control', revision: 2,
+      name: state.name, accent: state.accent, plan: state.plan, subscription: state.subscription,
+      maxClients: 20, maxCoaches: 2 };
+    await verifySecondTenant(spec, first, token);
+    await assert.rejects(verifySecondTenant({ ...spec, origin: 'https://external.example.test' }, first, token));
+    await assert.rejects(verifySecondTenant({ ...spec, origin: first.origin }, first, token));
+    await assert.rejects(verifySecondTenant({ ...spec, publicKey: 'sb_secret_fixture' }, first, token));
+    shared = true;
+    await assert.rejects(verifySecondTenant(spec, first, token), /shared signing identity/);
+    shared = false;
+    wrongBrand = true;
+    await assert.rejects(verifySecondTenant(spec, first, token));
+    wrongBrand = false;
+    publicRegistry = true;
+    await assert.rejects(verifySecondTenant(spec, first, token), /anonymous registry access/);
+    publicRegistry = false;
+    state.applied_revision = 1;
+    await assert.rejects(verifySecondTenant(spec, first, token));
+    state.applied_revision = 2;
+    state.clients_used = 1;
+    await assert.rejects(verifySecondTenant(spec, first, token));
+    state.clients_used = 0;
+    await verifySecondTenant(spec, first, token);
+  } finally {
+    await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
+  }
 });
