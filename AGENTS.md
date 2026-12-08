@@ -80,3 +80,7 @@ The branch from `b7dd340` adds tenant onboarding, administration, branding and e
 ## Status — coach acceptance, 2026-12-08
 
 The Phase 1 coach candidate is scoped to the four coach reports. Preserve the original schematic assessment. Read [Phase 1 coach release](docs/PHASE1_COACH_RELEASE.md) and the [owner handoff](docs/PHASE1_OWNER_HANDOFF.md) for isolated Supabase evidence, the SQL prerequisite, operational holds and the rollback sequence.
+
+## Status — Phase 4 integration
+
+The draft integration checkpoint and the private rehearsal and release procedure are in [Phase 4 integration](docs/PHASE4_INTEGRATION.md). Keep populated organization adoption separate from clean tenant provisioning.

@@ -6,7 +6,7 @@ die() { printf 'BLOCKED: %s\n' "$*" >&2; exit 1; }
 [[ $# -eq 6 ]] || die 'usage: verify-schema-archive.sh ARTIFACT_DIR AGE_IDENTITY RUN_ID EXPORT_SHA CHECKOUT_SHA SUITE'
 artifact="$(cd "$1" && pwd -P)"; identity="$2"; run_id="$3"; source_sha="$4"; checkout_sha="$5"; suite="$6"
 [[ "$run_id" =~ ^[0-9]+$ && "$source_sha" =~ ^[0-9a-f]{40}$ && "$checkout_sha" =~ ^[0-9a-f]{40}$ ]] || die 'invalid immutable identifiers'
-case "$suite" in phase1|schema|coach-client|invite|reinvite) ;; *) die 'unknown suite';; esac
+case "$suite" in phase1|phase4|schema|coach-client|invite|reinvite) ;; *) die 'unknown suite';; esac
 for cmd in git node npm psql pg_restore age tar supabase docker; do command -v "$cmd" >/dev/null || die "missing $cmd"; done
 root="$(git rev-parse --show-toplevel)"; cd "$root"
 [[ "$(git rev-parse HEAD)" == "$checkout_sha" && -z "$(git status --porcelain --untracked-files=no)" ]] || die 'wrong or modified checkout'
@@ -14,8 +14,18 @@ root="$(git rev-parse --show-toplevel)"; cd "$root"
 [[ "$(node -p 'process.versions.node.split(".")[0]')" == 22 ]] || die 'Node 22 required'
 pg_restore --version | grep -Eq ' 17\.' || die 'PostgreSQL 17 client required'
 supabase --version | grep -Eq '(^|[^0-9])3\.2\.0($|[^0-9])' || die 'Supabase CLI 3.2.0 required'
+case "$suite" in
+phase4)
+  [[ "${CI:-}" != true && "${GITHUB_ACTIONS:-}" != true ]] || die 'private archive checks do not run in CI'
+  [[ "${PF_OFFLINE_REHEARSAL:-}" == yes ]] || die 'use a dedicated network-isolated rehearsal host'
+  [[ -z "${DOCKER_HOST:-}" ]] || die 'unset DOCKER_HOST and select a local Docker context'
+  docker_endpoint="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" || die 'Docker context unavailable'
+  [[ "$docker_endpoint" == unix:///* ]] || die 'local Docker socket required'
+  ;;
+schema) ;;
+*) [[ -d node_modules ]] || die 'install locked dependencies before decrypting';;
+esac
 docker info >/dev/null 2>&1 || die 'local Docker unavailable'
-[[ "$suite" == schema || -d node_modules ]] || die 'install locked dependencies before decrypting'
 export RUNNER_TEMP="$(mktemp -d "${TMPDIR:-/tmp}/pf-schema-verify.XXXXXXXX")"
 project="pf-schema-$(node -e 'process.stdout.write(require("node:crypto").randomBytes(5).toString("hex"))')"
 started=0
@@ -73,6 +83,16 @@ test "$rls" -ge 17
 echo "PASS: isolated real schema restored (tables=$tables, functions=$funcs, policies=$policies, rls_tables=$rls)"
 rm -f -- "$RUNNER_TEMP/pf-schema-only.dump" "$RUNNER_TEMP/actual.list" "$RUNNER_TEMP/pf-ddl.list" "$RUNNER_TEMP/pf-ddl-filtered.list"
 if [[ "$suite" == schema ]]; then echo 'PASS private schema-only acceptance'; exit 0; fi
+if [[ "$suite" == phase4 ]]; then
+  for migration in platform/sql/clean-target.sql supabase/qa/phase1/phase4-schema.sql; do
+    # SQL diagnostics may contain captured DDL or configuration identifiers.
+    if ! psql "$local_db" -X -v ON_ERROR_STOP=1 -f "$migration" >"$RUNNER_TEMP/phase4.log" 2>&1; then
+      die "private compatibility failed at $migration"
+    fi
+  done
+  printf 'PASS private Phase 4 compatibility: source_run=%s source_sha=%s checkout_sha=%s\n' "$run_id" "$source_sha" "$checkout_sha"
+  exit 0
+fi
 set -euo pipefail
 local_db="$(node -e "let s=require(process.env.RUNNER_TEMP+'/pf-local-status.json'); console.log(s.DB_URL||s.db_url||'')")"
 node -e "const u=new URL(process.argv[1]);if(!['localhost','127.0.0.1'].includes(u.hostname))process.exit(1)" "$local_db"

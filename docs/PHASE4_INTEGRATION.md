@@ -13,3 +13,41 @@ Frozen parents: commercial foundation `8cc803936bd6612ca891c0e76c256921625584c0`
 2. Validate the combined SQL order against the privately captured current Contabo schema in a disposable environment. The tenant clean-target initializer must never run on the populated operational Pure Function stack. Use a separate fresh control plane and a clean second tenant; prove role, JWT, Realtime, Storage, subscription and branding isolation. No private schema archive or credentials in Git.
 3. Keep the hosted legacy project's credential-boundary work separate (PR #92 and protected environments). No live credential reads from the draft branch.
 4. No production promotion without owner review, fresh-host capacity evidence, and a data-preserving migration/rollback plan. Do not make actual customer accounts or subscriptions as test fixtures.
+
+## Private Contabo schema compatibility
+
+Use the existing trusted encrypted-export receipt format. The receipt must identify a recent **Contabo** capture of the intended source, the source run and commit, the archive SHA-256, and the `public/private` schema-only scope. Independently confirm source provenance through the trusted operator. A previously exported hosted-project schema cannot certify Contabo. A partially applied or already commercial schema needs a reviewed migration-state comparison.
+
+On a dedicated, network-isolated rehearsal machine with locally cached images and a local Docker daemon, check out the exact reviewed release. Keep the mounted working directory and temporary storage private and encrypted. Run:
+
+```sh
+PF_OFFLINE_REHEARSAL=yes scripts/migration/verify-schema-archive.sh \
+  "$PRIVATE_SCHEMA_DIR" "$PRIVATE_AGE_IDENTITY" \
+  "$EXPORT_RUN_ID" "$EXPORT_SHA" "$RELEASE_SHA" phase4
+```
+
+The verifier decrypts locally, checks receipt, digest and archive inventory, rejects row data and restores only to its disposable loopback stack. It runs the same schema assembly as the two-tenant CI and rolls back its synthetic enrollment transaction. Record only the sanitized result and pinned identifiers. This validates application DDL, the Auth hook, roles, private Realtime catalog and clean enrollment. The archive scope excludes Storage policies, provider credentials and rows. Service-level verification for the captured Contabo configuration and populated upgrade remains a separate gate.
+
+## Two rollout paths
+
+| Existing Pure Function | New organizations |
+| --- | --- |
+| Pin the current deployed frontend, functions, effective database schema, Auth origin/signing identity, private Storage policy inventory and routing. Rehearse on the already recovered clone if it matches the current backup and release. | Create a dedicated app stack from the reviewed schema only. Pin supported images and provision independent origin, keys, TLS, SMTP, volumes and backup rotation. |
+| Record IDs and ownership for the existing organization, coach/client assignments, Auth profiles and memberships. Validate all clients resolve to the same intended organization, the one confirmed Head Coach remains its owner and existing QA records retain access and identity. Compare row counts and stable content hashes for workouts/results, assessments, templates, and Storage objects. | Apply the empty-target guard, the shared schema order and the approved Storage/Edge cross-schema configuration, then register through the separately protected control plane and apply the matching revision to the tenant stack. Bind `tenant.json` to the returned tenant ID and verify the public config, verified owner invitation and private tenant health on its own origin. |
+| Adopt the existing organization only via a separately reviewed, transactional migration. Preserve its organization ID, database, Auth users, signing keys, Storage paths, origin, settings, owner and existing assignments. The migration must lock roster/capacity writes, bind a pending control-plane registration ID to that same organization and existing verified owner, seed usage from the actual quota predicates, reject mismatches or under-sized plans, and commit the entitlement before write enforcement resumes. Record the revision only after private validation. | Reuse the empty initializer, idempotent registry apply and acknowledgement. A provisioning failure leaves that new tenant private. Retry only the exact pending revision after checking its DB identity and status. |
+
+The adoption migration and its populated-state acceptance are open release dependencies. The shipped `pf_tenant_apply` initializer refuses populated stores. Do not run it against Pure Function, substitute a new organization UUID, change the head-coach setting, or use a legacy data import.
+
+## Deployment, backup and rollback sequence
+
+1. Pin the reviewed head, frontend asset hashes, effective `tenant.json` digest, functions, SQL and schema compatibility receipt. Verify the matched encrypted off-host archive and independent key custody. Include DB and globals, Auth/JWT configuration, Storage metadata and bytes, Edge and reverse proxy config, TLS material, job definitions and timers. Reuse the verified component restore when the receipt matches. Close the outstanding fresh-host restart, scheduler execution and credential-custody checks in the isolated recovery environment. Record sanitized timings, RPO/RTO and archive digests.
+2. Rehearse the populated upgrade and compare the preservation inventory before and after. Confirm prior frontend behavior against the new schema before approving a frontend-only rollback. In particular, the prior client may use Postgres Changes, while this release uses private signals. Do not restore broad table streaming as a shortcut. If the old build cannot safely use the updated data plane, keep a tested compatible rescue build or hold the rollout.
+3. Under separate rollout approval, freeze writes for the coordinated window and take a verified recovery point. Apply only the reviewed adoption sequence to the intended tenant, reload PostgREST, validate ACLs and revisions, then switch the pinned frontend/config/functions pair. Validate consented email, private Realtime, read/write paths and account boundaries before reopening. Coordinate admin/control-plane enablement separately, with approved private operator identities and audited revisions.
+4. On failure keep or return to the tested compatible frontend/config/functions pair and preserve the existing database. Before reopening writes, any database rollback must use the reviewed dependency order and prove preservation. After new writes, prefer a compatible forward fix and preserve new data. A full archive recovery goes first to a fresh isolated host with measured data-loss window and explicit incident approval. Never overwrite the only live copy.
+
+## Release holds and single owner handoff
+
+- **Security:** Verify effective deployment-role grants, protected environments and PR #92 credential boundaries before making the operator surface available. Keep the service role out of browser config. No tenant or coach account changes as part of this PR.
+- **Monitoring:** The receiver is available in source. Verify private/admin access, redaction, health alerts, scheduled-job alerting and disk/backup growth on the target before enabling it. Use two-tenant capacity measurements on the intended host before authorizing separate stacks.
+- **Commercial:** Rehearse the existing-tenant adoption and prove independently provisioned second-tenant operations with role, brand and subscription guardrails. Manual plan revisions remain sufficient for the first launch.
+- **Single handoff:** Designate the private rehearsal operator/host and identify the current encrypted schema and backup receipts, including the independent key custodian. Provide a consented inbox for branded delivery and confirm the existing verified Head Coach only if account handover is in scope. After private evidence is reviewed, approve the SHA-specific SQL/frontend rollout, any account actions and any infrastructure or monitoring change explicitly. Keep keys, private archives and credentials on the owner-controlled path.
