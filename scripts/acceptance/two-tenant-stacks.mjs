@@ -12,6 +12,7 @@ import { readFileSync, existsSync, statSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { createClient } from '@supabase/supabase-js';
 import { createClientProfile } from '../../src/lib/clients.ts';
 import { blankWorkout } from '../../src/lib/workouts.ts';
@@ -223,6 +224,37 @@ async function verifyTenantCapacity(stack, coach, tenant, org) {
   console.log('PASS ' + tenant.slice(-2) + ': client/coach quota, past-due denial, reactivation and usage accounting');
 }
 
+// These probes are limited to the disposable loopback databases validated by
+// readStatus. Report counts and payload shape only, never connection strings,
+// tokens, identifiers or actual row contents.
+function localRealtimeSql(stack, sql) {
+  return execFileSync('psql', [stack.db, '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-c', sql],
+    { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+const sqlLiteral = value => "'" + String(value).replaceAll("'", "''") + "'";
+function broadcastDiagnostics(stack, userId, clientId) {
+  try {
+    const topic = sqlLiteral('user:' + userId);
+    const cid = sqlLiteral(clientId);
+    const result = localRealtimeSql(stack, `SELECT jsonb_build_object(
+      'wal_level', current_setting('wal_level'),
+      'broadcast_publication_tables', (SELECT count(*) FROM pg_publication_tables
+        WHERE pubname = 'supabase_realtime_messages_publication' AND schemaname = 'realtime'),
+      'active_broadcast_slots', (SELECT count(*) FROM pg_replication_slots
+        WHERE slot_type = 'logical' AND active AND slot_name LIKE 'supabase_realtime_messages_replication_slot%'),
+      'workout_trigger_enabled', (SELECT count(*) FROM pg_trigger WHERE tgrelid = 'public.workouts'::regclass
+        AND tgname = 'workouts_live' AND tgenabled IN ('O','A')),
+      'matching_private_updates', (SELECT count(*) FROM realtime.messages
+        WHERE topic = ${topic} AND event = 'change' AND private
+          AND payload->>'table' = 'workouts' AND payload->>'operation' = 'UPDATE'
+          AND payload->>'client_id' = ${cid})
+    )`);
+    console.error('Private Realtime database diagnostics:', result);
+  } catch {
+    console.error('Private Realtime database diagnostics unavailable');
+  }
+}
+
 async function verifyTenantWorkout(stack, coach, client, tenant) {
   const suffix = tenant.slice(-2);
   const id = 'pf-workout-' + suffix + '-' + run;
@@ -247,13 +279,16 @@ async function verifyTenantWorkout(stack, coach, client, tenant) {
   const userId = session.data.session.user.id;
   let received = null;
   let unexpectedPayload = false;
+  let broadcastCount = 0;
+  let invalidPayloadCount = 0;
   // Commercial authorization deliberately removes client-owned tables from
   // the public change stream. Match the application's private, identifier-only
   // broadcast contract and re-read the workout through the client's RLS.
   const channel = client.actor.channel('user:' + userId, { config: { private: true } })
     .on('broadcast', { event: 'change' }, message => {
+      broadcastCount++;
       const change = readLiveChange(message?.payload);
-      if (!change) { unexpectedPayload = true; return; }
+      if (!change) { unexpectedPayload = true; invalidPayloadCount++; return; }
       if (change.table === 'workouts' && change.operation === 'UPDATE' && change.clientId === client.id) {
         received = change;
       }
@@ -268,6 +303,21 @@ async function verifyTenantWorkout(stack, coach, client, tenant) {
         }
       });
     });
+    // A channel join acknowledges authorization, not necessarily the readiness
+    // of the database-to-WebSocket logical replication consumer. Establish
+    // that readiness before the one real workout update; never replay a write
+    // to hide a dropped event.
+    let replicationReady = false;
+    try {
+      for (let i = 0; i < 40; i++) {
+        replicationReady = localRealtimeSql(stack, "SELECT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_type='logical' AND active AND slot_name LIKE 'supabase_realtime_messages_replication_slot%')") === 't';
+        if (replicationReady) break;
+        await sleep(250);
+      }
+    } catch {
+      throw Error('Could not inspect the isolated broadcast replication consumer');
+    }
+    assert(replicationReady, 'private broadcast replication consumer did not become active');
     const revised = { ...initial.data.data, title: 'Coach update over tenant Realtime' };
     const update = await coach.session.rpc('save_coach_workout_batch', {
       p_changes: [{ id, client_id: client.id, date, data: revised, expected_version: initial.data.updated_at }]
@@ -297,6 +347,10 @@ async function verifyTenantWorkout(stack, coach, client, tenant) {
       saved.data.data.blocks[0].loggedSets[0].durationSec === 45,
       'coach could not read the client completed timed result');
     console.log('PASS ' + suffix + ': tenant-scoped coach workout, private Realtime and client result logging');
+  } catch (error) {
+    console.error('Private Realtime WebSocket diagnostics:', JSON.stringify({ broadcastCount, invalidPayloadCount }));
+    broadcastDiagnostics(stack, userId, client.id);
+    throw error;
   } finally {
     await client.actor.removeChannel(channel);
   }
