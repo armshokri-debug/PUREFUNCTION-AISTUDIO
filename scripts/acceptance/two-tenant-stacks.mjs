@@ -16,6 +16,7 @@ import { createClient } from '@supabase/supabase-js';
 import { createClientProfile } from '../../src/lib/clients.ts';
 import { blankWorkout } from '../../src/lib/workouts.ts';
 import { workoutResults } from '../../src/cloud/workoutResults.ts';
+import { readLiveChange } from '../../src/cloud/liveSync.ts';
 import { chromium } from 'playwright';
 
 const [statusPathA, statusPathB, dist] = process.argv.slice(2);
@@ -243,10 +244,20 @@ async function verifyTenantWorkout(stack, coach, client, tenant) {
   const session = await client.actor.auth.getSession();
   assert(session.data.session?.access_token, 'client session missing for Realtime');
   await client.actor.realtime.setAuth(session.data.session.access_token);
+  const userId = session.data.session.user.id;
   let received = null;
-  const channel = client.actor.channel('pf-phase4-' + suffix + '-' + run).on('postgres_changes',
-    { event: 'UPDATE', schema: 'public', table: 'workouts' },
-    event => { if (event.new?.id === id) received = event.new; });
+  let unexpectedPayload = false;
+  // Commercial authorization deliberately removes client-owned tables from
+  // the public change stream. Match the application's private, identifier-only
+  // broadcast contract and re-read the workout through the client's RLS.
+  const channel = client.actor.channel('user:' + userId, { config: { private: true } })
+    .on('broadcast', { event: 'change' }, message => {
+      const change = readLiveChange(message?.payload);
+      if (!change) { unexpectedPayload = true; return; }
+      if (change.table === 'workouts' && change.operation === 'UPDATE' && change.clientId === client.id) {
+        received = change;
+      }
+    });
   try {
     await new Promise((resolve, reject) => {
       const timeout = setTimeout(() => reject(Error('tenant Realtime subscription timed out')), 10000);
@@ -263,9 +274,12 @@ async function verifyTenantWorkout(stack, coach, client, tenant) {
     });
     assert(!update.error, 'tenant coach update failed: ' + (update.error?.code ?? 'unknown'));
     for (let i = 0; i < 100 && !received; i++) await sleep(100);
-    assert(received?.data?.title === revised.title, 'assigned client did not receive its tenant Realtime update');
+    assert(received, 'assigned client did not receive its private workout change signal');
+    assert(!unexpectedPayload, 'private broadcast carried an invalid payload or row content');
     const latest = await client.actor.from('workouts').select('data,updated_at').eq('id', id).single();
-    assert(!latest.error, 'client could not reload the coach revision');
+    assert(!latest.error && latest.data?.data?.title === revised.title &&
+      latest.data.updated_at !== initial.data.updated_at,
+      'client could not re-read the exact persisted coach revision through RLS');
     const completed = {
       ...latest.data.data, status: 'completed', completedAt: new Date().toISOString(),
       blocks: latest.data.data.blocks.map(block => ({
