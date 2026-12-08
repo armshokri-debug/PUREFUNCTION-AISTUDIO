@@ -623,7 +623,16 @@ const today = iso(new Date());
   ok(await F.getByText('a reset link is on its way').isVisible(), 'forgot password confirms the email');
   const mail = mock.db.emails.find((e) => e.kind === 'reset' && e.to === 'ryan@example.com');
   ok(!!mail, 'reset email sent');
+  // Simulate an independent mail scanner that loads and executes the app.
+  const scanner = await open({ width: 390, height: 844 });
+  await scanner.goto(`http://localhost:${PORT}/?reset=${mail.token}`);
+  await scanner.getByRole('heading', { name: 'Continue password recovery', exact: true }).waitFor();
+  ok(Boolean(mock.db.resetTokens[mail.token]), 'passive email preview does not consume recovery token');
+  ok(!(await scanner.getByLabel('New password', { exact: true }).count()), 'unverified preview cannot reach password form');
+  ok(!(await scanner.evaluate(() => location.search.includes('reset='))), 'preview removes token from address bar');
+  await scanner.context().close();
   await F.goto(`http://localhost:${PORT}/?reset=${mail.token}`);
+  await F.getByRole('button', { name: 'Continue recovery', exact: true }).click();
   await F.getByRole('heading', { name: 'Choose a new password' }).waitFor({ timeout: 8000 }).catch(() => {});
   ok(await F.getByRole('heading', { name: 'Choose a new password' }).isVisible(), 'reset link opens the new password screen');
   ok(!(await F.evaluate(() => location.search.includes('reset='))), 'reset token removed from the address bar');
@@ -672,6 +681,7 @@ const today = iso(new Date());
   secondDevice.errors.forEach(e => C.errors.push(e));
 
   await F.goto(`http://localhost:${PORT}/?reset=${mail.token}`);
+  await F.getByRole('button', { name: 'Continue recovery', exact: true }).click();
   await F.getByText('reset link has expired').waitFor({ timeout: 8000 }).catch(() => {});
   ok(await F.getByText('reset link has expired').isVisible(), 'used reset token cannot be consumed twice');
 
@@ -680,6 +690,7 @@ const today = iso(new Date());
   mock.db.resetTokens[cancelToken] = mock.db.users.find(u => u.email === 'ryan@example.com').id;
   const K = await open({ width: 375, height: 812 });
   await K.goto(`http://localhost:${PORT}/?reset=${cancelToken}`);
+  await K.getByRole('button', { name: 'Continue recovery', exact: true }).click();
   await K.getByRole('heading', { name: 'Choose a new password', exact: true }).waitFor();
   await K.getByRole('button', { name: 'Cancel recovery', exact: true }).click();
   await K.getByLabel('Email', { exact: true }).fill('ryan@example.com');
