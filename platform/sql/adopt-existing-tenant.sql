@@ -26,13 +26,14 @@ CREATE FUNCTION pg_temp.pf_adopt_existing_tenant(
   p_max_clients integer, p_max_coaches integer
 ) RETURNS jsonb LANGUAGE plpgsql SET search_path = '' AS $adopt$
 DECLARE
-  email text := lower(btrim(p_owner_email));
+  normalized_owner_email text := lower(btrim(p_owner_email));
   existing private.pf_tenant_entitlement;
   client_count bigint;
   coach_count bigint;
 BEGIN
   IF p_tenant IS NULL OR p_organization IS NULL OR p_owner IS NULL OR coalesce(p_revision,0) < 1
-      OR email IS NULL OR char_length(email)>254 OR email !~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$'
+      OR normalized_owner_email IS NULL OR char_length(normalized_owner_email)>254
+      OR normalized_owner_email !~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$'
   THEN RAISE EXCEPTION 'invalid adoption identity' USING ERRCODE='22023'; END IF;
 
   IF (SELECT count(*) FROM public.organizations) <> 1
@@ -44,8 +45,8 @@ BEGIN
         SELECT FROM auth.users u
         JOIN public.profiles p ON p.id=u.id
         JOIN public.org_members m ON m.user_id=u.id
-        JOIN private.settings s ON s.key='coach_email' AND lower(s.value)=email
-        WHERE u.id=p_owner AND lower(u.email)=email AND u.email_confirmed_at IS NOT NULL
+        JOIN private.settings s ON s.key='coach_email' AND lower(s.value)=normalized_owner_email
+        WHERE u.id=p_owner AND lower(u.email)=normalized_owner_email AND u.email_confirmed_at IS NOT NULL
           AND NOT u.is_anonymous AND p.role='coach'
           AND m.organization_id=p_organization AND m.org_role='owner' AND m.deactivated_at IS NULL
       )
