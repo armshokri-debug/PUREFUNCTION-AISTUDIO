@@ -2,8 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
+import { mkdtemp, writeFile, rm, symlink, realpath } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { verifyEmail, verifyMonitor, verifyReview, verifySecondTenant } from '../bin/operational-acceptance.mjs';
+import { verifyEmail, verifyMonitor, verifyReview, verifySecondTenant, verifyEncryptedBackup } from '../bin/operational-acceptance.mjs';
 import { createMonitorReceiver } from '../../server/monitor/receiver.mjs';
 
 const releaseSha = 'a'.repeat(40);
@@ -110,5 +114,35 @@ test('second tenant requires separate signers, applied revision, empty quotas an
     await verifySecondTenant(spec, first, token);
   } finally {
     await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
+  }
+});
+
+test('existing Contabo encrypted backup components are verified without repackaging', async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'pf-encrypted-fixture-')));
+  const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+  const names = ['database.dump.age','globals.sql.age','storage.tar.age'];
+  const manifest = join(dir, 'SHA256SUMS');
+  const input = { format: 'contabo-age-bundle', manifest };
+  try {
+    for (const name of names) await writeFile(join(dir,name), 'synthetic ' + name);
+    const valid = names.map(name => sha('synthetic ' + name) + '  ' + name).join('\n') + '\n';
+    await writeFile(manifest, valid);
+    await verifyEncryptedBackup(input, sha(valid));
+    await verifyEncryptedBackup(join(dir,names[0]), sha('synthetic ' + names[0]));
+    await assert.rejects(verifyEncryptedBackup(input, '0'.repeat(64)));
+    await writeFile(join(dir,names[2]), 'altered');
+    await assert.rejects(verifyEncryptedBackup(input, sha(valid)));
+    await writeFile(join(dir,names[2]), 'synthetic ' + names[2]);
+    for (const invalid of [valid.replace(names[2], names[0]), valid.replace(names[2], '../outside'), valid + '\n']) {
+      await writeFile(manifest, invalid);
+      await assert.rejects(verifyEncryptedBackup(input, sha(invalid)));
+    }
+    await writeFile(manifest, valid);
+    await rm(join(dir,names[2]));
+    await assert.rejects(verifyEncryptedBackup(input, sha(valid)));
+    await symlink(join(dir,names[0]), join(dir,names[2]));
+    await assert.rejects(verifyEncryptedBackup(input, sha(valid)));
+  } finally {
+    await rm(dir, {recursive:true, force:true});
   }
 });
