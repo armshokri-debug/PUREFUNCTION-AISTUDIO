@@ -1,0 +1,78 @@
+name: Phase 1 coach acceptance on isolated Supabase
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/pf-phase1-coach-stack.yml'
+      - 'scripts/acceptance/phase1-*.mjs'
+      - 'supabase/proposals/phase1_coach_acceptance.sql'
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/phase1-coach-acceptance'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      PF_DISPOSABLE_STACK: 'yes'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.2.0
+      - name: Select PostgreSQL 17 tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends -qq curl ca-certificates
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl --fail --silent --show-error --location -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" | sudo tee /etc/apt/sources.list.d/pf-pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+      - name: Start disposable Supabase and local SMTP catcher
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "$RUNNER_TEMP/pf-coach-stack"
+          cd "$RUNNER_TEMP/pf-coach-stack"
+          supabase init
+          sed -i -E 's/^major_version = [0-9]+$/major_version = 17/' supabase/config.toml
+          grep -qx 'major_version = 17' supabase/config.toml
+          supabase start > "$RUNNER_TEMP/local-start.log" 2>&1 || { echo 'Disposable Supabase failed to start'; exit 1; }
+          supabase status -o json > status.json
+      - name: Restore recorded catalog and apply candidate twice on loopback
+        id: catalog
+        run: |
+          set -euo pipefail
+          status="$RUNNER_TEMP/pf-coach-stack/status.json"
+          url="$(node - "$status" <<'NODE'
+          const s = require(process.argv[2]);
+          const u = new URL(s.DB_URL ?? s.db_url);
+          if (!['localhost', '127.0.0.1'].includes(u.hostname)) process.exit(1);
+          process.stdout.write(u.href);
+          NODE
+          )"
+          node scripts/acceptance/phase1-catalog.mjs | psql "$url" -Xq -v ON_ERROR_STOP=1
+          psql "$url" -Xq -v ON_ERROR_STOP=1 -f supabase/proposals/phase1_coach_acceptance.sql
+          psql "$url" -Xq -v ON_ERROR_STOP=1 -f supabase/proposals/phase1_coach_acceptance.sql
+          psql "$url" -Xq -v ON_ERROR_STOP=1 -c "NOTIFY pgrst,'reload schema'"
+      - name: Exercise actual GoTrue, SMTP capture, PostgREST and Realtime
+        run: timeout 90s node --import tsx scripts/acceptance/phase1-coach-stack.mjs "$RUNNER_TEMP/pf-coach-stack/status.json"
+      - name: Restore encrypted synthetic database and Storage archive
+        if: ${{ !cancelled() && steps.catalog.outcome == 'success' }}
+        run: timeout 120s node scripts/acceptance/phase1-backup-stack.mjs "$RUNNER_TEMP/pf-coach-stack/status.json"
+      - name: Destroy the disposable stack
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/pf-coach-stack/supabase/config.toml" ]; then
+            cd "$RUNNER_TEMP/pf-coach-stack"
+            supabase stop --no-backup
+          fi

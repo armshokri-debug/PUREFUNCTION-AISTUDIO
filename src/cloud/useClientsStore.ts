@@ -264,7 +264,25 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
           }
 
           const changedWorkouts = [...liveWorkouts.values()].filter((x) => pushedWorkouts.current.get(x.row.id) !== x.json);
-          for (const x of changedWorkouts) {
+          const atomic = isCoach && changedWorkouts.length > 1;
+          if (atomic) {
+            const changes = changedWorkouts.map(({ row }) => {
+              const version = workoutVersions.current.get(row.id);
+              if (!version && pushedWorkouts.current.has(row.id)) throw new Error('Missing workout version');
+              return { ...row, expected_version: version ?? null };
+            });
+            const { data, error } = await supabase!.rpc('save_coach_workout_batch', { p_changes: changes });
+            if (error) throw error;
+            const versions = new Map<string, string>((data ?? []).map(
+              (row: { workout_id: string; updated_version: string }) => [row.workout_id, row.updated_version]
+            ));
+            if (changedWorkouts.some(x => !versions.get(x.row.id))) throw new Error('Workout batch was not acknowledged');
+            for (const x of changedWorkouts) {
+              workoutVersions.current.set(x.row.id, versions.get(x.row.id)!);
+              pushedWorkouts.current.set(x.row.id, x.json);
+            }
+          }
+          for (const x of atomic ? [] : changedWorkouts) {
             const version = workoutVersions.current.get(x.row.id);
             if (!isCoach) {
               if (!version || x.row.client_id !== profile.clientId) throw new Error('Existing own workouts only');

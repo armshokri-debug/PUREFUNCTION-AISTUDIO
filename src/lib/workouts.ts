@@ -92,8 +92,11 @@ export interface RepTarget {
 export function parseReps(text: string): RepTarget {
   const t = (text || '').trim().toLowerCase();
   if (t.includes('amrap') || t === 'max') return { kind: 'amrap', min: 1, max: Infinity };
-  const time = t.match(/^(\d+)\s*(s|sec|secs|seconds|")$/);
-  if (time) return { kind: 'time', min: Number(time[1]), max: Number(time[1]) };
+  const time = t.match(/^(\d+(?:\.\d+)?)\s*(seconds?|secs?|s|minutes?|mins?|m|")(?:(?:\s*\/?\s*(?:each\s+)?side)|(?:\s+per\s+side))?$/);
+  if (time) {
+    const seconds = Number(time[1]) * (time[2].startsWith('m') ? 60 : 1);
+    return { kind: 'time', min: seconds, max: seconds };
+  }
   const range = t.match(/^(\d+)\s*[-–to]+\s*(\d+)/);
   if (range) {
     const a = Number(range[1]);
@@ -212,6 +215,7 @@ export function blankWorkout(date: string): Workout {
 
 /** Fresh copy for another day: new ids, results cleared. */
 export function cloneWorkout(w: Workout, date: string): Workout {
+  const ids = new Map(w.blocks.map(block => [block.id, newId('blk')]));
   return {
     id: newId('wo'),
     date,
@@ -220,8 +224,10 @@ export function cloneWorkout(w: Workout, date: string): Workout {
     coachNotes: w.coachNotes,
     durationMin: w.durationMin,
     status: 'planned',
+    copiedSessions: w.copiedSessions?.map(session => ({ ...session, key: newId('copied'), id: newId('wo'),
+      blockIds: session.blockIds.flatMap(id => ids.has(id) ? [ids.get(id)!] : []) })),
     blocks: w.blocks.map((b) => ({
-      id: newId('blk'),
+      id: ids.get(b.id)!,
       exerciseId: b.exerciseId,
       name: b.name,
       supersetWithPrevious: b.supersetWithPrevious,
@@ -239,6 +245,9 @@ export function cloneWorkout(w: Workout, date: string): Workout {
  * Client workout list helpers
  * ======================================================================== */
 
+export const hasSetDuration = (s: SetLog) =>
+  s.durationSec != null || s.durationLeftSec != null || s.durationRightSec != null;
+
 export function hasResults(w: Workout): boolean {
   return (
     w.status === 'completed' ||
@@ -249,7 +258,7 @@ export function hasResults(w: Workout): boolean {
         b.rpe != null ||
         !!b.pain ||
         !!b.clientNote?.trim() ||
-        b.loggedSets.some((s) => s.completed || s.reps != null)
+        b.loggedSets.some((s) => s.completed || s.reps != null || hasSetDuration(s))
     )
   );
 }
@@ -355,12 +364,43 @@ export function transferWorkout(
   };
 }
 
-export function copyWeek(client: ClientProfile, fromWeekStart: string, toWeekStart: string): CopyResult {
-  const days = weekDates(fromWeekStart);
-  const pairs = days
-    .map((d, i) => ({ from: workoutOn(client, d), toDate: addDays(toWeekStart, i) }))
-    .filter((p): p is { from: Workout; toDate: string } => !!p.from);
-  return copyWorkouts(client, pairs);
+/** Copy a session into the one-workout-per-day calendar slot without losing its instructions. */
+export function appendWorkoutSessions(
+  client: ClientProfile,
+  pairs: { from: Workout; toDate: string; key: string }[],
+  replace = false,
+): CopyResult {
+  let next = client;
+  let copied = 0;
+  let skipped = 0;
+  for (const { from, toDate, key } of pairs) {
+    const existing = workoutOn(next, toDate);
+    if (existing?.copiedSessions?.some(session => session.key === key) || (replace && existing && (hasResults(existing) || existing.blocks.some(block =>
+      block.loggedSets.some(set => set.kg != null && set.kg !== (block.loadKg || null)))))) {
+      skipped++;
+      continue;
+    }
+    const copy = cloneWorkout(from, toDate);
+    const blocks = copy.blocks.map((block, i) => i === 0 && block.supersetWithPrevious
+      ? { ...block, supersetWithPrevious: false } : block);
+    const session = { key, id: copy.id, title: copy.title, focus: copy.focus,
+      coachNotes: copy.coachNotes, durationMin: copy.durationMin, blockIds: blocks.filter(block => !copy.copiedSessions?.some(nested => nested.blockIds.includes(block.id))).map(block => block.id) };
+    const append = existing && !replace;
+    const workout = append
+      ? { ...existing, blocks: [...existing.blocks, ...blocks], copiedSessions: [...(existing.copiedSessions ?? []), session, ...(copy.copiedSessions ?? [])] }
+      : { ...copy, id: existing?.id ?? copy.id, blocks, copiedSessions: [session, ...(copy.copiedSessions ?? [])] };
+    next = upsertWorkout(next, workout);
+    copied++;
+  }
+  return { client: next, copied, skipped };
+}
+
+export function copyWeek(client: ClientProfile, fromWeekStart: string, toWeekStart: string, replace = false): CopyResult {
+  const pairs = weekDates(fromWeekStart).flatMap((date, offset) => {
+    const from = workoutOn(client, date);
+    return from ? [{ from, toDate: addDays(toWeekStart, offset), key: `week:${from.id}:${toWeekStart}:${replace ? 'replace' : 'append'}` }] : [];
+  });
+  return appendWorkoutSessions(client, pairs, replace);
 }
 
 /* ===========================================================================

@@ -1,6 +1,7 @@
 // Browser verification for Program Templates and their workout lifecycle.
 // Usage: node e2e/program-template-preview.cjs <dist-cloud dir built with VITE_SUPABASE_URL=https://mock.supabase.co>
-const { chromium } = require('playwright');
+const { chromium, webkit } = require('playwright');
+const engine = process.env.PF_BROWSER === 'webkit' ? webkit : chromium;
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -62,8 +63,8 @@ async function measureOverflow(page) {
 
 (async () => {
   const mock = createMock({ coachEmail: 'coach@example.com' });
-  const browser = await chromium.launch(
-    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+  const browser = await engine.launch(
+    engine === chromium && process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
       ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
       : {}
   );
@@ -81,12 +82,27 @@ async function measureOverflow(page) {
   const handleMockRequest = async (route) => {
     const req = route.request();
     const url = new URL(req.url());
-    if (rejectWorkoutWrites && ['POST', 'PATCH'].includes(req.method()) && url.pathname === '/rest/v1/workouts') {
-      return route.fulfill({
-        status: 503,
+    if (req.method() === 'POST' && url.pathname === '/rest/v1/rpc/save_coach_workout_batch') {
+      const changes = JSON.parse(req.postData() || '{}').p_changes;
+      const reply = (status, body) => route.fulfill({ status,
         headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' },
-        body: JSON.stringify({ message: 'Simulated workout save failure' })
-      });
+        body: JSON.stringify(body) });
+      if (rejectWorkoutWrites) return reply(503, { message: 'Simulated workout save failure' });
+      const snapshot = structuredClone(mock.db.workouts);
+      const ack = [];
+      for (const { expected_version, ...row } of changes) {
+        const previous = snapshot.findIndex(w => w.id === row.id);
+        if (previous >= 0 && snapshot[previous].updated_at !== expected_version ||
+            previous < 0 && (expected_version || snapshot.some(w => w.client_id === row.client_id && w.date === row.date))) {
+          return reply(409, { code: '40001', message: 'Version conflict' });
+        }
+        const updated_at = new Date().toISOString();
+        if (previous >= 0) snapshot[previous] = { ...row, updated_at };
+        else snapshot.push({ ...row, updated_at });
+        ack.push({ workout_id: row.id, updated_version: updated_at });
+      }
+      mock.db.workouts.splice(0, mock.db.workouts.length, ...snapshot);
+      return reply(200, ack);
     }
     if (req.method() === 'PATCH' && url.pathname === '/rest/v1/program_templates') {
       templateDirectPatchCount++;
@@ -865,7 +881,7 @@ async function measureOverflow(page) {
 
   // 3. Apply saved template to selected synthetic client only
   const unselectedWorkoutsBefore = JSON.stringify(mock.db.workouts.filter((w) => w.client_id === 'client-syn-3'));
-  const completedBenchmarkBefore = JSON.stringify(mock.db.workouts.find((w) => w.id === 'wo-lc-comp-mon'));
+  const completedBenchmarkBefore = structuredClone(mock.db.workouts.find((w) => w.id === 'wo-lc-comp-mon'));
 
   const syn1Box = page.getByRole('checkbox', { name: 'Synthetic Athlete' });
   if (await syn1Box.isChecked()) await syn1Box.uncheck();
@@ -874,9 +890,14 @@ async function measureOverflow(page) {
   const syn3Box = page.getByRole('checkbox', { name: 'Unselected Athlete' });
   if (await syn3Box.isChecked()) await syn3Box.uncheck();
 
-  await page.getByLabel('Destination week').fill(destMon);
+  await page.getByLabel('Start date').fill(destMon);
+  rejectWorkoutWrites = true;
   await page.getByRole('button', { name: 'Apply template' }).click();
-  await page.getByText('Applied 1 workouts to 1 clients. 1 days with results were protected.').waitFor();
+  await page.getByText('Workouts could not be saved to the server yet. Retry save before leaving.').waitFor();
+  ok(JSON.stringify(mock.db.workouts.find(w => w.id === 'wo-lc-comp-mon')) === JSON.stringify(completedBenchmarkBefore), 'failed batch kept occupied day unchanged');
+  ok(!mock.db.workouts.some(w => w.client_id === 'client-syn-2' && w.date === destWed), 'failed batch created no destination rows');
+  rejectWorkoutWrites = false;
+  await page.getByRole('button', { name: 'Retry save', exact: true }).click();
 
   // 4. Wait for persistence, reload, and verify resulting workouts
   let persistedDestWed = null;
@@ -900,31 +921,15 @@ async function measureOverflow(page) {
     JSON.stringify(mock.db.workouts.filter((w) => w.client_id === 'client-syn-3')) === unselectedWorkoutsBefore,
     'lifecycle: unselected client workouts remain unchanged in mock DB'
   );
-  ok(
-    JSON.stringify(mock.db.workouts.find((w) => w.id === 'wo-lc-comp-mon')) === completedBenchmarkBefore,
-    'lifecycle: completed workout and recorded results preserved in mock DB'
-  );
-
-  // Replacing a planned workout must keep the stored version if the write fails.
-  const priorWorkout = JSON.stringify(persistedDestWed);
-  const priorBlockId = persistedDestWed.data.blocks[0].id;
-  rejectWorkoutWrites = true;
+  const occupied = mock.db.workouts.find(w => w.id === 'wo-lc-comp-mon');
+  ok(occupied.data.status === completedBenchmarkBefore.data.status &&
+    occupied.data.blocks.length > completedBenchmarkBefore.data.blocks.length &&
+    JSON.stringify(occupied.data.blocks.slice(0, completedBenchmarkBefore.data.blocks.length)) ===
+      JSON.stringify(completedBenchmarkBefore.data.blocks), 'completed workout results retained and prescription appended');
+  const beforeRetry = JSON.stringify(mock.db.workouts);
   await page.getByRole('button', { name: 'Apply template' }).click();
-  await page.getByText('Workouts could not be saved to the server yet. Retry save before leaving.').waitFor();
-  ok(
-    JSON.stringify(mock.db.workouts.find((w) => w.id === persistedDestWed.id)) === priorWorkout,
-    'lifecycle: failed template replacement preserves the stored planned workout'
-  );
-
-  rejectWorkoutWrites = false;
-  await page.getByRole('button', { name: 'Retry save', exact: true }).click();
-  await page.getByText('All changes saved', { exact: true }).waitFor();
-  const retriedWorkout = mock.db.workouts.find((w) => w.id === persistedDestWed.id);
-  ok(
-    !!retriedWorkout && retriedWorkout.data.blocks[0].id !== priorBlockId &&
-      mock.db.workouts.filter((w) => w.client_id === 'client-syn-2' && w.date === destWed).length === 1,
-    'lifecycle: retry replaces the workout in place without creating a duplicate'
-  );
+  await page.getByText('Applied 0 workouts to 1 clients. 2 already applied.').waitFor();
+  ok(JSON.stringify(mock.db.workouts) === beforeRetry, 'duplicate assignment does not write or add blocks');
 
   // Sign in from a clean browser context to verify persistence without a cached session.
   await page.context().close();

@@ -30,6 +30,7 @@ import {
   addDays,
   blankWorkout,
   copyWeek,
+  hasSetDuration,
   copyWorkouts,
   customWorkoutBlock,
   dayShort,
@@ -192,7 +193,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
         const next = { ...b, ...patch };
         if (patch.sets !== undefined || patch.loadKg !== undefined) {
           const minLogged = next.loggedSets.reduce(
-            (max, s, idx) => (s.completed || s.reps != null ? idx + 1 : max),
+            (max, s, idx) => (s.completed || s.reps != null || hasSetDuration(s) ? idx + 1 : max),
             0
           );
           const sets = resizeSets(next.loggedSets, Math.max(next.sets, minLogged), next.loadKg || null);
@@ -253,9 +254,10 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
     saveWorkout({ ...currentWorkout, blocks });
   };
 
-  const handleCopyWeek = () => {
+  const handleCopyWeek = (replace = false) => {
+    if (replace && !window.confirm('Replace next week’s planned workouts? Days with results will be kept.')) return;
     const target = addDays(weekStart, 7);
-    const r = copyWeek(latestClientRef.current, weekStart, target);
+    const r = copyWeek(latestClientRef.current, weekStart, target, replace);
     if (r.copied === 0 && r.skipped === 0) {
       flash('Nothing to copy — this week has no workouts.', true);
       return;
@@ -263,7 +265,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
     commitClient(r.client);
     flash(
       `Copied ${r.copied} workout${r.copied === 1 ? '' : 's'} to ${formatWeekRange(target)}` +
-        (r.skipped ? ` · ${r.skipped} skipped (already logged)` : ''),
+        (r.skipped ? ` · ${r.skipped} skipped (already copied or protected)` : ''),
       r.skipped > 0
     );
   };
@@ -391,7 +393,8 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
       </div>
       <div className="pf-workout-actions">
           <ActionDropdown label="Workout actions" items={[
-            { label: 'Copy week to next week', onSelect: handleCopyWeek },
+            { label: 'Copy week to next week', onSelect: () => handleCopyWeek() },
+            { label: 'Replace next week with a copy', onSelect: () => handleCopyWeek(true) },
             ...(workout ? [
               { label: 'Copy workout to date', onSelect: () => setCopyTo(addDays(selectedDate, 7)) },
               { label: 'Delete workout', onSelect: () => setConfirmDelete(true), destructive: true }

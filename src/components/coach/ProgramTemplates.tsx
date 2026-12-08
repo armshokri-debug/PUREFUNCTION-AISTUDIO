@@ -165,7 +165,7 @@ export const ProgramTemplates: React.FC<{
           return;
         }
       }
-      setFeedback(`Applied ${preview.copied} workouts to ${activeTargets.length} clients. ${preview.skipped} days with results were protected.`);
+      setFeedback(`Applied ${preview.copied} workouts to ${activeTargets.length} clients. ${preview.skipped} already applied.`);
     } catch (e) { setFeedback(e instanceof Error ? e.message : 'Unable to apply template.'); }
     finally { setBusy(false); }
   };
@@ -274,8 +274,8 @@ export const ProgramTemplates: React.FC<{
             <label className="min-w-0 text-xs font-semibold text-gray-600">Saved template
               <select aria-label="Saved template" disabled={operationLocked} value={selected.id} onChange={(e) => setSelectedId(e.target.value)} className="mt-1 w-full min-h-[44px] border rounded-xl px-3 text-base disabled:opacity-60">{templates.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.days.length} workouts)</option>)}</select>
             </label>
-            <label className="min-w-0 text-xs font-semibold text-gray-600">Destination week
-              <input aria-label="Destination week" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="mt-1 block w-full min-h-[44px] border rounded-xl px-3 text-base" />
+            <label className="min-w-0 text-xs font-semibold text-gray-600">Start date
+              <input aria-label="Start date" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="mt-1 block w-full min-h-[44px] border rounded-xl px-3 text-base" />
             </label>
           </div>
           {clients.length === 0 && <p className="text-sm text-gray-500">Create templates now and apply them after clients are assigned to you.</p>}
