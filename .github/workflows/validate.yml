@@ -25,6 +25,10 @@ jobs:
       - run: node --check scripts/backup/isolated-restore-rehearsal.cjs
       - run: npm run lint
       - run: npm test
+      - name: Verify the Phase 1 RPC proposal in disposable PostgreSQL
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pf-phase1-db" --no-save --ignore-scripts @electric-sql/pglite@0.6.2
+          PF_TEST_PGLITE_MODULE="$RUNNER_TEMP/pf-phase1-db/node_modules/@electric-sql/pglite" node supabase/qa/tests/phase1-coach-acceptance.cjs
       - run: node e2e/monitor-receiver.mjs
       - run: npx vite build --outDir dist-base-cloud --base=/PUREFUNCTION-AISTUDIO/
         env:
