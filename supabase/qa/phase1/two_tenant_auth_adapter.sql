@@ -2,6 +2,18 @@
 -- Synthetic fixture adapter: committed core Auth hook, not Production DDL.
 -- The commercial platform test uses the same allowlist table contract.
 CREATE TABLE private.coach_allowlist(email text PRIMARY KEY);
+
+-- Test-only identity probe: verifies the same JWT predicates used by the clients INSERT policy.
+CREATE FUNCTION public.pf_test_auth_context() RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $
+  SELECT jsonb_build_object(
+    'uid', auth.uid(),
+    'role', (SELECT p.role FROM public.profiles p WHERE p.id=auth.uid()),
+    'basic_is_coach', private.basic_is_coach(),
+    'email_confirmed', EXISTS(SELECT 1 FROM auth.users u WHERE u.id=auth.uid() AND u.email_confirmed_at IS NOT NULL)
+  );
+$;
+GRANT EXECUTE ON FUNCTION public.pf_test_auth_context() TO authenticated;
 create function private.link_user(uid uuid, user_email text, user_name text) returns void
 language plpgsql security definer set search_path = '' as $$
 declare

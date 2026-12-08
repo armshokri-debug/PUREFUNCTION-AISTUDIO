@@ -137,6 +137,10 @@ async function provisionClient(stack, coach, tenant) {
   const { workouts: _workouts, ...data } = profile;
   const authState = await coach.session.auth.getSession();
   assert(authState.data.session?.user?.id === coach.id, 'coach API client lost its authenticated identity');
+  const authContext = await coach.session.rpc('pf_test_auth_context');
+  assert(!authContext.error && authContext.data.uid === coach.id && authContext.data.role === 'coach' &&
+    authContext.data.basic_is_coach === true && authContext.data.email_confirmed === true,
+    'JWT authorization context mismatch: ' + JSON.stringify(authContext.data ?? authContext.error));
   const coachProfile = await coach.session.from('profiles').select('role').eq('id', coach.id).single();
   assert(!coachProfile.error && coachProfile.data.role === 'coach', 'coach profile is not visible as a coach');
   const membership = await coach.session.from('org_members').select('organization_id,org_role').eq('user_id', coach.id).single();
