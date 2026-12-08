@@ -145,14 +145,12 @@ async function provisionClient(stack, coach, tenant) {
   assert(!coachProfile.error && coachProfile.data.role === 'coach', 'coach profile is not visible as a coach');
   const membership = await coach.session.from('org_members').select('organization_id,org_role').eq('user_id', coach.id).single();
   assert(!membership.error && membership.data.org_role === 'owner', 'coach owner membership is missing');
-  const inserted = await coach.session.from('clients').insert({ id, email, coach_id: coach.id, data });
-  assert(!inserted.error, 'coach INSERT was denied: ' +
+  const inserted = await coach.session.from('clients').insert({ id, email, data })
+    .select('id,organization_id,coach_id').single();
+  assert(!inserted.error, 'coach could not create an organization-scoped client: ' +
     (inserted.error?.code ?? 'unknown') + ': ' + String(inserted.error?.message ?? '').slice(0, 180));
-  const coachRead = await coach.session.from('clients').select('id,organization_id,coach_id').eq('id', id).single();
-  assert(!coachRead.error, 'coach cannot SELECT its newly inserted client: ' +
-    (coachRead.error?.code ?? 'unknown') + ': ' + String(coachRead.error?.message ?? '').slice(0, 180));
-  assert(coachRead.data.organization_id === membership.data.organization_id && coachRead.data.coach_id === coach.id,
-    'client was not assigned to the authenticated coach organization');
+  assert(inserted.data.organization_id === membership.data.organization_id && inserted.data.coach_id === coach.id,
+    'database owner triggers did not assign the client to the authenticated coach organization');
   const service = admin(stack);
   const invitation = await service.auth.admin.generateLink({ type: 'invite', email });
   assert(!invitation.error && invitation.data.properties?.hashed_token, 'client GoTrue invitation generation failed');
@@ -169,7 +167,7 @@ async function provisionClient(stack, coach, tenant) {
   const own = await actor.from('clients').select('id,organization_id').eq('id', id).single();
   assert(!own.error && own.data.organization_id === inserted.data.organization_id, 'client cannot read its own organization record');
   console.log('PASS ' + suffix + ': real coach-created client, organization assignment and native client invite');
-  return { id, email, actor, organizationId: coachRead.data.organization_id };
+  return { id, email, actor, organizationId: inserted.data.organization_id };
 }
 
 async function insertSyntheticClient(coach, tenant, suffix) {
@@ -177,7 +175,7 @@ async function insertSyntheticClient(coach, tenant, suffix) {
   const id = 'pf-cap-' + tenant.slice(-2) + '-' + suffix + '-' + run;
   const profile = { ...createClientProfile({ name: 'Capacity ' + suffix, email, phaseNumber: 1, phaseName: 'Reposition' }), id };
   const { workouts: _workouts, ...data } = profile;
-  return coach.session.from('clients').insert({ id, email, coach_id: coach.id, data }).select('id').single();
+  return coach.session.from('clients').insert({ id, email, data }).select('id').single();
 }
 
 async function verifyTenantCapacity(stack, coach, tenant, org) {

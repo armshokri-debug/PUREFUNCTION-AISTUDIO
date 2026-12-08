@@ -12,7 +12,34 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS
   ''basic_is_coach'', private.basic_is_coach(),
   ''email_confirmed'', EXISTS(SELECT 1 FROM auth.users u WHERE u.id=auth.uid() AND u.email_confirmed_at IS NOT NULL)
 )';
+REVOKE ALL ON FUNCTION public.pf_test_auth_context() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.pf_test_auth_context() TO authenticated;
+
+-- Restore the catalog-captured owner guards omitted from the compact baseline fixture.
+CREATE FUNCTION private.basic_set_client_owner() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS
+'BEGIN
+  IF NOT private.basic_is_coach() THEN RAISE EXCEPTION ''Verified coach required'' USING ERRCODE=''42501''; END IF;
+  IF NEW.coach_id IS NOT NULL AND NEW.coach_id IS DISTINCT FROM auth.uid() THEN
+    RAISE EXCEPTION ''Cannot create a client for another coach'' USING ERRCODE=''42501'';
+  END IF;
+  NEW.coach_id := auth.uid();
+  RETURN NEW;
+END';
+CREATE TRIGGER basic_owner_on_insert BEFORE INSERT ON public.clients
+FOR EACH ROW EXECUTE FUNCTION private.basic_set_client_owner();
+
+CREATE FUNCTION private.basic_owner_immutable() RETURNS trigger
+LANGUAGE plpgsql SET search_path='' AS
+'BEGIN
+  IF NEW.coach_id IS DISTINCT FROM OLD.coach_id THEN
+    RAISE EXCEPTION ''Client owner is immutable'' USING ERRCODE=''42501'';
+  END IF;
+  RETURN NEW;
+END';
+CREATE TRIGGER basic_owner_on_update BEFORE UPDATE ON public.clients
+FOR EACH ROW EXECUTE FUNCTION private.basic_owner_immutable();
+
 create function private.link_user(uid uuid, user_email text, user_name text) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
