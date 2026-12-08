@@ -356,6 +356,64 @@ async function verifyTenantWorkout(stack, coach, client, tenant) {
   }
 }
 
+// Restore the reviewed Storage expressions already used by the private Phase 1
+// archive acceptance. The app-only schema dump excludes storage.objects.
+// Previous five-workflow green checkpoint: b75c01a0a43a35e4e1b330091d3a74da259b6862.
+// These are synthetic policy fixtures, not evidence of actual Contabo policies.
+async function verifyTenantStorage(stackA, stackB, coachA, coachB, clientA, clientB) {
+  const policies = readFileSync('supabase/qa/phase1/baseline_fixture.sql', 'utf8')
+    .split(/\r?\n/).filter(line => /^CREATE POLICY /.test(line) && line.includes(' ON storage.objects '));
+  assert.equal(policies.length, 10, 'review the Storage fixture before changing its coverage');
+  const buckets = ['client-videos', 'inbody-printouts', 'message-media'];
+  const pairs = [
+    [stackA, coachA, clientA, coachB, clientB, 'A'],
+    [stackB, coachB, clientB, coachA, clientA, 'B']
+  ];
+  for (const [stack, coach, client, foreignCoach, foreignClient, label] of pairs) {
+    localRealtimeSql(stack, policies.join('\n'));
+    const foreignSession = await foreignClient.actor.auth.getSession();
+    assert(foreignSession.data.session?.access_token, 'foreign client session missing');
+    const actorWithToken = token => createClient(stack.api, stack.anon, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      global: { headers: { Authorization: 'Bearer ' + token } }
+    });
+    const outsiders = [actorWithToken(foreignCoach.token), actorWithToken(foreignSession.data.session.access_token),
+      createClient(stack.api, stack.anon, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } })];
+    const positiveControl = actorWithToken(coach.token);
+    for (const bucket of buckets) {
+      const created = await admin(stack).storage.createBucket(bucket, { public: false });
+      assert(!created.error, label + ': private bucket creation failed: ' + bucket);
+      const name = client.id + '/acceptance.txt';
+      const content = 'synthetic tenant ' + label + ' ' + bucket;
+      const body = new TextEncoder().encode(content);
+      const uploaded = await coach.session.storage.from(bucket).upload(name, body, { contentType: 'text/plain' });
+      assert(!uploaded.error, label + ': assigned coach upload failed: ' + bucket);
+      for (const actor of [coach.session, client.actor, positiveControl]) {
+        const downloaded = await actor.storage.from(bucket).download(name);
+        assert(!downloaded.error && await downloaded.data.text() === content, label + ': authorized download mismatch: ' + bucket);
+        const signed = await actor.storage.from(bucket).createSignedUrl(name, 10);
+        assert(!signed.error && signed.data?.signedUrl, label + ': authorized signing failed: ' + bucket);
+        const url = new URL(signed.data.signedUrl);
+        assert.equal(url.origin, stack.api, 'signed URL escaped isolated origin');
+        const response = await fetch(url, { redirect: 'error', cache: 'no-store' });
+        assert(response.ok && await response.text() === content, label + ': signed download mismatch: ' + bucket);
+      }
+      for (const [index, outsider] of outsiders.entries()) {
+        const remote = outsider.storage.from(bucket);
+        assert((await remote.download(name)).error, label + ': outsider could read known object: ' + bucket);
+        assert((await remote.createSignedUrl(name, 10)).error, label + ': outsider could sign known object: ' + bucket);
+        const denied = await remote.upload(client.id + '/denied-' + index + '.txt', body, { contentType: 'text/plain' });
+        assert(denied.error, label + ': outsider could write to private folder: ' + bucket);
+      }
+      const wrongFolder = await coach.session.storage.from(bucket).upload(foreignClient.id + '/denied.txt', body, { contentType: 'text/plain' });
+      assert(wrongFolder.error, label + ': local coach could write to a foreign client folder: ' + bucket);
+      const direct = await fetch(stack.api + '/storage/v1/object/public/' + bucket + '/' + name, { redirect: 'error' });
+      assert(!direct.ok, label + ': private object available via public URL: ' + bucket);
+      console.log('PASS ' + label + ': ' + bucket + ' authorized bytes and signing; foreign and anonymous access denied');
+    }
+  }
+}
+
 /** One server per origin: the built app, plus that origin's own tenant.json. */
 const MIME = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
@@ -404,6 +462,7 @@ try {
   await verifyTenantCapacity(B, coachB, TENANT_B, ORG_B);
   await verifyTenantWorkout(A, coachA, clientA, TENANT_A);
   await verifyTenantWorkout(B, coachB, clientB, TENANT_B);
+  await verifyTenantStorage(A, B, coachA, coachB, clientA, clientB);
   const anonA = createClient(A.api, A.anon, { auth: { persistSession: false } });
   const anonB = createClient(B.api, B.anon, { auth: { persistSession: false } });
 
