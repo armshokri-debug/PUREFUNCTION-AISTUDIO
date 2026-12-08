@@ -9,7 +9,7 @@ Frozen parents: commercial foundation `8cc803936bd6612ca891c0e76c256921625584c0`
 
 ## Acceptance gates
 
-1. All integrated strict/lint/unit/browser, coach stack, platform and two-tenant CI checks pass on the new head. Investigate compatibility of versioned workout writes with private Realtime, runtime tenant binding, and commercial authorization. Do not assume separate parent suites prove cross-feature integration.
+1. All integrated strict/lint/unit/browser, coach stack, platform and two-tenant CI checks pass on the new head. The two-tenant stack applies both the commercial tenant plane and the Phase 1 coach SQL, then exercises actual GoTrue client onboarding, quota/subscription transitions, coach workout writes, private Realtime and client result logging on both isolated Supabase instances. Do not assume separate parent suites prove cross-feature integration.
 2. Validate the combined SQL order against the privately captured current Contabo schema in a disposable environment. The tenant clean-target initializer must never run on the populated operational Pure Function stack. Use a separate fresh control plane and a clean second tenant; prove role, JWT, Realtime, Storage, subscription and branding isolation. No private schema archive or credentials in Git.
 3. Keep the hosted legacy project's credential-boundary work separate (PR #92 and protected environments). No live credential reads from the draft branch.
 4. No production promotion without owner review, fresh-host capacity evidence, and a data-preserving migration/rollback plan. Do not make actual customer accounts or subscriptions as test fixtures.

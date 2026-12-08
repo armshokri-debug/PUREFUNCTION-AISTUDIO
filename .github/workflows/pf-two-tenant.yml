@@ -147,6 +147,7 @@ jobs:
             psql "$db" -X -v ON_ERROR_STOP=1 -f platform/sql/clean-target.sql >/dev/null
             psql "$db" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261025060700_pf2_signup_allowed.sql >/dev/null
             psql "$db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1.sql >/dev/null
+            psql "$db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/phase1_coach_acceptance.sql >/dev/null
             psql "$db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1_realtime.sql >/dev/null
             psql "$db" -X -v ON_ERROR_STOP=1 -f platform/sql/tenant-plane.sql >/dev/null
             psql "$db" -X -c "NOTIFY pgrst,'reload schema'" >/dev/null

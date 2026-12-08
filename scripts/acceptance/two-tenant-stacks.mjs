@@ -13,6 +13,9 @@ import http from 'node:http';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
+import { createClientProfile } from '../../src/lib/clients.ts';
+import { blankWorkout } from '../../src/lib/workouts.ts';
+import { workoutResults } from '../../src/cloud/workoutResults.ts';
 import { chromium } from 'playwright';
 
 const [statusPathA, statusPathB, dist] = process.argv.slice(2);
@@ -77,11 +80,11 @@ const admin = (stack) => createClient(stack.api, stack.service, {
 async function provisionCoach(stack, tenant, org) {
   const email = `tenant-${tenant.slice(-2)}-${run}@example.test`;
   const client = admin(stack);
+  const termEnd = new Date(Date.now() + 365 * 86400000).toISOString();
   const applied = await client.rpc('pf_tenant_apply', {
     p_tenant: tenant, p_revision: 1, p_name: org.name, p_accent: org.accent,
-    p_owner_email: email, p_subscription: 'active',
-    p_term_end: new Date(Date.now() + 365 * 86400000).toISOString(),
-    p_max_clients: 50, p_max_coaches: 10,
+    p_owner_email: email, p_subscription: 'active', p_term_end: termEnd,
+    p_max_clients: 1, p_max_coaches: 1,
   });
   // Log only a safe code/status, never credentials, tokens, SQL or row data.
   if (applied.error) {
@@ -122,7 +125,149 @@ async function provisionCoach(stack, tenant, org) {
   const membership = await session.from('org_members').select('org_role').eq('user_id',id).single();
   assert(!membership.error && membership.data?.org_role === 'owner', 'tenant trigger did not create owner membership');
   console.log('PASS provisioning, signup admission, native invite, recovery, coach and owner membership');
-  return { email, id, session, token: signed.data.session.access_token };
+  return { email, id, session, token: signed.data.session.access_token, termEnd };
+}
+
+
+async function provisionClient(stack, coach, tenant) {
+  const suffix = tenant.slice(-2);
+  const email = 'client-' + suffix + '-' + run + '@example.test';
+  const id = 'pf-client-' + suffix + '-' + run;
+  const profile = { ...createClientProfile({ name: 'Synthetic athlete ' + suffix, email, phaseNumber: 1, phaseName: 'Reposition' }), id };
+  const { workouts: _workouts, ...data } = profile;
+  const inserted = await coach.session.from('clients').insert({ id, email, coach_id: coach.id, data })
+    .select('id,organization_id').single();
+  assert(!inserted.error, 'coach could not create an organization-scoped client: ' + (inserted.error?.code ?? 'unknown'));
+  const membership = await coach.session.from('org_members').select('organization_id').eq('user_id', coach.id).single();
+  assert(!membership.error && inserted.data.organization_id === membership.data.organization_id,
+    'client was not assigned to the coach organization');
+  const service = admin(stack);
+  const invitation = await service.auth.admin.generateLink({ type: 'invite', email });
+  assert(!invitation.error && invitation.data.properties?.hashed_token, 'client GoTrue invitation generation failed');
+  const actor = createClient(stack.api, stack.anon, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
+  });
+  const verified = await actor.auth.verifyOtp({ type: 'invite', token_hash: invitation.data.properties.hashed_token });
+  assert(!verified.error && verified.data.session && verified.data.user, 'client GoTrue invitation verification failed');
+  const changed = await actor.auth.updateUser({ password: password + 'C' });
+  assert(!changed.error, 'client invitation password setup failed');
+  const clientProfile = await actor.from('profiles').select('id,role,client_id').eq('id', verified.data.user.id).single();
+  assert(!clientProfile.error && clientProfile.data.role === 'client' && clientProfile.data.client_id === id,
+    'native Auth hook did not create the scoped client profile');
+  const own = await actor.from('clients').select('id,organization_id').eq('id', id).single();
+  assert(!own.error && own.data.organization_id === inserted.data.organization_id, 'client cannot read its own organization record');
+  console.log('PASS ' + suffix + ': real coach-created client, organization assignment and native client invite');
+  return { id, email, actor, organizationId: inserted.data.organization_id };
+}
+
+async function insertSyntheticClient(coach, tenant, suffix) {
+  const email = 'capacity-' + tenant.slice(-2) + '-' + suffix + '-' + run + '@example.test';
+  const id = 'pf-cap-' + tenant.slice(-2) + '-' + suffix + '-' + run;
+  const profile = { ...createClientProfile({ name: 'Capacity ' + suffix, email, phaseNumber: 1, phaseName: 'Reposition' }), id };
+  const { workouts: _workouts, ...data } = profile;
+  return coach.session.from('clients').insert({ id, email, coach_id: coach.id, data }).select('id').single();
+}
+
+async function verifyTenantCapacity(stack, coach, tenant, org) {
+  const service = admin(stack);
+  const blockedClient = await insertSyntheticClient(coach, tenant, 'active-limit');
+  assert.equal(blockedClient.error?.code, 'PT402', 'active client quota was not enforced');
+  const extraEmail = 'coach-cap-' + tenant.slice(-2) + '-' + run + '@example.test';
+  const extraUser = await service.auth.admin.createUser({ email: extraEmail, password: password + 'Q', email_confirm: true });
+  assert(!extraUser.error && extraUser.data.user, 'synthetic capacity identity could not be created');
+  const blockedCoach = await service.from('profiles').insert({ id: extraUser.data.user.id, role: 'coach', display_name: 'Over capacity' });
+  assert.equal(blockedCoach.error?.code, 'PT402', 'active coach quota was not enforced');
+  await service.auth.admin.deleteUser(extraUser.data.user.id);
+
+  const update = async (revision, subscription, maxClients, maxCoaches) => {
+    const result = await service.rpc('pf_tenant_apply', {
+      p_tenant: tenant, p_revision: revision, p_name: org.name, p_accent: org.accent,
+      p_owner_email: coach.email, p_subscription: subscription, p_term_end: coach.termEnd,
+      p_max_clients: maxClients, p_max_coaches: maxCoaches
+    });
+    assert(!result.error, 'tenant revision ' + revision + ' failed: ' + (result.error?.code ?? 'unknown'));
+    return result.data;
+  };
+  const pastDue = await update(2, 'past_due', 2, 2);
+  assert.equal(pastDue.clients_used, 1, 'past-due update corrupted existing client usage');
+  const blockedPastDue = await insertSyntheticClient(coach, tenant, 'past-due');
+  assert.equal(blockedPastDue.error?.code, 'PT402', 'past-due subscription allowed new capacity');
+  const active = await update(3, 'active', 2, 2);
+  assert.equal(active.clients_used, 1, 'reactivation changed existing client usage');
+  const added = await insertSyntheticClient(coach, tenant, 'reactivated');
+  assert(!added.error, 'reactivated subscription did not permit available capacity');
+  const deleted = await coach.session.from('clients').delete().eq('id', added.data.id).select('id').single();
+  assert(!deleted.error && deleted.data.id === added.data.id, 'synthetic capacity cleanup failed');
+  const receipt = await update(3, 'active', 2, 2);
+  assert.equal(receipt.clients_used, 1, 'client usage counter did not decrement after deletion');
+  assert.equal(receipt.coaches_used, 1, 'coach usage counter changed after rejected provisioning');
+  console.log('PASS ' + tenant.slice(-2) + ': client/coach quota, past-due denial, reactivation and usage accounting');
+}
+
+async function verifyTenantWorkout(stack, coach, client, tenant) {
+  const suffix = tenant.slice(-2);
+  const id = 'pf-workout-' + suffix + '-' + run;
+  const date = '2026-12-28';
+  const workout = {
+    ...blankWorkout(date), id, title: 'Tenant acceptance workout',
+    blocks: [{
+      id: 'pf-block-' + suffix + '-' + run, exerciseId: 'synthetic-hold', name: 'Synthetic hold',
+      sets: 1, reps: '8', loadKg: 0, restSec: 30, notes: '',
+      loggedSets: [{ setNumber: 1, kg: null, reps: null, completed: false }]
+    }]
+  };
+  const create = await coach.session.rpc('save_coach_workout_batch', {
+    p_changes: [{ id, client_id: client.id, date, data: workout, expected_version: null }]
+  });
+  assert(!create.error, 'tenant coach could not save a workout: ' + (create.error?.code ?? 'unknown'));
+  const initial = await client.actor.from('workouts').select('data,updated_at').eq('id', id).single();
+  assert(!initial.error && initial.data.data.title === workout.title, 'tenant client cannot read the assigned workout');
+  const session = await client.actor.auth.getSession();
+  assert(session.data.session?.access_token, 'client session missing for Realtime');
+  await client.actor.realtime.setAuth(session.data.session.access_token);
+  let received = null;
+  const channel = client.actor.channel('pf-phase4-' + suffix + '-' + run).on('postgres_changes',
+    { event: 'UPDATE', schema: 'public', table: 'workouts' },
+    event => { if (event.new?.id === id) received = event.new; });
+  try {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(Error('tenant Realtime subscription timed out')), 10000);
+      channel.subscribe(state => {
+        if (state === 'SUBSCRIBED') { clearTimeout(timeout); resolve(); }
+        else if (['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(state)) {
+          clearTimeout(timeout); reject(Error('tenant Realtime subscription ' + state));
+        }
+      });
+    });
+    const revised = { ...initial.data.data, title: 'Coach update over tenant Realtime' };
+    const update = await coach.session.rpc('save_coach_workout_batch', {
+      p_changes: [{ id, client_id: client.id, date, data: revised, expected_version: initial.data.updated_at }]
+    });
+    assert(!update.error, 'tenant coach update failed: ' + (update.error?.code ?? 'unknown'));
+    for (let i = 0; i < 100 && !received; i++) await sleep(100);
+    assert(received?.data?.title === revised.title, 'assigned client did not receive its tenant Realtime update');
+    const latest = await client.actor.from('workouts').select('data,updated_at').eq('id', id).single();
+    assert(!latest.error, 'client could not reload the coach revision');
+    const completed = {
+      ...latest.data.data, status: 'completed', completedAt: new Date().toISOString(),
+      blocks: latest.data.data.blocks.map(block => ({
+        ...block, rpe: 7,
+        loggedSets: block.loggedSets.map(set => ({ ...set, kg: 10, reps: 8, completed: true, durationSec: 45 }))
+      }))
+    };
+    const result = await client.actor.rpc('save_workout_results_secure', {
+      p_workout_id: id, p_client_id: client.id, p_expected_version: latest.data.updated_at,
+      p_results: workoutResults(completed)
+    });
+    assert(!result.error, 'tenant client result logging failed: ' + (result.error?.code ?? 'unknown'));
+    const saved = await coach.session.from('workouts').select('data').eq('id', id).single();
+    assert(!saved.error && saved.data.data.status === 'completed' &&
+      saved.data.data.blocks[0].loggedSets[0].durationSec === 45,
+      'coach could not read the client completed timed result');
+    console.log('PASS ' + suffix + ': tenant-scoped coach workout, private Realtime and client result logging');
+  } finally {
+    await client.actor.removeChannel(channel);
+  }
 }
 
 /** One server per origin: the built app, plus that origin's own tenant.json. */
@@ -167,6 +312,12 @@ try {
   // ---- each stack carries its own identity -----------------------------------
   const coachA = await provisionCoach(A, TENANT_A, ORG_A);
   const coachB = await provisionCoach(B, TENANT_B, ORG_B);
+  const clientA = await provisionClient(A, coachA, TENANT_A);
+  const clientB = await provisionClient(B, coachB, TENANT_B);
+  await verifyTenantCapacity(A, coachA, TENANT_A, ORG_A);
+  await verifyTenantCapacity(B, coachB, TENANT_B, ORG_B);
+  await verifyTenantWorkout(A, coachA, clientA, TENANT_A);
+  await verifyTenantWorkout(B, coachB, clientB, TENANT_B);
   const anonA = createClient(A.api, A.anon, { auth: { persistSession: false } });
   const anonB = createClient(B.api, B.anon, { auth: { persistSession: false } });
 
@@ -185,6 +336,11 @@ try {
     headers: { apikey: B.anon, authorization: `Bearer ${coachA.token}` },
   });
   check([401, 403].includes(crossRead.status), "tenant A's token is rejected by tenant B, not merely filtered to zero rows");
+  const clientSessionA = await clientA.actor.auth.getSession();
+  const crossClientRead = await fetch(B.api + '/rest/v1/clients?select=id', {
+    headers: { apikey: B.anon, authorization: 'Bearer ' + clientSessionA.data.session.access_token },
+  });
+  check([401, 403].includes(crossClientRead.status), "tenant B rejects tenant A's client token");
 
   const ownRead = await fetch(`${A.api}/rest/v1/clients?select=id`, {
     headers: { apikey: A.anon, authorization: `Bearer ${coachA.token}` },
