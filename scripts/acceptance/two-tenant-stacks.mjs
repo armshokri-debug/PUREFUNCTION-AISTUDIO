@@ -172,7 +172,7 @@ async function provisionClient(stack, coach, tenant) {
   assert(!clientProfile.error && clientProfile.data.role === 'client' && clientProfile.data.client_id === id,
     'native Auth hook did not create the scoped client profile');
   const own = await actor.from('clients').select('id,organization_id').eq('id', id).single();
-  assert(!own.error && own.data.organization_id === inserted.data.organization_id, 'client cannot read its own organization record');
+  assert(!own.error && own.data.organization_id === serviceRow.data.organization_id, 'client cannot read its own organization record');
   console.log('PASS ' + suffix + ': real coach-created client, organization assignment and native client invite');
   return { id, email, actor, organizationId: serviceRow.data.organization_id };
 }
