@@ -79,7 +79,10 @@ async function browserCheck(browser, dir, gateway, expectedBrand) {
     await context.route('**/*', route => {
       const target = new URL(route.request().url());
       const allowed = target.origin === origin || target.origin === gateway;
-      if (!allowed) offOrigin = true;
+      // The existing shell includes an optional Google Fonts stylesheet.
+      const font = (target.origin === 'https://fonts.googleapis.com' && route.request().resourceType() === 'stylesheet') ||
+        (target.origin === 'https://fonts.gstatic.com' && route.request().resourceType() === 'font');
+      if (!allowed && !font) offOrigin = true;
       return allowed ? route.continue() : route.abort();
     });
     const page = await context.newPage();
@@ -101,7 +104,7 @@ let observer;
 let committed = false;
 try {
   assert(process.argv.length === 5 && /^[a-f0-9]{40}$/.test(release) && sha.test(manifestSha));
-  assert(process.platform === 'linux' && process.env.CI !== 'true' &&
+  assert(process.platform === 'linux' && process.env.CI !== 'true' && process.env.GITHUB_ACTIONS !== 'true' &&
     Object.values(networkInterfaces()).flat().every(address => address.internal),
   'dedicated Linux network namespace with loopback only required');
   assert.equal(command('git', ['rev-parse', 'HEAD']), release);
