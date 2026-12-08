@@ -13,6 +13,18 @@ BEGIN
     RAISE EXCEPTION 'non-operator read the organizations';
   EXCEPTION WHEN SQLSTATE '42501' THEN NULL;
   END;
+  BEGIN
+    PERFORM public.pf_platform_create('unauthorized-org','Unauthorized','owner@example.test',
+      '#229966','starter','2099-01-01T00:00:00Z');
+    RAISE EXCEPTION 'non-operator registered an organization';
+  EXCEPTION WHEN SQLSTATE '42501' THEN NULL;
+  END;
+  BEGIN
+    PERFORM public.pf_platform_update('30000000-0000-4000-8000-000000000002',1,'Unauthorized',
+      '#229966','starter','active','2099-01-01T00:00:00Z');
+    RAISE EXCEPTION 'non-operator changed a subscription';
+  EXCEPTION WHEN SQLSTATE '42501' THEN NULL;
+  END;
   IF has_function_privilege(current_user, 'public.pf_platform_desired(text)', 'EXECUTE') OR
      has_function_privilege(current_user, 'public.pf_platform_record_applied(uuid,integer,integer,integer)', 'EXECUTE') THEN
     RAISE EXCEPTION 'worker-only privileges granted to a browser';

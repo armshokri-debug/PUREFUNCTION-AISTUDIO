@@ -25,3 +25,27 @@ Run `sql/clean-target.sql` before applying the existing Phase 1 SQL and its Real
 The disposable PostgreSQL test uses the repository's synthetic Phase 1 DDL and a simulated Auth hook. It verifies clean-target rejection, registration and retries, operator permissions, mismatched organization IDs, revision ordering and subscription caps. It creates a fresh control database and two independent tenant databases. Run `platform/test/acceptance.cjs` against a disposable PostgreSQL instance on loopback with `PF_TEST_POSTGRES_PORT`, `PF_TEST_POSTGRES_USER` and `PF_TEST_PG_MODULE` pointing to an installed `pg` module if it is outside normal resolution. The browser test uses a mock brand RPC on a build configured with the documented synthetic tenant ID.
 
 Acceptance on the private Contabo environment still requires real isolated Supabase services: compare the reviewed schema and RLS, verify both tenants' token rejection at the other's API, then test sign-in, invitation, recovery, coach/client workouts, reports, media bytes, private Realtime, branding, plan updates, parallel quota writes and the second organization's onboarding. Confirm one fresh backup recovery and one branded inbox receipt. There is no legacy customer data migration or migration replay in this acceptance plan.
+
+## Second tenant and recovery
+
+From an approved private checkout, use the registered revision and a separately prepared, empty application stack. The same clean-target guard, schema-only restore and combined SQL used by the two-tenant check remain prerequisites. Keep the new frontend and gateway private until acceptance.
+
+```sh
+node platform/bin/admin.mjs provision "$PRIVATE_PROVISION_PLAN"
+```
+
+Use the worker environment described for `apply`. Set `PF_PROVISION_PLAN_SHA` to the independently reviewed SHA-256 of the private plan. The JSON plan contains:
+
+- `slug`, `tenantId`, numeric `revision`, `appOrigin`, `apiOrigin`, `storageId`, and `backupId`.
+- An `existing` inventory with `tenantId`, `appOrigin`, `apiOrigin`, `storageId`, `backupId`, `publicKeySha`, `workerTokenSha`, `emailCredentialSha` and `signingKeyShas`. Record SHA-256 of the existing key or token value and the fingerprints returned by `signingIdentities` in `bin/tenant-release.mjs` from its previously verified public JWKS. Keep raw secrets in their separate stores.
+- The new `email` inventory with `appUrl`, `authSiteUrl`, root-origin `redirects`, `brand`, plain `sender` address, `credentialSha` and `transport` (`sink` or `verified-provider`). Record the effective Edge and Auth settings privately. The command compares this inventory and the live new public signing identity. Provider verification, credentials on the host, and inbox delivery need the separate consented check.
+
+Only a matching live brand and central acknowledgement return the public `tenantConfig` and operational receipt. Stage that config as `tenant.json` under the dedicated origin. Preserve the private stack on error. Retry the exact plan after a lost apply or acknowledgement response. A stale revision or mismatched binding requires reviewing the registry again. Startup, restoration, routing, email and public publication remain separate operator actions.
+
+## Isolated Contabo handoff
+
+One private handoff should identify the authorized operator/host, reviewed checkout and tenant registry revision, independently verified schema and encrypted backup receipts, and the consented email sink or inbox. Retain credentials and private manifests on that path.
+
+1. **Capacity and limits.** Run `node platform/bin/host-capacity.mjs "$PRIVATE_CAPACITY_BUDGET"` on the intended isolated host. The JSON fields are `dataPath`, `tenantVcpu`, `reserveVcpu`, `tenantRamMiB`, `reserveRamMiB`, `tenantDiskMiB`, `backupScratchMiB`, and `reserveDiskMiB`. Check every separate data/backup filesystem. A passing point-in-time check still requires comparing peak application and backup load with both tenants running. Use approved Docker CPU and memory limits per service, disk/log quotas, a swap policy, and measured headroom for PostgreSQL, Storage, and the existing stack before authorizing a host.
+2. **Monitoring and scheduling.** Keep the existing tenant and control-plane schedules active. Stage one separate, privately configured backup service and randomized, staggered timer per new tenant, using the approved backup method and distinct off-host destinations and key custody. Review catch-up behavior before enabling persistent timers. Set alert thresholds for disk and backup age, failed or overlapping backup runs, RSS/OOM and CPU pressure, API/DB/Auth/Storage/Realtime availability, and email failures. Confirm alerts through the approved private receiver.
+3. **Recovery and release.** Verify a scheduled encrypted backup, independent key recovery and a restore to fresh isolated volumes. Compare database/Auth identity, Storage bytes and runtime configuration. Run the existing-organization rehearsal separately and preserve prior artifacts. Require review of both sanitized receipts, capacity evidence and the consented email result before any account action or public routing.

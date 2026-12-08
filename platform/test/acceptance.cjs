@@ -4,6 +4,7 @@ const {resolve}=require('node:path');
 const assert=require('node:assert/strict');
 const execute=require('node:util').promisify(require('node:child_process').execFile);
 const {setTimeout:delay}=require('node:timers/promises');
+const {testProvisioning}=require('./provisioning.cjs');
 const root = resolve(__dirname, '../..');
 const port = Number(process.env.PF_TEST_POSTGRES_PORT);
 const user = process.env.PF_TEST_POSTGRES_USER;
@@ -163,8 +164,7 @@ async function main() {
     const {rows:[{state}]}=await control.query("SELECT public.pf_platform_desired('second-org') AS state");
     const arguments_=[state.id,state.revision,state.name,state.accent,state.owner_email,state.subscription,
       state.term_end,state.max_clients,state.max_coaches];
-    const {rows:[{receipt}]}=await second.query("SELECT public.pf_tenant_apply($1,$2,$3,$4,$5,$6,$7,$8,$9) AS receipt",arguments_);
-    await control.query("SELECT public.pf_platform_record_applied($1,$2,$3,$4)",[receipt.id,receipt.revision,receipt.clients_used,receipt.coaches_used]);
+    await testProvisioning(control,second,state);
     await assert.rejects(first.query("SELECT public.pf_tenant_apply($1,$2,$3,$4,$5,$6,$7,$8,$9)",arguments_),{code:'PT409'});
     const {rows:[isolated]}=await second.query("SELECT (SELECT count(*)::int FROM public.clients) AS clients, (SELECT count(*)::int FROM auth.users) AS accounts, public.pf_tenant_brand()->>'name' AS brand");
     assert.deepEqual(isolated,{clients:0, accounts:0, brand:'Second organization'});

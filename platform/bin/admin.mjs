@@ -1,16 +1,13 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
+import { fingerprint, originOf, signingIdentities, validateRelease } from './tenant-release.mjs';
 
 function connection(prefix, bearerName) {
-  const origin = new URL(process.env[`${prefix}_URL`] ?? '');
+  const origin = originOf(process.env[`${prefix}_URL`]);
   const key = process.env[`${prefix}_API_KEY`];
   const bearer = process.env[bearerName];
-  const loopback = ['127.0.0.1', '[::1]', 'localhost'].includes(origin.hostname);
-  if (!key || !bearer || origin.username || origin.password || origin.search || origin.hash ||
-      origin.pathname !== '/' || !(origin.protocol === 'https:' || loopback && origin.protocol === 'http:')) {
-    throw new Error('Use an HTTPS API origin or a loopback tunnel and dedicated credentials.');
-  }
-  return { origin: origin.origin, key, bearer };
+  if (!key || !bearer) throw new Error('Dedicated API credentials are required.');
+  return { origin, key, bearer };
 }
 
 async function rpc(connection, name, args) {
@@ -19,7 +16,7 @@ async function rpc(connection, name, args) {
     redirect: 'error',
     headers: {
       apikey: connection.key,
-      authorization: `Bearer ${connection.bearer}`,
+      ...(connection.bearer ? { authorization: `Bearer ${connection.bearer}` } : {}),
       'content-type': 'application/json'
     },
     body: JSON.stringify(args),
@@ -33,7 +30,7 @@ async function rpc(connection, name, args) {
   return result;
 }
 
-async function provision(slug) {
+async function provision(slug, plan) {
   if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(slug ?? '')) {
     throw new Error('A valid registered organization slug is required.');
   }
@@ -45,6 +42,18 @@ async function provision(slug) {
   const state = await rpc(control, 'pf_platform_desired', { p_slug: slug });
   if (!state || state.slug !== slug || state.id !== process.env.PF_EXPECTED_TENANT_ID) {
     throw new Error('The requested organization does not match the provisioner assignment.');
+  }
+  const config = plan && validateRelease(plan, control, tenant, state);
+  const anonymous = { ...tenant, bearer: tenant.key.startsWith('sb_publishable_') ? null : tenant.key };
+  if (config) {
+    const response = await fetch(tenant.origin + '/auth/v1/.well-known/jwks.json', {
+      redirect: 'error', headers: { apikey: tenant.key }, signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw new Error('Unable to verify the new tenant Auth signing identity.');
+    const signing = signingIdentities(await response.json());
+    if (signing.some(sha => plan.existing.signingKeyShas.includes(sha))) {
+      throw new Error('The new tenant shares an Auth signing key with the existing tenant.');
+    }
   }
   const receipt = await rpc(tenant, 'pf_tenant_apply', {
     p_tenant: state.id,
@@ -61,20 +70,34 @@ async function provision(slug) {
       ![receipt.clients_used, receipt.coaches_used].every(n => Number.isSafeInteger(n) && n >= 0)) {
     throw new Error('Tenant receipt does not match the requested organization and revision.');
   }
+  if (config) {
+    const brand = await rpc(anonymous, 'pf_tenant_brand', {});
+    if (brand?.id !== state.id || brand.name !== config.name || brand.accent !== config.accent) {
+      throw new Error('The tenant brand is not verified. Keep routing private and retry the same revision.');
+    }
+  }
   await rpc(control, 'pf_platform_record_applied', {
     p_id: receipt.id, p_revision: receipt.revision,
     p_clients: receipt.clients_used, p_coaches: receipt.coaches_used
   });
-  return receipt;
+  return config ? { receipt, tenantConfig: config } : receipt;
 }
 
 async function main() {
   const [command, argument, ...extra] = process.argv.slice(2);
-  if (extra.length || !['list', 'create', 'update', 'apply'].includes(command) ||
+  if (extra.length || !['list', 'create', 'update', 'apply', 'provision'].includes(command) ||
       (command === 'list' ? argument !== undefined : !argument)) {
-    throw new Error('Usage: admin.mjs list | create <json-file> | update <json-file> | apply <slug>');
+    throw new Error('Usage: admin.mjs list | create <json-file> | update <json-file> | apply <slug> | provision <private-plan.json>');
   }
   if (command === 'apply') return provision(argument);
+  if (command === 'provision') {
+    const bytes = await readFile(argument);
+    if (fingerprint(bytes) !== process.env.PF_PROVISION_PLAN_SHA) {
+      throw new Error('The private provisioning plan SHA-256 does not match.');
+    }
+    const plan = JSON.parse(bytes);
+    return provision(plan.slug, plan);
+  }
   const control = connection('PF_CONTROL', 'PF_CONTROL_OPERATOR_TOKEN');
   if (command === 'list') return rpc(control, 'pf_platform_snapshot', {});
   const data = JSON.parse(await readFile(argument, 'utf8'));
