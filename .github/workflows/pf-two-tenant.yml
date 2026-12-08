@@ -150,6 +150,7 @@ jobs:
             psql "$db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/phase1_coach_acceptance.sql >/dev/null
             psql "$db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/coaching_intelligence_phase1_realtime.sql >/dev/null
             psql "$db" -X -v ON_ERROR_STOP=1 -f platform/sql/tenant-plane.sql >/dev/null
+            psql "$db" -X -v ON_ERROR_STOP=1 -f supabase/qa/phase1/tenant_access_probe.sql >/dev/null
             psql "$db" -X -c "NOTIFY pgrst,'reload schema'" >/dev/null
             echo "PASS stack $id schema applied"
           done
