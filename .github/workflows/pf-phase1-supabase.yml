@@ -1,0 +1,16 @@
+name: Phase 1 isolated Supabase acceptance
+# Direct Production reads retired. Run the private archive acceptance after
+# the protected trusted export, from the exact reviewed release checkout.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-phase1-supabase:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require private evidence
+        run: |
+          echo 'BLOCKED: use scripts/migration/verify-schema-archive.sh with suite phase1 and record private acceptance evidence.'
+          exit 1

@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useState } from 'react';
 import { useSession } from './cloud/Session';
 import { isCoachSignup } from '../supabase/functions/_shared/app-url';
-import { AuthScreen, LoadingScreen, NewPasswordScreen, ResetCompleteScreen, NoAccessScreen, AcceptInvitationScreen, CoachInviteSessionScreen } from './cloud/AuthScreen';
+import { AuthScreen, LoadingScreen, RecoveryLinkScreen, NewPasswordScreen, ResetCompleteScreen, NoAccessScreen, AcceptInvitationScreen, CoachInviteSessionScreen } from './cloud/AuthScreen';
 import { refCodeFromUrl } from './cloud/referrals';
 import { reportError } from './lib/monitoring';
 
@@ -39,6 +39,7 @@ function EntryRoute() {
   if (coachSignup && isCoachSignup(window.location.search) && (status === 'ready' || status === 'no-access')) return <CoachInviteSessionScreen onContinue={continueSession} />;
   if (status === 'no-access') return <NoAccessScreen />;
   if (status === 'invite') return <AcceptInvitationScreen />;
+  if (status === 'recovery-link') return <RecoveryLinkScreen />;
   if (status === 'reset') return <NewPasswordScreen />;
   if (status === 'reset-complete') return <ResetCompleteScreen />;
   return <CloudApp key={profile!.id} profile={profile!} />;

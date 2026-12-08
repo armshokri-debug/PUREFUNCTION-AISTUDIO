@@ -2,7 +2,7 @@ name: Recovery validation
 on:
   pull_request:
   push:
-    branches: [main, recovery/stability-2026-11-13]
+    branches: [main, recovery/stability-2026-11-13, release/2026-12]
 permissions:
   contents: read
 jobs:
@@ -25,11 +25,14 @@ jobs:
       - run: node --check scripts/backup/isolated-restore-rehearsal.cjs
       - run: npm run lint
       - run: npm test
+      # One non-destructive report of every release gate and its owner action.
+      - run: node scripts/acceptance/release-gates.mjs
+      - name: Verify the Phase 1 RPC proposal in disposable PostgreSQL
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pf-phase1-db" --no-save --ignore-scripts @electric-sql/pglite@0.6.2
+          PF_TEST_PGLITE_MODULE="$RUNNER_TEMP/pf-phase1-db/node_modules/@electric-sql/pglite" node supabase/qa/tests/phase1-coach-acceptance.cjs
       - run: node e2e/monitor-receiver.mjs
       - run: npx vite build --outDir dist-base-cloud --base=/PUREFUNCTION-AISTUDIO/
-        env:
-          VITE_SUPABASE_URL: https://mock.supabase.co
-          VITE_SUPABASE_ANON_KEY: anon
       - run: npx vite build --outDir dist-base --base=/PUREFUNCTION-AISTUDIO/
       - run: node e2e/pwa.cjs dist-base /PUREFUNCTION-AISTUDIO/
       - run: docker build -t pf-monitor-ci server/monitor
@@ -47,9 +50,21 @@ jobs:
       - run: node e2e/trainer-builder.cjs dist
       - run: node e2e/weekly-workout-board.cjs dist
       - run: node e2e/pwa.cjs dist
+      # One artifact, many origins: the tenant is supplied at runtime.
       - run: npx vite build --outDir dist-cloud --base=/
-        env:
-          VITE_SUPABASE_URL: https://mock.supabase.co
-          VITE_SUPABASE_ANON_KEY: anon
+      - name: Provision the mock cloud tenant beside the built app
+        run: |
+          node -e "require('fs').writeFileSync('dist-cloud/tenant.json', JSON.stringify({mode:'cloud',supabaseUrl:'https://mock.supabase.co',supabaseKey:'sb_publishable_test_anon'}, null, 2))"
       - run: node e2e/cloud-flow.cjs dist-cloud
       - run: node e2e/program-template-preview.cjs dist-cloud
+      - name: Runtime tenant configuration across two origins
+        run: node e2e/tenant-config.cjs dist-cloud visual-review
+      # A build must never carry an organisation's connection details. The last
+      # allowlisted mention of the production host is the guard in
+      # src/lib/testClient.ts, which never forms a complete URL.
+      - name: Refuse a build that embeds a tenant
+        run: |
+          if grep -rl 'https://rugwzvztweiffprkxfdc' dist dist-cloud dist-base dist-base-cloud; then
+            echo 'BLOCKED: a build embeds the production tenant address'
+            exit 1
+          fi

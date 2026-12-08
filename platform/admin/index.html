@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Organization administration</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; background: #f5f6f3; color: #17241d; }
+    body { margin: 0; }
+    main { max-width: 62rem; margin: auto; padding: 1.25rem; }
+    header, article, form { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+    header { align-items: center; justify-content: space-between; }
+    form, article { background: white; border: 1px solid #d5ded6; border-radius: .75rem; padding: 1rem; margin: .75rem 0; }
+    article { align-items: center; justify-content: space-between; }
+    article p { margin: .35rem 0; }
+    label { display: grid; gap: .25rem; flex: 1 1 12rem; min-width: 0; }
+    input, select, button { box-sizing: border-box; min-height: 44px; font: inherit; border: 1px solid #718a7a; border-radius: .4rem; padding: .5rem; }
+    input, select { width: 100%; }
+    button { background: #194733; color: white; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: wait; }
+    [role=alert] { color: #9e2424; }
+    h1 { font-size: clamp(1.35rem, 3vw, 2rem); }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="./main.tsx"></script>
+</body>
+</html>

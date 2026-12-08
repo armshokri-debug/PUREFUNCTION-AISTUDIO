@@ -1,3 +1,5 @@
+import { cloudConfigured } from '../cloud/tenantConfig';
+
 import { ClientProfile, ClientSection, MonthlyReportData } from '../types';
 import { WEIGHT_UNIT } from './units';
 import { addDays, startOfWeek, todayISO } from './workouts';
@@ -45,7 +47,7 @@ export interface ClientDeletionEnv {
  */
 export function canPermanentlyDeleteClient(
   env: ClientDeletionEnv = {
-    isCloud: Boolean(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY),
+    isCloud: cloudConfigured(),
     enableSafeDeleteFlag: import.meta.env.VITE_ENABLE_SAFE_CLIENT_DELETE as string | undefined
   }
 ): boolean {
@@ -96,7 +98,7 @@ export function createClientProfile(input: {
       skeletalMuscleMass: 0,
       bodyFatMass: 0,
       bodyFatPercent: 0,
-      visceralFatLevel: 0,
+      visceralFatLevel: null,
       bmr: 0,
       inBodyScore: 0,
       segments: { leftArm: 0, rightArm: 0, trunk: 0, leftLeg: 0, rightLeg: 0 },

@@ -1,6 +1,7 @@
 // Cloud end-to-end: coach and client on separate devices against the in-memory Supabase.
 // Usage: node e2e/cloud-flow.cjs <dist dir built with VITE_SUPABASE_URL=https://mock.supabase.co> [shots dir]
-const { chromium } = require('playwright');
+const { chromium, webkit } = require('playwright');
+const engine = process.env.PF_BROWSER === 'webkit' ? webkit : chromium;
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -30,9 +31,9 @@ const today = iso(new Date());
 
 (async () => {
   const mock = createMock({ coachEmail: 'coach@example.com' });
-  const b = await chromium.launch(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {});
+  const b = await engine.launch(engine === chromium && process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {});
   const open = async (viewport) => {
-    const ctx = await b.newContext({ viewport });
+    const ctx = await b.newContext({ viewport, serviceWorkers: 'block' });
     await ctx.route('https://mock.supabase.co/**', mock.handler);
     await ctx.routeWebSocket(/wss:\/\/mock\.supabase\.co\/.*/, mock.wsHandler);
     const p = await ctx.newPage();
@@ -51,8 +52,9 @@ const today = iso(new Date());
     if (name) await p.getByLabel('Your name').fill(name);
     await p.getByLabel('Email').fill(email);
     await p.getByLabel('Password').fill(pw);
+    const response = p.waitForResponse(r => r.url().endsWith('/functions/v1/sign-up') && r.request().method() === 'POST');
     await p.locator('form button[type=submit]').click();
-    await p.waitForTimeout(300);
+    await response;
     await verify(p, email);
   };
   const shot = (p, n) => shots && p.screenshot({ path: `${shots}/${n}.png` });
@@ -382,6 +384,8 @@ const today = iso(new Date());
 
   // client logs and finishes
   const postsBefore = mock.log.filter((l) => l.startsWith('POST /rest/v1/workouts')).length;
+  await R.getByLabel('Set 1 duration', { exact: true }).first().fill('1 min');
+  await R.getByLabel('Set 1 duration', { exact: true }).first().blur();
   await R.locator('[aria-label="Complete set 1"]').first().click();
   await R.getByRole('button', { name: 'Skip' }).click().catch(() => {});
   await R.getByRole('button', { name: '8', exact: true }).first().click();
@@ -391,6 +395,7 @@ const today = iso(new Date());
   await R.getByRole('button', { name: /^Finish workout \(/ }).click();
   await R.waitForTimeout(1500);
   const wAfter = mock.db.workouts.find((x) => x.client_id === ryanRow.id && x.date === today);
+  ok(wAfter.data.blocks[0].loggedSets[0].durationSec === 60, 'client duration converts minutes and persists through results RPC');
   ok(wAfter.data.status === 'completed' && wAfter.data.sessionRpe === 7, 'client results saved to the cloud');
   ok(mock.log.filter((l) => l.startsWith('POST /rest/v1/workouts')).length - postsBefore <= 6, 'client sends only small, changed-row writes');
 
@@ -408,14 +413,22 @@ const today = iso(new Date());
   const beforeCoach = JSON.parse(JSON.stringify(mock.db.workouts.find(x => x.id === w.id).data));
   await C.getByRole('combobox', {name:'Workout status'}).selectOption('planned');
   await C.getByText('All changes saved', {exact:true}).waitFor();
+  const resultRpcCount = mock.log.filter(l => l.startsWith('POST /rest/v1/rpc/save_workout_results_secure')).length;
+  mock.deliveryOnlyWorkoutIds.add(w.id);
   await C.getByRole('button', {name:'Log workout results',exact:true}).click();
   await C.getByRole('button', {name:'Complete set 2',exact:true}).first().click();
   const coachSet = C.getByRole('spinbutton', {name:'Set 2 reps',exact:true}).first();
   await coachSet.fill('9');
+  await C.getByLabel('Set 2 duration', { exact: true }).first().fill('45s');
+  await C.getByLabel('Set 2 duration', { exact: true }).first().blur();
   await C.getByRole('button', {name:'Mark workout complete',exact:true}).click();
   await C.getByRole('button', {name:/^Finish workout \(/}).click();
   await C.getByText('All changes saved', {exact:true}).waitFor();
+  mock.deliveryOnlyWorkoutIds.delete(w.id);
+  ok(mock.log.filter(l => l.startsWith('POST /rest/v1/rpc/save_workout_results_secure')).length === resultRpcCount + 1,
+    'delivering coach uses secure results RPC when direct workout update returns no rows');
   const coachSaved = mock.db.workouts.find(x => x.id === w.id).data;
+  ok(coachSaved.blocks[0].loggedSets[1].durationSec === 45, 'coach duration persists alongside actual repetitions');
   ok(coachSaved.status === 'completed' && !!coachSaved.completedAt && coachSaved.blocks[0].loggedSets[1].reps === 9 && coachSaved.blocks[0].loggedSets[1].completed, 'coach can log actual set results and mark workout complete');
   ok(coachSaved.blocks[0].sets === beforeCoach.blocks[0].sets && coachSaved.blocks[0].reps === beforeCoach.blocks[0].reps && coachSaved.sessionRpe === 7 && coachSaved.clientFeedback === 'Felt strong', 'coach logging preserves prescription and existing session feedback');
   await R.getByRole('button', {name:'Undo set 2',exact:true}).first().waitFor();
@@ -528,10 +541,15 @@ const today = iso(new Date());
   await C.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Assessment', exact: true }).click();
   await C.getByRole('button', { name: /^(Start assessment|New assessment)$/ }).click();
+  const visceral = C.getByLabel('Visceral Fat Level', { exact: true });
+  await visceral.fill('8');
+  await visceral.fill('');
+  ok(await visceral.inputValue() === '', 'visceral fat can be cleared');
   await C.getByRole('button', { name: 'Confirm & next' }).click();
   for (let i = 0; i < 4; i++) await C.getByRole('button', { name: 'Save & next' }).click();
   await C.locator('input[type=file][accept^="video"]').setInputFiles(path.join(__dirname, 'fixtures', 'demo.webm'));
   await C.getByText('Overhead squat · Front').waitFor({ timeout: 15000 });
+  ok(mock.db.clients.find(row => row.id === ryanRow.id).data.inBody.visceralFatLevel === null, 'blank visceral fat persists as null');
   const clipKeys = Object.keys(mock.db.clientFiles);
   ok(clipKeys.length === 1 && clipKeys[0].startsWith(ryanRow.id + '/'), 'assessment video stored in the client’s private folder (' + clipKeys.join(',') + ')');
   await C.getByRole('button', { name: 'Complete Assessment' }).click();
@@ -610,7 +628,16 @@ const today = iso(new Date());
   ok(await F.getByText('a reset link is on its way').isVisible(), 'forgot password confirms the email');
   const mail = mock.db.emails.find((e) => e.kind === 'reset' && e.to === 'ryan@example.com');
   ok(!!mail, 'reset email sent');
+  // Simulate an independent mail scanner that loads and executes the app.
+  const scanner = await open({ width: 390, height: 844 });
+  await scanner.goto(`http://localhost:${PORT}/?reset=${mail.token}`);
+  await scanner.getByRole('heading', { name: 'Continue password recovery', exact: true }).waitFor();
+  ok(Boolean(mock.db.resetTokens[mail.token]), 'passive email preview does not consume recovery token');
+  ok(!(await scanner.getByLabel('New password', { exact: true }).count()), 'unverified preview cannot reach password form');
+  ok(!(await scanner.evaluate(() => location.search.includes('reset='))), 'preview removes token from address bar');
+  await scanner.context().close();
   await F.goto(`http://localhost:${PORT}/?reset=${mail.token}`);
+  await F.getByRole('button', { name: 'Continue recovery', exact: true }).click();
   await F.getByRole('heading', { name: 'Choose a new password' }).waitFor({ timeout: 8000 }).catch(() => {});
   ok(await F.getByRole('heading', { name: 'Choose a new password' }).isVisible(), 'reset link opens the new password screen');
   ok(!(await F.evaluate(() => location.search.includes('reset='))), 'reset token removed from the address bar');
@@ -659,6 +686,7 @@ const today = iso(new Date());
   secondDevice.errors.forEach(e => C.errors.push(e));
 
   await F.goto(`http://localhost:${PORT}/?reset=${mail.token}`);
+  await F.getByRole('button', { name: 'Continue recovery', exact: true }).click();
   await F.getByText('reset link has expired').waitFor({ timeout: 8000 }).catch(() => {});
   ok(await F.getByText('reset link has expired').isVisible(), 'used reset token cannot be consumed twice');
 
@@ -667,6 +695,7 @@ const today = iso(new Date());
   mock.db.resetTokens[cancelToken] = mock.db.users.find(u => u.email === 'ryan@example.com').id;
   const K = await open({ width: 375, height: 812 });
   await K.goto(`http://localhost:${PORT}/?reset=${cancelToken}`);
+  await K.getByRole('button', { name: 'Continue recovery', exact: true }).click();
   await K.getByRole('heading', { name: 'Choose a new password', exact: true }).waitFor();
   await K.getByRole('button', { name: 'Cancel recovery', exact: true }).click();
   await K.getByLabel('Email', { exact: true }).fill('ryan@example.com');

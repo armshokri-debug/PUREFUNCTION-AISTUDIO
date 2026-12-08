@@ -34,17 +34,22 @@ function safeHttpUrl(raw: string): string | null {
 }
 
 /** Simple branded email: heading, paragraphs, one button. */
-export function layout(heading: string, paragraphs: string[], button?: { text: string; url: string }): string {
+export function layout(
+  heading: string,
+  paragraphs: string[],
+  button?: { text: string; url: string },
+  brandName = 'Pure Function'
+): string {
   const safeUrl = button ? safeHttpUrl(button.url) : null;
   return `<!doctype html><html><body style="margin:0;background:#F7F8FA;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#111827">
   <div style="max-width:520px;margin:0 auto;padding:32px 20px">
-    <div style="font-weight:700;font-size:17px;margin-bottom:20px">Pure Function</div>
+    <div style="font-weight:700;font-size:17px;margin-bottom:20px">${esc(brandName)}</div>
     <div style="background:#fff;border:1px solid #F3F4F6;border-radius:20px;padding:28px">
       <h1 style="font-size:22px;margin:0 0 12px">${esc(heading)}</h1>
       ${paragraphs.map((p) => `<p style="font-size:15px;line-height:1.55;color:#374151;margin:0 0 12px">${esc(p)}</p>`).join('')}
       ${button && safeUrl ? `<a href="${esc(safeUrl)}" style="display:inline-block;margin-top:8px;background:#111827;color:#fff;text-decoration:none;font-weight:600;font-size:15px;padding:13px 22px;border-radius:12px">${esc(button.text)}</a>` : ''}
     </div>
-    <p style="font-size:12px;color:#9CA3AF;margin-top:16px">Sent by your coach’s Pure Function app.</p>
+    <p style="font-size:12px;color:#9CA3AF;margin-top:16px">Sent by your coach’s ${esc(brandName)} app.</p>
   </div></body></html>`;
 }
 

@@ -1,14 +1,19 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { authStorageKey, getActiveTenant } from './tenantConfig';
 
-const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+// The connection details come from this origin's tenant.json, never from the
+// build. The bootstrap sets them before any application module is imported.
+const tenant = getActiveTenant();
+const cloud = tenant?.mode === 'cloud' ? tenant : null;
 
-/** Cloud mode only when both values are set (production build). Otherwise the app runs as a local demo. */
-export const isCloud = Boolean(url && key);
-export const supabaseUrl = url ?? '';
+/** Cloud mode only when this origin is configured. Otherwise the app runs as a local demo. */
+export const isCloud = Boolean(cloud);
+export const supabaseUrl = cloud?.supabaseUrl ?? '';
 
-export const supabase: SupabaseClient | null = isCloud
-  ? createClient(url!, key!, { auth: { persistSession: true, autoRefreshToken: true } })
+export const supabase: SupabaseClient | null = cloud
+  ? createClient(cloud.supabaseUrl, cloud.supabaseKey, {
+      auth: { persistSession: true, autoRefreshToken: true, storageKey: authStorageKey(cloud.tenantId) }
+    })
   : null;
 
 /** JSON with sorted keys, so the same data always compares equal (jsonb reorders keys). */

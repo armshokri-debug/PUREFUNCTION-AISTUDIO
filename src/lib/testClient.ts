@@ -1,3 +1,5 @@
+import { activeSupabaseUrl, cloudConfigured } from '../cloud/tenantConfig';
+
 import { ClientProfile } from '../types';
 import { EXERCISES_LIBRARY } from '../data/coreExercises';
 import { createClientProfile } from './clients';
@@ -20,8 +22,8 @@ export interface TestClientEnv {
  */
 export function canCreateTestClient(
   env: TestClientEnv = {
-    isCloud: Boolean(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY),
-    supabaseUrl: import.meta.env.VITE_SUPABASE_URL as string | undefined,
+    isCloud: cloudConfigured(),
+    supabaseUrl: activeSupabaseUrl(),
     enableFlag: import.meta.env.VITE_ENABLE_TEST_CLIENT as string | undefined
   }
 ): boolean {
