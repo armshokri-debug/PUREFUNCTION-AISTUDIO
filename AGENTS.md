@@ -70,4 +70,4 @@ Strict mode cannot be switched off silently: `node scripts/check-strict.cjs` run
 
 ## Status — coach acceptance, 2026-12-08
 
-The Phase 1 coach candidate is scoped to the four coach reports. Preserve the original schematic assessment. Read [Phase 1 coach release](docs/PHASE1_COACH_RELEASE.md) for proof tiers, the SQL prerequisite, operational holds and the rollback sequence.
+The Phase 1 coach candidate is scoped to the four coach reports. Preserve the original schematic assessment. Read [Phase 1 coach release](docs/PHASE1_COACH_RELEASE.md) and the [owner handoff](docs/PHASE1_OWNER_HANDOFF.md) for isolated Supabase evidence, the SQL prerequisite, operational holds and the rollback sequence.

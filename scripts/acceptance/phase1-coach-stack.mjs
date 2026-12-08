@@ -164,6 +164,7 @@ try {
   await Promise.all([[client, 'athlete'], [unrelated, 'foreign-athlete'], [otherCoach, 'developer']].map(([actor, name]) => subscribe(actor, name)));
   for (let i = 0; i < 50 && replicationMessages.size < 3; i++) await delay(100);
   console.log('Postgres Changes connection statuses:', [...replicationMessages.values()].join(', ') || 'no system message');
+  assert.equal([...replicationMessages.values()].filter(status => status === 'ok').length, 3, 'all native Postgres Changes subscriptions are ready');
   console.log('Checking concurrent PostgREST writes');
   const [a, b] = await Promise.all([
     batch(coach, [write]), batch(coach, [{ ...write, data: { ...saved, title: 'Concurrent candidate' } }]),

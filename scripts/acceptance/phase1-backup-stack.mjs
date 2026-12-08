@@ -19,11 +19,14 @@ const token = status.SERVICE_ROLE_KEY ?? status.SECRET_KEY;
 assert(token, 'local service key required');
 const admin = createClient(api.href, token, { auth: { persistSession: false, autoRefreshToken: false } });
 const temp = mkdtempSync(join(tmpdir(), 'pf-synthetic-'));
-const restoreDb = new URL(db);
 const name = 'pf_restore_' + randomBytes(6).toString('hex');
-restoreDb.pathname = '/' + name;
 const cmd = (name, args, options = {}) => execFileSync(name, args, { stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000, ...options });
 const query = (url, sql) => cmd('psql', ['-XAtq', '-v', 'ON_ERROR_STOP=1', url.href, '-c', sql], { encoding: 'utf8' }).trim();
+const container = 'supabase_db_pf-coach-stack';
+function localAdmin(database, args, options) {
+  return cmd('docker', ['exec', '-i', container, 'psql', '-XAtq', '-w', '-U', 'supabase_admin', '-d', database,
+    '-v', 'ON_ERROR_STOP=1', ...args], options);
+}
 const checksum = x => createHash('sha256').update(x).digest('hex');
 const check = async request => {
   const { data, error } = await request;
@@ -32,6 +35,12 @@ const check = async request => {
 };
 let created = false;
 try {
+  // Match the existing isolated restore procedure for provider-owned objects.
+  // The host database role is not privileged to restore Auth and Storage DDL.
+  const published = cmd('docker', ['port', container, '5432/tcp'], { encoding: 'utf8' }).trim().split('\n');
+  assert(published.some(line => line.endsWith(':' + db.port)), 'database port does not match the disposable CI container');
+  assert.equal(localAdmin('postgres', ['-c', "SELECT current_user || ':' || current_database()"], { encoding: 'utf8' }).trim(),
+    'supabase_admin:postgres');
   assert(query(db, "SELECT count(*) FROM auth.users WHERE email LIKE 'phase1-%@example.test'") >= 4, 'expected synthetic accounts');
   assert.equal(query(db, "SELECT count(*) FROM auth.users WHERE email NOT LIKE 'phase1-%@example.test'"), '0');
   await check(admin.storage.createBucket(name, { public: false }));
@@ -62,8 +71,12 @@ try {
   writeFileSync(join(temp,'restored.dump'), cmd('tar', ['-xOf',join(temp,'verified.tar'),'local.dump'], { maxBuffer: 20 * 1024 * 1024 }), { mode: 0o600 });
   query(db,`CREATE DATABASE ${name} TEMPLATE template0`);
   created = true;
-  cmd('pg_restore', ['--exit-on-error','--no-owner','--no-acl','--dbname',restoreDb.href,join(temp,'restored.dump')]);
-  for (const [table, count] of Object.entries(expected)) assert.equal(query(restoreDb, `SELECT count(*) FROM ${table}`), count);
+  const restoreSql = join(temp, 'restore.sql');
+  cmd('pg_restore', ['--no-owner', '--no-acl', '--file', restoreSql, join(temp, 'restored.dump')]);
+  localAdmin(name, ['--single-transaction', '-f', '-'], { input: readFileSync(restoreSql), stdio: ['pipe', 'pipe', 'pipe'] });
+  for (const [table, count] of Object.entries(expected)) {
+    assert.equal(localAdmin(name, ['-c', `SELECT count(*) FROM ${table}`], { encoding: 'utf8' }).trim(), count);
+  }
   const restoreBucket = name + '-recovered';
   await check(admin.storage.createBucket(restoreBucket, { public: false }));
   await check(admin.storage.from(restoreBucket).upload('synthetic.bin', recoveredBytes, { contentType: 'application/octet-stream' }));
