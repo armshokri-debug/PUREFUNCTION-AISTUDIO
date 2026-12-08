@@ -25,7 +25,9 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS
   END IF;
   NEW.coach_id := auth.uid();
   RETURN NEW;
-END';
+END;';
+REVOKE ALL ON FUNCTION private.basic_set_client_owner() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION private.basic_set_client_owner() TO authenticated;
 CREATE TRIGGER basic_owner_on_insert BEFORE INSERT ON public.clients
 FOR EACH ROW EXECUTE FUNCTION private.basic_set_client_owner();
 
@@ -36,7 +38,9 @@ LANGUAGE plpgsql SET search_path='' AS
     RAISE EXCEPTION ''Client owner is immutable'' USING ERRCODE=''42501'';
   END IF;
   RETURN NEW;
-END';
+END;';
+REVOKE ALL ON FUNCTION private.basic_owner_immutable() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION private.basic_owner_immutable() TO authenticated;
 CREATE TRIGGER basic_owner_on_update BEFORE UPDATE ON public.clients
 FOR EACH ROW EXECUTE FUNCTION private.basic_owner_immutable();
 
