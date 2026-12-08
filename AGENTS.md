@@ -76,3 +76,7 @@ The [Phase 1 validation record](docs/PHASE1C_AUTHORIZATION_BLOCKERS.md) describe
 ## Status — commercial foundation, 2026-12-06
 
 The branch from `b7dd340` adds tenant onboarding, administration, branding and entitlement enforcement. See [the commercial implementation and acceptance record](platform/README.md). PostgreSQL fixture acceptance is separate from authentication, Storage, Realtime and email verification on private Contabo. Existing customer data is excluded from new tenant environments and retained in its original environment pending archive verification.
+
+## Status — coach acceptance, 2026-12-08
+
+The Phase 1 coach candidate is scoped to the four coach reports. Preserve the original schematic assessment. Read [Phase 1 coach release](docs/PHASE1_COACH_RELEASE.md) and the [owner handoff](docs/PHASE1_OWNER_HANDOFF.md) for isolated Supabase evidence, the SQL prerequisite, operational holds and the rollback sequence.

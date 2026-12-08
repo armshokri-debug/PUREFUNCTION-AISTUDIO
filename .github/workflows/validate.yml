@@ -27,6 +27,10 @@ jobs:
       - run: npm test
       # One non-destructive report of every release gate and its owner action.
       - run: node scripts/acceptance/release-gates.mjs
+      - name: Verify the Phase 1 RPC proposal in disposable PostgreSQL
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pf-phase1-db" --no-save --ignore-scripts @electric-sql/pglite@0.6.2
+          PF_TEST_PGLITE_MODULE="$RUNNER_TEMP/pf-phase1-db/node_modules/@electric-sql/pglite" node supabase/qa/tests/phase1-coach-acceptance.cjs
       - run: node e2e/monitor-receiver.mjs
       - run: npx vite build --outDir dist-base-cloud --base=/PUREFUNCTION-AISTUDIO/
       - run: npx vite build --outDir dist-base --base=/PUREFUNCTION-AISTUDIO/

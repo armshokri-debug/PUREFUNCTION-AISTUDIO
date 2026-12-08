@@ -1,0 +1,242 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createClient } from '@supabase/supabase-js';
+import { blankWorkout, copyWeek } from '../../src/lib/workouts.ts';
+import { applyProgramTemplate } from '../../src/lib/programTemplates.ts';
+import { createClientProfile } from '../../src/lib/clients.ts';
+import { workoutResults } from '../../src/cloud/workoutResults.ts';
+
+const status = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+const get = (...names) => names.map(n => status[n]).find(Boolean);
+function local(value, protocols) {
+  const url = new URL(value);
+  assert(['127.0.0.1', 'localhost'].includes(url.hostname) && protocols.includes(url.protocol), 'loopback fixture required');
+  return url;
+}
+assert.equal(process.env.PF_DISPOSABLE_STACK, 'yes', 'explicit disposable stack marker required');
+const api = local(get('API_URL', 'api_url'), ['http:']);
+const mail = local(get('MAILPIT_URL', 'INBUCKET_URL', 'mailpit_url'), ['http:']);
+const db = local(get('DB_URL', 'db_url'), ['postgresql:', 'postgres:']);
+const key = get('ANON_KEY', 'PUBLISHABLE_KEY', 'anon_key', 'publishable_key');
+const adminKey = get('SERVICE_ROLE_KEY', 'SECRET_KEY', 'service_role_key', 'secret_key');
+assert(key && adminKey, 'disposable API credentials required');
+
+const sql = query => execFileSync('psql', ['-XAtq', '-v', 'ON_ERROR_STOP=1', db.href], {
+  input: query, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 20000,
+}).trim();
+const make = token => createClient(api.href, token, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+const admin = make(adminKey);
+const id = randomUUID();
+const address = role => `phase1-${role}-${id}@example.test`;
+const password = `Synthetic-9!${randomUUID()}`;
+const nextPassword = `Synthetic-9!${randomUUID()}`;
+const ok = async (label, request) => {
+  const { data, error } = await request;
+  if (error) throw Error(`${label}: ${error.code ?? error.status ?? 'request failed'}`);
+  return data;
+};
+
+async function account(email, secret = password) {
+  const actor = make(key);
+  await ok('password sign-in', actor.auth.signInWithPassword({ email, password: secret }));
+  return actor;
+}
+
+async function mailboxLink(email, type) {
+  for (let i = 0; i < 50; i++) {
+    const list = await fetch(new URL('/api/v1/messages', mail), { redirect: 'error' });
+    assert(list.ok, 'local SMTP catcher available');
+    const { messages } = await list.json();
+    for (const msg of messages.filter(m => m.To?.some(to => to.Address === email))) {
+      const body = await fetch(new URL('/api/v1/message/' + encodeURIComponent(msg.ID), mail), { redirect: 'error' });
+      const { HTML, Text } = await body.json();
+      const links = (HTML || Text || '').matchAll(/https?:\/\/[^\s"'<>]+\/auth\/v1\/verify\?[^\s"'<>]+/g);
+      for (const [link] of links) {
+        const url = local(link.replaceAll('&amp;', '&'), ['http:']);
+        assert.equal(url.origin, api.origin);
+        if (url.searchParams.get('type') === type) return url;
+      }
+    }
+    await delay(250);
+  }
+  throw Error('expected invite or recovery mail missing from local catcher');
+}
+
+async function redeem(email, type, redirectTo, secret) {
+  const link = await mailboxLink(email, type);
+  const response = await fetch(link, { redirect: 'manual' });
+  assert(response.status >= 300 && response.status < 400, 'GoTrue redirects after verification');
+  const redirect = local(new URL(response.headers.get('location'), api).href, ['http:']);
+  assert.equal(redirect.origin + redirect.pathname, redirectTo);
+  const params = new URLSearchParams(redirect.hash.slice(1));
+  assert(params.get('access_token') && params.get('refresh_token'), 'verification establishes a GoTrue session');
+  const actor = make(key);
+  await ok('verify session', actor.auth.setSession({ access_token: params.get('access_token'), refresh_token: params.get('refresh_token') }));
+  await ok('set password', actor.auth.updateUser({ password: secret }));
+  await ok('end verification session', actor.auth.signOut({ scope: 'local' }));
+  return account(email, secret);
+}
+
+let stage = 'freshness';
+const signals = [];
+const finish = setTimeout(() => {
+  console.error(`FAIL isolated ${stage}: suite deadline exceeded`);
+  process.exit(1);
+}, 75000);
+finish.unref();
+try {
+  assert.equal(sql('SELECT count(*) FROM auth.users;'), '0', 'fresh Auth required');
+  assert.equal(sql('SELECT count(*) FROM public.clients;'), '0', 'fresh app data required');
+  const head = address('head'), developer = address('developer'), athlete = address('athlete'), otherAthlete = address('other');
+  const callback = local(process.env.PF_TEST_CALLBACK || 'http://127.0.0.1:3000/', ['http:']).href;
+  sql(`INSERT INTO private.settings (key, value) VALUES ('coach_email','${head}'); INSERT INTO private.coach_allowlist(email) VALUES ('${head}'), ('${developer}');`);
+  stage = 'auth-invitations';
+  await ok('create synthetic head', admin.auth.admin.createUser({ email: head, password, email_confirm: true }));
+  const coach = await account(head);
+  await ok('invite synthetic developer', admin.auth.admin.inviteUserByEmail(developer, { redirectTo: callback }));
+  const otherCoach = await redeem(developer, 'invite', callback, password);
+  assert.equal(await ok('head authority', coach.rpc('pf_head_coach')), true);
+  assert.equal(await ok('developer has no head privilege', otherCoach.rpc('pf_head_coach')), false);
+
+  const profile = { ...createClientProfile({ name: 'Synthetic athlete', email: athlete, phaseNumber: 1, phaseName: 'Reposition' }), id: 'phase1-athlete' };
+  const cid = profile.id;
+  const { workouts: _, ...data } = profile;
+  const cidOther = 'phase1-unrelated';
+  await ok('head creates owned athlete', coach.from('clients').insert({ id: cid, email: athlete, data }));
+  await ok('developer creates isolated athlete', otherCoach.from('clients').insert({ id: cidOther, email: otherAthlete, data: { ...data, id: cidOther, email: otherAthlete } }));
+  await ok('invite synthetic athlete', admin.auth.admin.inviteUserByEmail(athlete, { redirectTo: callback }));
+  let client = await redeem(athlete, 'invite', callback, password);
+  await ok('create synthetic unassigned reader', admin.auth.admin.createUser({ email: otherAthlete, password, email_confirm: true }));
+  const unrelated = await account(otherAthlete);
+  assert.equal((await ok('athlete role', client.from('profiles').select('role').single())).role, 'client');
+  for (const actor of [otherCoach, unrelated]) assert.equal((await ok('scope client read', actor.from('clients').select('id').eq('id', cid))).length, 0);
+  assert.equal((await ok('client sees no developer', client.from('profiles').select('role').eq('role', 'coach'))).length, 0);
+  await ok('request local recovery mail', client.auth.resetPasswordForEmail(athlete, { redirectTo: callback }));
+  client = await redeem(athlete, 'recovery', callback, nextPassword);
+  assert((await make(key).auth.signInWithPassword({ email: athlete, password })).error, 'superseded password rejected');
+  console.log('PASS native GoTrue invite/recovery through SMTP catcher, verified callback, scoped roles and developer invisibility');
+
+  stage = 'backend workout writes';
+  const date = '2026-12-28', destination = '2027-01-04';
+  const block = { id: 'coach-set', exerciseId: 'ex', name: 'Synthetic hold', sets: 1, reps: '45 sec each side', loadKg: 0,
+    restSec: 25, notes: 'Keep alignment', loggedSets: [{ setNumber: 1, kg: null, reps: null, completed: false }] };
+  const source = { ...blankWorkout(date), id: 'phase1-source', blocks: [block] };
+  const dest = { ...blankWorkout(destination), id: 'phase1-dest', status: 'completed',
+    blocks: [{ ...block, id: 'existing', loggedSets: [{ setNumber: 1, kg: 5, reps: 6, completed: true }] }] };
+  const batch = (actor, changes) => actor.rpc('save_coach_workout_batch', { p_changes: changes });
+  const row = (workout, expected_version = null) => ({ id: workout.id, client_id: cid, date: workout.date, data: workout, expected_version });
+  const read = workoutId => ok('read coach row', coach.from('workouts').select().eq('id', workoutId).single());
+  await ok('save initial workouts', batch(coach, [row(source), row(dest)]));
+  const before = await read(dest.id);
+  const copy = copyWeek({ ...profile, workouts: [source, dest] }, date, destination);
+  const saved = copy.client.workouts.find(w => w.id === dest.id);
+  const write = row(saved, before.updated_at);
+
+  stage = 'Realtime';
+  const seen = new Map();
+  const replicationMessages = new Map();
+  assert.equal(sql("SELECT count(*) FROM pg_publication_tables WHERE pubname='supabase_realtime' AND schemaname='public' AND tablename='workouts'"), '1');
+  for (const [actor, expected] of [[client, 1], [unrelated, 0], [otherCoach, 0]]) {
+    assert.equal((await ok('workout SELECT with subscriber credentials', actor.from('workouts').select('id').eq('id', dest.id))).length, expected);
+  }
+  async function subscribe(actor, name) {
+    const { session } = await ok('subscriber session', actor.auth.getSession());
+    await actor.realtime.setAuth(session.access_token);
+    const channel = actor.channel('pf-phase1-' + name).on('postgres_changes',
+      { event: '*', schema: 'public', table: 'workouts' },
+      update => { if (update.new?.id === dest.id) seen.set(name, update.new); });
+    channel.on('system', {}, message => {
+      if (message.extension === 'postgres_changes') replicationMessages.set(name, message.status);
+    });
+    signals.push([actor, channel]);
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(Error('Realtime join timeout')), 10000);
+      channel.subscribe(state => {
+        if (state === 'SUBSCRIBED') { clearTimeout(timeout); resolve(); }
+        else if (['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(state)) { clearTimeout(timeout); reject(Error('Realtime join ' + state)); }
+      });
+    });
+  }
+  console.log('Checking native Realtime subscribers');
+  await Promise.all([[client, 'athlete'], [unrelated, 'foreign-athlete'], [otherCoach, 'developer']].map(([actor, name]) => subscribe(actor, name)));
+  for (let i = 0; i < 50 && replicationMessages.size < 3; i++) await delay(100);
+  console.log('Postgres Changes connection statuses:', [...replicationMessages.values()].join(', ') || 'no system message');
+  assert.equal([...replicationMessages.values()].filter(status => status === 'ok').length, 3, 'all native Postgres Changes subscriptions are ready');
+  console.log('Checking concurrent PostgREST writes');
+  const [a, b] = await Promise.all([
+    batch(coach, [write]), batch(coach, [{ ...write, data: { ...saved, title: 'Concurrent candidate' } }]),
+  ]);
+  assert.equal([a,b].filter(result => !result.error).length, 1, 'one concurrent writer succeeds');
+  assert.equal([a,b].find(result => result.error).error.code, '40001');
+  for (let i = 0; i < 60 && !seen.has('athlete'); i++) await delay(200);
+  await delay(1000);
+  assert(!seen.has('foreign-athlete') && !seen.has('developer'), 'unauthorized actors receive no matching update');
+  const receivedWorkout = seen.get('athlete');
+  if (!receivedWorkout) {
+    console.error('Realtime diagnostics:', sql("SELECT json_build_object('wal_level', current_setting('wal_level'), 'subscriptions', (SELECT count(*) FROM realtime.subscription), 'active_logical_slots', (SELECT count(*) FROM pg_replication_slots WHERE slot_type='logical' AND active))"));
+  }
+  const persisted = await read(dest.id);
+  assert.deepEqual(persisted.data.blocks[0], dest.blocks[0]);
+  assert.notEqual(persisted.data.blocks[1].id, source.blocks[0].id);
+  assert.equal(copyWeek({ ...profile, workouts: [source, persisted.data] }, date, destination).copied, 0);
+  const retry = await ok('acknowledge identical write', batch(coach, [row(persisted.data, before.updated_at)]));
+  assert.equal(retry[0].updated_version, persisted.updated_at);
+  assert.equal((await batch(client, [write])).error?.code, '42501');
+
+  stage = 'template and result compatibility';
+  const template = { id: 'acceptance-template', name: 'QA schedule', days: [{ offset: 2, workout: source }, { offset: 5, workout: source }], scope: 'week', createdAt: '2026-12-10' };
+  const assigned = applyProgramTemplate([{ ...profile, workouts: [source, persisted.data] }], template, [cid], '2026-12-30');
+  const newRows = assigned.clients[0].workouts.filter(w => ![source.id, dest.id].includes(w.id));
+  assert.deepEqual(newRows.map(w => w.date), ['2026-12-30', '2027-01-02']);
+  const failing = await batch(coach, [row(newRows[0]), row({ ...newRows[1], id: 'zz-unique-conflict', date: destination })]);
+  assert.equal(failing.error?.code, '23505');
+  assert.equal((await ok('verify atomic rollback', coach.from('workouts').select('id').eq('id', newRows[0].id))).length, 0);
+  await ok('assign dated sessions', batch(coach, newRows.map(w => row(w))));
+  const sourceBefore = await read(source.id);
+  const coachResult = { ...sourceBefore.data, status: 'completed', blocks: [{ ...sourceBefore.data.blocks[0], rpe: 7,
+    loggedSets: [{ setNumber: 1, kg: 5, reps: 6, durationSec: 90, completed: true }] }] };
+  await ok('coach saves actual duration via versioned update', coach.from('workouts').update({ data: coachResult })
+    .eq('id', source.id).eq('updated_at', sourceBefore.updated_at).select('id').single());
+  const athleteRead = await ok('athlete reads coach result', client.from('workouts').select('data').eq('id', source.id).single());
+  assert.equal(athleteRead.data.blocks[0].loggedSets[0].durationSec, 90);
+  const measured = { ...persisted.data, blocks: persisted.data.blocks.map((entry, i) => i ? { ...entry, rpe: 8,
+    loggedSets: [{ setNumber: 1, kg: 3, reps: 7, durationLeftSec: 45, durationRightSec: 50, completed: true }] } : entry) };
+  const args = version => ({ p_workout_id: dest.id, p_client_id: cid, p_expected_version: version, p_results: workoutResults(measured) });
+  const result = await ok('client saves timed result', client.rpc('save_workout_results_secure', args(persisted.updated_at)));
+  const legacy = args(result[0].updated_version);
+  for (const entry of legacy.p_results.blocks) for (const set of entry.loggedSets) {
+    delete set.durationLeftSec;
+    delete set.durationRightSec;
+  }
+  await ok('legacy client save', client.rpc('save_workout_results_secure', legacy));
+  const timed = (await read(dest.id)).data.blocks[1];
+  assert.equal(timed.loggedSets[0].durationLeftSec, 45);
+  assert.equal(timed.loggedSets[0].durationRightSec, 50);
+  assert.equal(timed.rpe, 8);
+  assert((await unrelated.rpc('save_workout_results_secure', legacy)).error);
+  await ok('write visceral value', coach.from('clients').update({ data: { ...data, inBody: { ...data.inBody, visceralFatLevel: 8 } } }).eq('id', cid));
+  await ok('clear visceral value', coach.from('clients').update({ data: { ...data, inBody: { ...data.inBody, visceralFatLevel: null } } }).eq('id', cid));
+  const refreshed = await ok('read persisted null as athlete', client.from('clients').select('data').eq('id', cid).single());
+  assert.equal(refreshed.data.inBody.visceralFatLevel, null);
+  console.log('PASS four coach fixes over native PostgREST, concurrent CAS, rollback, legacy timed payload');
+  stage = 'Realtime';
+  assert(receivedWorkout, 'authorized athlete receives workout update');
+  assert.equal(receivedWorkout.updated_at, persisted.updated_at);
+  assert(!seen.has('foreign-athlete') && !seen.has('developer'), 'unauthorized actors receive no matching update');
+  console.log('PASS native Realtime workout update and subscriber isolation');
+} catch (error) {
+  console.error(`FAIL isolated ${stage}: ${error.message}`);
+  process.exitCode = 1;
+} finally {
+  await Promise.race([
+    Promise.allSettled(signals.map(([actor, channel]) => actor.removeChannel(channel))),
+    delay(3000),
+  ]);
+  for (const [actor] of signals) actor.realtime.disconnect();
+  clearTimeout(finish);
+}
+
+process.exit(process.exitCode ?? 0);
