@@ -20,7 +20,7 @@ export interface InBodyData {
   skeletalMuscleMass: number;
   bodyFatMass: number;
   bodyFatPercent: number;
-  visceralFatLevel: number;
+  visceralFatLevel: number | null;
   bmr: number;
   inBodyScore: number;
   totalBodyWater?: number;
@@ -214,6 +214,9 @@ export interface SetLog {
   /** null = not entered yet */
   kg: number | null;
   reps: number | null;
+  durationSec?: number | null;
+  durationLeftSec?: number | null;
+  durationRightSec?: number | null;
   completed: boolean;
 }
 
@@ -254,6 +257,9 @@ export interface Workout {
   /** whole-session effort 1–10 */
   sessionRpe?: number;
   clientFeedback?: string;
+  /** Additional sessions scheduled in the same calendar slot, with independent block IDs. */
+  copiedSessions?: { key: string; id: string; title: string; focus: string; coachNotes?: string;
+    durationMin?: number; blockIds: string[] }[];
 }
 
 export interface ProgressSeriesPoint {

@@ -17,6 +17,7 @@ import { ClientProfile, SetLog, Workout, WorkoutBlock } from '../../types';
 import { useExerciseLibrary } from '../../state/ExerciseLibrary';
 import { isNewRecord } from '../../lib/records';
 import { WEIGHT_UNIT, formatWeight, roundLb } from '../../lib/units';
+import { DurationInput } from '../DurationInput';
 import { WeightInput } from '../WeightInput';
 import { ExerciseVideoPlayer } from '../ExerciseMedia';
 import {
@@ -114,7 +115,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
       return;
     }
     const target = parseReps(currentBlock.reps);
-    const reps = currentSet.reps ?? (target.kind === 'reps' && target.max > 0 ? target.max : target.kind === 'time' ? target.min : null);
+    const reps = currentSet.reps ?? (target.kind === 'reps' && target.max > 0 ? target.max : null);
     patchSet(currentBlock, currentSet.setNumber, { completed: true, reps, kg: currentSet.kg ?? (currentBlock.loadKg || 0) });
     if (currentBlock.restSec > 0 && restAfterExercise(currentWorkout?.blocks ?? [], currentBlock.id)) {
       setRest({ endsAt: Date.now() + currentBlock.restSec * 1000, total: currentBlock.restSec });
@@ -307,6 +308,9 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
               const last = lastPerformance(client, block.exerciseId, date);
               const suggestion = suggestLoad(block, last, exercise?.bodyPart);
               const target = parseReps(block.reps);
+              const section = workout.copiedSessions?.find(session =>
+                workout.blocks.find(candidate => session.blockIds.includes(candidate.id))?.id === block.id);
+              const perSide = target.kind === 'time' && /side/i.test(block.reps);
               const anyDone = block.loggedSets.some((s) => s.completed);
               const allDone = block.loggedSets.length > 0 && block.loggedSets.every((s) => s.completed);
               const paired = !!block.supersetWithPrevious;
@@ -315,6 +319,11 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
 
               return (
                 <div key={block.id} className={`${card} ${inSuperset ? 'border-l-4 border-l-[#FFC809]' : ''} ${allDone ? 'opacity-90' : ''}`}>
+                  {section && <div className="mb-3 border-b border-gray-100 pb-2 text-sm">
+                    <div className="font-semibold">{section.title}{section.durationMin ? ` · ${section.durationMin} min` : ''}</div>
+                    {section.focus && <div>{section.focus}</div>}
+                    {section.coachNotes && <div className="whitespace-pre-wrap">{section.coachNotes}</div>}
+                  </div>}
                   {startsSuperset && (
                     <div role="note" className="mb-3 rounded-xl bg-[#FFF4CF] px-3 py-2 text-xs font-semibold text-[#92400E]">
                       Superset {labels[i].replace(/\d+$/, '')} · Alternate these exercises before resting
@@ -395,7 +404,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
                   <div className="grid grid-cols-[2rem_1fr_1fr_2.75rem] gap-2 items-center text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-1.5 px-0.5">
                     <span>Set</span>
                     <span className="text-center">{WEIGHT_UNIT}</span>
-                    <span className="text-center">{target.kind === 'time' ? 'sec' : 'reps'}</span>
+                    <span className="text-center">{'reps'}</span>
                     <span />
                   </div>
                   <div className="space-y-2">
@@ -416,14 +425,15 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
                           type="number"
                           inputMode="numeric"
                           min={0}
-                          value={s.reps ?? ''}
-                          placeholder={target.kind === 'reps' && target.max ? String(target.max) : target.kind === 'time' ? String(target.min) : '–'}
+                          value={target.kind === 'time' && s.durationSec === undefined ? '' : s.reps ?? ''}
+                          placeholder={target.kind === 'reps' && target.max ? String(target.max) : '–'}
                           onChange={(e) =>
                             patchSet(block, s.setNumber, {
-                              reps: e.target.value === '' ? null : Math.max(0, Math.round(Number(e.target.value)))
+                              reps: e.target.value === '' ? null : Math.max(0, Math.round(Number(e.target.value))),
+                              ...(target.kind === 'time' && s.durationSec === undefined ? { durationSec: s.reps, } : {})
                             })
                           }
-                          aria-label={`Set ${s.setNumber} ${target.kind === 'time' ? 'seconds' : 'reps'}`}
+                          aria-label={`Set ${s.setNumber} reps`}
                           className={cellInput}
                         />
                         <button
@@ -436,7 +446,17 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
                         >
                           <Check className="w-5 h-5" />
                         </button>
-                        {s.completed && isNewRecord(client, block.exerciseId, block.name, date, s.kg, s.reps) && (
+                        <div className="col-span-4 flex flex-wrap gap-2">
+                          {perSide || s.durationLeftSec != null || s.durationRightSec != null ? <>
+                            <DurationInput label={`Set ${s.setNumber} left duration`} value={s.durationLeftSec}
+                              onChange={durationLeftSec => patchSet(block, s.setNumber, { durationLeftSec, ...(s.durationSec === undefined && target.kind === 'time' ? { reps: null, durationSec: s.reps } : {}) })} />
+                            <DurationInput label={`Set ${s.setNumber} right duration`} value={s.durationRightSec}
+                              onChange={durationRightSec => patchSet(block, s.setNumber, { durationRightSec, ...(s.durationSec === undefined && target.kind === 'time' ? { reps: null, durationSec: s.reps } : {}) })} />
+                          </> : <DurationInput label={`Set ${s.setNumber} duration`}
+                            value={s.durationSec === undefined && target.kind === 'time' ? s.reps : s.durationSec}
+                            onChange={durationSec => patchSet(block, s.setNumber, { durationSec, ...(target.kind === 'time' && s.durationSec === undefined ? { reps: null } : {}) })} />}
+                        </div>
+                        {s.completed && target.kind !== 'time' && isNewRecord(client, block.exerciseId, block.name, date, s.kg, s.reps) && (
                           <span className="col-span-4 -mt-1 justify-self-end inline-flex items-center gap-1 text-[11px] font-bold text-[#92400E] bg-[#FEF3C7] px-2 py-0.5 rounded-full" role="status">
                             🏆 New PR — set {s.setNumber}
                           </span>

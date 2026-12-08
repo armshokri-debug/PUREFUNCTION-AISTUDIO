@@ -1,6 +1,7 @@
 // Cloud end-to-end: coach and client on separate devices against the in-memory Supabase.
 // Usage: node e2e/cloud-flow.cjs <dist dir built with VITE_SUPABASE_URL=https://mock.supabase.co> [shots dir]
-const { chromium } = require('playwright');
+const { chromium, webkit } = require('playwright');
+const engine = process.env.PF_BROWSER === 'webkit' ? webkit : chromium;
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -30,7 +31,7 @@ const today = iso(new Date());
 
 (async () => {
   const mock = createMock({ coachEmail: 'coach@example.com' });
-  const b = await chromium.launch(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {});
+  const b = await engine.launch(engine === chromium && process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {});
   const open = async (viewport) => {
     const ctx = await b.newContext({ viewport });
     await ctx.route('https://mock.supabase.co/**', mock.handler);
@@ -382,6 +383,8 @@ const today = iso(new Date());
 
   // client logs and finishes
   const postsBefore = mock.log.filter((l) => l.startsWith('POST /rest/v1/workouts')).length;
+  await R.getByLabel('Set 1 duration', { exact: true }).first().fill('1 min');
+  await R.getByLabel('Set 1 duration', { exact: true }).first().blur();
   await R.locator('[aria-label="Complete set 1"]').first().click();
   await R.getByRole('button', { name: 'Skip' }).click().catch(() => {});
   await R.getByRole('button', { name: '8', exact: true }).first().click();
@@ -391,6 +394,7 @@ const today = iso(new Date());
   await R.getByRole('button', { name: /^Finish workout \(/ }).click();
   await R.waitForTimeout(1500);
   const wAfter = mock.db.workouts.find((x) => x.client_id === ryanRow.id && x.date === today);
+  ok(wAfter.data.blocks[0].loggedSets[0].durationSec === 60, 'client duration converts minutes and persists through results RPC');
   ok(wAfter.data.status === 'completed' && wAfter.data.sessionRpe === 7, 'client results saved to the cloud');
   ok(mock.log.filter((l) => l.startsWith('POST /rest/v1/workouts')).length - postsBefore <= 6, 'client sends only small, changed-row writes');
 
@@ -412,10 +416,13 @@ const today = iso(new Date());
   await C.getByRole('button', {name:'Complete set 2',exact:true}).first().click();
   const coachSet = C.getByRole('spinbutton', {name:'Set 2 reps',exact:true}).first();
   await coachSet.fill('9');
+  await C.getByLabel('Set 2 duration', { exact: true }).first().fill('45s');
+  await C.getByLabel('Set 2 duration', { exact: true }).first().blur();
   await C.getByRole('button', {name:'Mark workout complete',exact:true}).click();
   await C.getByRole('button', {name:/^Finish workout \(/}).click();
   await C.getByText('All changes saved', {exact:true}).waitFor();
   const coachSaved = mock.db.workouts.find(x => x.id === w.id).data;
+  ok(coachSaved.blocks[0].loggedSets[1].durationSec === 45, 'coach duration persists alongside actual repetitions');
   ok(coachSaved.status === 'completed' && !!coachSaved.completedAt && coachSaved.blocks[0].loggedSets[1].reps === 9 && coachSaved.blocks[0].loggedSets[1].completed, 'coach can log actual set results and mark workout complete');
   ok(coachSaved.blocks[0].sets === beforeCoach.blocks[0].sets && coachSaved.blocks[0].reps === beforeCoach.blocks[0].reps && coachSaved.sessionRpe === 7 && coachSaved.clientFeedback === 'Felt strong', 'coach logging preserves prescription and existing session feedback');
   await R.getByRole('button', {name:'Undo set 2',exact:true}).first().waitFor();
@@ -528,10 +535,15 @@ const today = iso(new Date());
   await C.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Assessment', exact: true }).click();
   await C.getByRole('button', { name: /^(Start assessment|New assessment)$/ }).click();
+  const visceral = C.getByLabel('Visceral Fat Level', { exact: true });
+  await visceral.fill('8');
+  await visceral.fill('');
+  ok(await visceral.inputValue() === '', 'visceral fat can be cleared');
   await C.getByRole('button', { name: 'Confirm & next' }).click();
   for (let i = 0; i < 4; i++) await C.getByRole('button', { name: 'Save & next' }).click();
   await C.locator('input[type=file][accept^="video"]').setInputFiles(path.join(__dirname, 'fixtures', 'demo.webm'));
   await C.getByText('Overhead squat · Front').waitFor({ timeout: 15000 });
+  ok(mock.db.clients.find(row => row.id === ryanRow.id).data.inBody.visceralFatLevel === null, 'blank visceral fat persists as null');
   const clipKeys = Object.keys(mock.db.clientFiles);
   ok(clipKeys.length === 1 && clipKeys[0].startsWith(ryanRow.id + '/'), 'assessment video stored in the client’s private folder (' + clipKeys.join(',') + ')');
   await C.getByRole('button', { name: 'Complete Assessment' }).click();

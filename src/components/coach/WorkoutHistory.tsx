@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ClientProfile } from '../../types';
-import { effectiveStatus, formatDate, todayISO } from '../../lib/workouts';
+import { effectiveStatus, formatDate, hasSetDuration, parseReps, todayISO } from '../../lib/workouts';
 import { formatWeight } from '../../lib/units';
 
 const STATUS: Record<string, string> = {
@@ -37,13 +37,20 @@ export const WorkoutHistory: React.FC<{ client: ClientProfile }> = ({ client }) 
             </summary>
             <ul className="divide-y divide-gray-100 mt-2">
               {w.blocks.map((b) => {
-                const done = b.loggedSets.filter((s) => s.completed || s.reps != null);
+                const done = b.loggedSets.filter((s) => s.completed || s.reps != null || hasSetDuration(s));
                 return (
                   <li key={b.id} className="py-2 flex items-center justify-between gap-3 text-sm">
                     <span className="text-[#111827] truncate">{b.name}</span>
                     <span className="text-xs text-gray-500 tabular-nums text-right">
                       {done.length
-                        ? done.map((s) => `${s.kg ? formatWeight(s.kg) : 'BW'} × ${s.reps ?? '—'}`).join(' · ')
+                        ? done.map((s) => [
+                            s.kg ? formatWeight(s.kg) : 'BW',
+                            parseReps(b.reps).kind === 'time' && s.durationSec === undefined
+                              ? (s.reps == null ? null : `${s.reps}s`) : (s.reps == null ? null : `${s.reps} reps`),
+                            s.durationSec == null ? null : `${s.durationSec}s`,
+                            s.durationLeftSec == null ? null : `L ${s.durationLeftSec}s`,
+                            s.durationRightSec == null ? null : `R ${s.durationRightSec}s`,
+                          ].filter(Boolean).join(' · ')).join(' / ')
                         : `${b.sets} × ${b.reps} planned`}
                     </span>
                   </li>

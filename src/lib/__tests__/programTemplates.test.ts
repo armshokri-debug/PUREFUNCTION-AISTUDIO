@@ -6,6 +6,18 @@ import { applyProgramTemplate, createProgramTemplate, duplicateProgramTemplate, 
 const client = (name: string) => createClientProfile({ name, email: `${name}@example.invalid`, phaseNumber: 1, phaseName: 'Reposition' });
 
 describe('program templates', () => {
+  it('anchors the first session on the chosen date and preserves offsets across a year boundary', () => {
+    const athlete = client('athlete');
+    const template: ProgramTemplate = {
+      id: 'year', name: 'Year', scope: 'week', createdAt: '2026-01-01',
+      days: [{ offset: 2, workout: blankWorkout('2026-12-23') }, { offset: 5, workout: blankWorkout('2026-12-26') }]
+    };
+    const applied = applyProgramTemplate([athlete], template, [athlete.id], '2026-12-30');
+    expect(applied.clients[0].workouts?.map(w => w.date)).toEqual(['2026-12-30', '2027-01-02']);
+    expect(applyProgramTemplate(applied.clients, template, [athlete.id], '2026-12-30').copied).toBe(0);
+    expect(() => applyProgramTemplate([athlete], template, [athlete.id], '2026-02-31')).toThrow();
+  });
+
   it('captures one week and applies fresh workouts without overwriting logged results', () => {
     const source = upsertWorkout(client('source'), { ...blankWorkout('2026-11-02'), title: 'Monday plan' });
     const template = createProgramTemplate(source, 'Basics', 'week', '2026-11-03');
@@ -13,7 +25,8 @@ describe('program templates', () => {
     expect(template.days[0].offset).toBe(0);
     const target = upsertWorkout(client('target'), { ...blankWorkout('2026-11-09'), status: 'completed' });
     const skipped = applyProgramTemplate([target], template, [target.id], '2026-11-09');
-    expect(skipped.skipped).toBe(1);
+    expect(skipped.skipped).toBe(0);
+    expect(skipped.copied).toBe(1);
     expect(skipped.clients[0].workouts?.[0].status).toBe('completed');
     const next = applyProgramTemplate([client('another')], template, ['not-selected'], '2026-11-09');
     expect(next.copied).toBe(0);
@@ -69,8 +82,8 @@ describe('program templates', () => {
     });
 
     const result = applyProgramTemplate([target], template, [target.id], '2026-11-09');
-    expect(result.skipped).toBe(1);
-    expect(result.copied).toBe(0);
+    expect(result.skipped).toBe(0);
+    expect(result.copied).toBe(1);
     expect(result.clients[0].workouts?.[0].title).toBe('Existing Logged Bench');
     expect(result.clients[0].workouts?.[0].blocks[0].loggedSets[0]).toEqual({
       setNumber: 1,
