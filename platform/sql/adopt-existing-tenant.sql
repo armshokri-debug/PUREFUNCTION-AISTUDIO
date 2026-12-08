@@ -90,5 +90,10 @@ SELECT pg_temp.pf_adopt_existing_tenant(
   :'max_clients'::integer, :'max_coaches'::integer
 ) AS adoption_receipt \gset
 DROP FUNCTION pg_temp.pf_adopt_existing_tenant(uuid,uuid,uuid,integer,text,text,text,text,timestamptz,integer,integer);
+\if :{?pf_rehearsal_rollback}
+  ROLLBACK;
+  \echo ROLLED_BACK
+\else
 COMMIT;
 \echo :adoption_receipt
+\endif

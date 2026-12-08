@@ -61,7 +61,9 @@ jobs:
           done
           echo 'BLOCKED disposable database did not start'; exit 1
       - name: Run platform commercial acceptance
-        run: node platform/test/acceptance.cjs
+        run: |
+          node --check scripts/migration/rehearse-contabo-upgrade.mjs
+          node platform/test/acceptance.cjs
 
   # Required check. Branch protection should require this job by name. A skipped
   # or failed platform-acceptance job makes this job fail.

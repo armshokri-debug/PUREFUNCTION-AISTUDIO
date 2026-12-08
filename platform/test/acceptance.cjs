@@ -74,7 +74,7 @@ async function testAdoption(admin, db) {
       '-d', db.database,'-v','VERBOSITY=verbose',...args,
       '-f',resolve(root,'platform/sql/adopt-existing-tenant.sql')],
       {timeout:20000,env:{...process.env,PGAPPNAME:'pf-adoption-test'}});
-    return JSON.parse(stdout.trim());
+    return stdout.trim()==='ROLLED_BACK' ? 'ROLLED_BACK' : JSON.parse(stdout.trim());
   };
   const noTenantPlane=async()=>{
     const {rows:[{relation}]}=await db.query("SELECT to_regclass('private.pf_tenant_entitlement') AS relation");
@@ -84,6 +84,8 @@ async function testAdoption(admin, db) {
   await assert.rejects(migrate({owner_id:tenant}),/55000/);
   await noTenantPlane();
   await assert.rejects(migrate({max_clients:1}),/PT402/);
+  await noTenantPlane();
+  assert.equal(await migrate({pf_rehearsal_rollback:1}),'ROLLED_BACK');
   await noTenantPlane();
 
   const writer=connection(db.database);

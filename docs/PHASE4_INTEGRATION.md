@@ -44,6 +44,29 @@ Use a dedicated administrative `psql -X -v ON_ERROR_STOP=1` session on the appro
 
 A lock timeout or validation error rolls back the binding and any newly installed tenant-plane DDL. Retry with the same pinned values after resolving the blocker. An exact retry returns current counters without resetting them. A conflicting binding or revision stops. Recheck the pinned desired revision before sending the returned receipt to `pf_platform_record_applied` through the trusted operator flow. An older receipt must never overwrite a newer revision. The migration has no browser RPC and performs no cross-database calls.
 
+## Populated Contabo rehearsal entry point
+
+On the dedicated recovered host, run from the exact reviewed checkout with the locked Node dependencies, Chromium and local PostgreSQL tools already installed:
+
+```sh
+node scripts/migration/rehearse-contabo-upgrade.mjs "$RELEASE_SHA" "$PRIVATE_MANIFEST" "$MANIFEST_SHA256"
+```
+
+Use a Linux network namespace or offline VM with only loopback addresses, the recovered DB and Gateway inside that boundary, no forwarding or tunnels, and disposable local volumes. Pause scheduled jobs and isolate Auth, SMTP and the monitor from outbound traffic. The local PostgreSQL socket must use passwordless access for the dedicated database administrator. During restore, set the clone's database setting `pf.rehearsal_id` to a fresh UUID. The verifier matches that marker and the PostgreSQL system identifier before it connects to the Gateway or runs SQL changes. The release checkout must have the reviewed Phase 1 schema and private Realtime already present on the clone. If those prerequisites differ, record the drift and rehearse the separately reviewed SQL sequence before proceeding.
+
+The private JSON manifest contains these fields. Keep the manifest and artifacts on the isolated host. Pin the manifest SHA separately.
+
+| Fields | Source |
+| --- | --- |
+| `releaseSha`, `source` | Exact Git SHA and literal `contabo-recovery`. |
+| `cloneId`, `systemId`, `socket`, `dbName`, `dbRole`, `dbPort`, `gateway` | Clone marker UUID, `pg_control_system().system_identifier`, absolute canonical Unix socket directory, local DB identity and literal `http://127.0.0.1:PORT` Gateway origin. |
+| `backupSha`, `recoveryReceipt`, `recoveryReceiptSha`, `schemaReceipt`, `schemaReceiptSha` | Verified encrypted off-host archive digest and local receipt files with their SHA-256 digests. The recovery receipt must contain the backup digest. |
+| `prior`, `candidate`, `config`, `storage` | Canonical absolute roots for the two privately built frontends, the recovered configuration bundle, and the recovered filesystem-backed Storage data. Both frontend artifacts must use the recovered Gateway only. Candidate must include its reviewed local `tenant.json`. Include Auth, signing, Storage, Edge, proxy, TLS and scheduler configuration in the configuration bundle. |
+| `priorSha`, `candidateSha`, `configSha` | Tree digests using the same script with `--digest-tree ABSOLUTE_PATH`. The digest covers filenames, modes and bytes. |
+| `observerTokenFile`, `adoption` | Existing clone Head Coach’s short-lived access token in a private local file. Use the exact pending adoption variables listed above as JSON keys, with `revision` supplied as a number. |
+
+The runner compares database rows across Auth, application, private and Storage schemas, and fingerprints Storage bytes and configuration. It executes the exact migration in rollback-only mode, checks that the tenant DDL and binding rolled back, then applies and retries the migration on the disposable clone. The UI check opens the prior build before and after adoption, and the candidate under the adopted tenant. It checks the rendered sign-in screen and candidate brand. A private Realtime nonce is delivered to the existing authorized coach using a read-only Auth lookup. No sign-in, refresh or account changes are performed. The full workout and authorization scenarios remain covered by integrated CI. The runner leaves the disposable clone adopted after a commit, even when a subsequent check fails. A database restore after new writes is a separate disaster-recovery action.
+
 ## Deployment, backup and rollback sequence
 
 1. Pin the reviewed head, frontend asset hashes, effective `tenant.json` digest, functions, SQL and schema compatibility receipt. Verify the matched encrypted off-host archive and independent key custody. Include DB and globals, Auth/JWT configuration, Storage metadata and bytes, Edge and reverse proxy config, TLS material, job definitions and timers. Reuse the verified component restore when the receipt matches. Close the outstanding fresh-host restart, scheduler execution and credential-custody checks in the isolated recovery environment. Record sanitized timings, RPO/RTO and archive digests.
