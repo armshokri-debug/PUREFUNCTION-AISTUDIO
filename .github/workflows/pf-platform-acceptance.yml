@@ -63,6 +63,7 @@ jobs:
       - name: Run platform commercial acceptance
         run: |
           node --check scripts/migration/rehearse-contabo-upgrade.mjs
+          node --test platform/test/operational-acceptance.mjs
           node platform/test/acceptance.cjs
 
   # Required check. Branch protection should require this job by name. A skipped

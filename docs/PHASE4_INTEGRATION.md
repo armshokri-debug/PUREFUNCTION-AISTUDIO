@@ -76,7 +76,25 @@ The runner compares database rows across Auth, application, private and Storage 
 
 ## Release holds and single owner handoff
 
+Run final operational acceptance from the reviewed checkout on the recovered, loopback-only Linux host. Reuse the verified encrypted archive, schema and recovery receipts, and prior frontend artifact. Keep the clone fresh for the final adoption transaction.
+
+```sh
+node platform/bin/operational-acceptance.mjs "$RELEASE_SHA" "$PRIVATE_ACCEPTANCE_PLAN" "$PLAN_SHA256"
+```
+
+Use absolute, canonical paths. References below use `{ "path": "…", "sha256": "…" }`. The plan, child manifests, review and inbox receipts, and monitor token file must be readable only by the private operator. Pin digests independently.
+
+| Plan field | Private input |
+| --- | --- |
+| `releaseSha`, `upgrade`, `encryptedBackup` | Exact checkout SHA, reference to the existing populated-rehearsal manifest, and encrypted archive path whose digest is recorded in that manifest. |
+| `capacityBudgets` | Array of references for the [host capacity budgets](../platform/README.md#isolated-contabo-handoff), one per separate data/backup filesystem. |
+| `review` | Reference to the operator's reviewed record. Copy `releaseSha`, `priorSha`, `candidateSha`, `configSha`, and `backupSha` from the verified inputs. Record `freshVolumeRestore`, `independentKeyRecovery`, `scheduledBackup`, `twoTenantPeakCapacity`, `monitorAlertDelivery`, `deploymentDependencies`, and `rollbackDependencies` as true only after their corresponding evidence is verified. Include the effective `backupCalendar` with an explicit timezone. |
+| `monitor` | Local `origin` at `http://127.0.0.1:PORT` and private `tokenFile` for the admin token. |
+| `email` | `receipt` reference, expected HTTPS `appOrigin`, `brand`, exact `sender` and consented `recipient`, and `maxAgeHours` (1–168). The receipt has `releaseSha`, `transport: "verified-provider"` and two `messages` of kind `invite` and `recovery`. Each records `delivered`, `sender`, `recipient`, `subject`, ISO `receivedAt`, and the captured `link`. Keep tokens private. |
+
+The runner checks each pinned receipt, the encrypted archive digest, scheduler syntax, measured host capacity, monitor health and admin access, and the captured branded link destinations. It does not re-run a verified archive restore or send or open inbox links. The operator review covers effective deployment dependencies and the prior artifact, database compatibility, recovery point and approved rollback order. It also covers actions outside the runner such as independent key recovery, scheduler execution and alert delivery. A missing or mismatched gate stops the package before the final upgrade. The existing rehearsal runs last and verifies both frontend builds, private Realtime and rollback on the populated clone. A post-commit HOLD leaves the disposable clone for review. The package never deploys or grants release approval.
+
 - **Security:** Verify effective deployment-role grants, protected environments and PR #92 credential boundaries before making the operator surface available. Keep the service role out of browser config. No tenant or coach account changes as part of this PR.
 - **Monitoring:** The receiver is available in source. Verify private/admin access, redaction, health alerts, scheduled-job alerting and disk/backup growth on the target before enabling it. Use two-tenant capacity measurements on the intended host before authorizing separate stacks.
 - **Commercial:** The [second-tenant provisioner and Contabo handoff](../platform/README.md#second-tenant-and-recovery) cover a pinned revision, signing identity, public tenant configuration, retry boundaries and host capacity. Platform acceptance exercises its acknowledgement recovery with disposable PostgreSQL. Rehearse existing-tenant adoption and the second prepared stack privately before operator enablement. Manual plan revisions remain sufficient for the first launch.
-- **Single handoff:** Designate the private rehearsal operator/host and identify the current encrypted schema and backup receipts, including the independent key custodian. Provide a consented inbox for branded delivery and confirm the existing verified Head Coach only if account handover is in scope. After private evidence is reviewed, approve the SHA-specific SQL/frontend rollout, any account actions and any infrastructure or monitoring change explicitly. Keep keys, private archives and credentials on the owner-controlled path.
+- **Single handoff:** Give the authorized private operator the isolated host and pinned acceptance plan, with the existing recovery receipts, reviewed dependencies and consented inbox evidence linked inside it. Keep keys, private archives and credentials on the owner-controlled path. Release approval is a separate decision after review of the sanitized result.
