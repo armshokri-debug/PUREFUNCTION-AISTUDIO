@@ -137,10 +137,20 @@ try {
 
   stage = 'Realtime';
   const seen = new Map();
+  const replicationMessages = new Map();
+  assert.equal(sql("SELECT count(*) FROM pg_publication_tables WHERE pubname='supabase_realtime' AND schemaname='public' AND tablename='workouts'"), '1');
+  for (const [actor, expected] of [[client, 1], [unrelated, 0], [otherCoach, 0]]) {
+    assert.equal((await ok('workout SELECT with subscriber credentials', actor.from('workouts').select('id').eq('id', dest.id))).length, expected);
+  }
   async function subscribe(actor, name) {
+    const { session } = await ok('subscriber session', actor.auth.getSession());
+    await actor.realtime.setAuth(session.access_token);
     const channel = actor.channel('pf-phase1-' + name).on('postgres_changes',
-      { event: 'UPDATE', schema: 'public', table: 'workouts', filter: `id=eq.${dest.id}` },
-      update => seen.set(name, update.new));
+      { event: '*', schema: 'public', table: 'workouts' },
+      update => { if (update.new?.id === dest.id) seen.set(name, update.new); });
+    channel.on('system', {}, message => {
+      if (message.extension === 'postgres_changes') replicationMessages.set(name, message.status);
+    });
     signals.push([actor, channel]);
     await new Promise((resolve, reject) => {
       const timeout = setTimeout(() => reject(Error('Realtime join timeout')), 10000);
@@ -152,6 +162,8 @@ try {
   }
   console.log('Checking native Realtime subscribers');
   await Promise.all([[client, 'athlete'], [unrelated, 'foreign-athlete'], [otherCoach, 'developer']].map(([actor, name]) => subscribe(actor, name)));
+  for (let i = 0; i < 50 && replicationMessages.size < 3; i++) await delay(100);
+  console.log('Postgres Changes connection statuses:', [...replicationMessages.values()].join(', ') || 'no system message');
   console.log('Checking concurrent PostgREST writes');
   const [a, b] = await Promise.all([
     batch(coach, [write]), batch(coach, [{ ...write, data: { ...saved, title: 'Concurrent candidate' } }]),
@@ -159,9 +171,12 @@ try {
   assert.equal([a,b].filter(result => !result.error).length, 1, 'one concurrent writer succeeds');
   assert.equal([a,b].find(result => result.error).error.code, '40001');
   for (let i = 0; i < 60 && !seen.has('athlete'); i++) await delay(200);
-  assert(seen.has('athlete'), 'authorized athlete receives workout update');
   await delay(1000);
   assert(!seen.has('foreign-athlete') && !seen.has('developer'), 'unauthorized actors receive no matching update');
+  const receivedWorkout = seen.get('athlete');
+  if (!receivedWorkout) {
+    console.error('Realtime diagnostics:', sql("SELECT json_build_object('wal_level', current_setting('wal_level'), 'subscriptions', (SELECT count(*) FROM realtime.subscription), 'active_logical_slots', (SELECT count(*) FROM pg_replication_slots WHERE slot_type='logical' AND active))"));
+  }
   const persisted = await read(dest.id);
   assert.deepEqual(persisted.data.blocks[0], dest.blocks[0]);
   assert.notEqual(persisted.data.blocks[1].id, source.blocks[0].id);
@@ -179,6 +194,13 @@ try {
   assert.equal(failing.error?.code, '23505');
   assert.equal((await ok('verify atomic rollback', coach.from('workouts').select('id').eq('id', newRows[0].id))).length, 0);
   await ok('assign dated sessions', batch(coach, newRows.map(w => row(w))));
+  const sourceBefore = await read(source.id);
+  const coachResult = { ...sourceBefore.data, status: 'completed', blocks: [{ ...sourceBefore.data.blocks[0], rpe: 7,
+    loggedSets: [{ setNumber: 1, kg: 5, reps: 6, durationSec: 90, completed: true }] }] };
+  await ok('coach saves actual duration via versioned update', coach.from('workouts').update({ data: coachResult })
+    .eq('id', source.id).eq('updated_at', sourceBefore.updated_at).select('id').single());
+  const athleteRead = await ok('athlete reads coach result', client.from('workouts').select('data').eq('id', source.id).single());
+  assert.equal(athleteRead.data.blocks[0].loggedSets[0].durationSec, 90);
   const measured = { ...persisted.data, blocks: persisted.data.blocks.map((entry, i) => i ? { ...entry, rpe: 8,
     loggedSets: [{ setNumber: 1, kg: 3, reps: 7, durationLeftSec: 45, durationRightSec: 50, completed: true }] } : entry) };
   const args = version => ({ p_workout_id: dest.id, p_client_id: cid, p_expected_version: version, p_results: workoutResults(measured) });
@@ -198,7 +220,12 @@ try {
   await ok('clear visceral value', coach.from('clients').update({ data: { ...data, inBody: { ...data.inBody, visceralFatLevel: null } } }).eq('id', cid));
   const refreshed = await ok('read persisted null as athlete', client.from('clients').select('data').eq('id', cid).single());
   assert.equal(refreshed.data.inBody.visceralFatLevel, null);
-  console.log('PASS four coach fixes over native PostgREST, concurrent CAS, rollback, legacy timed payload and scoped Realtime');
+  console.log('PASS four coach fixes over native PostgREST, concurrent CAS, rollback, legacy timed payload');
+  stage = 'Realtime';
+  assert(receivedWorkout, 'authorized athlete receives workout update');
+  assert.equal(receivedWorkout.updated_at, persisted.updated_at);
+  assert(!seen.has('foreign-athlete') && !seen.has('developer'), 'unauthorized actors receive no matching update');
+  console.log('PASS native Realtime workout update and subscriber isolation');
 } catch (error) {
   console.error(`FAIL isolated ${stage}: ${error.message}`);
   process.exitCode = 1;

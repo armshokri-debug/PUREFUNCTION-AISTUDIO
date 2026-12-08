@@ -70,7 +70,8 @@ try {
   assert.equal(checksum(Buffer.from(await (await check(admin.storage.from(restoreBucket).download('synthetic.bin'))).arrayBuffer())), recoveredConfig.objectSha256);
   console.log('PASS synthetic encrypted archive, tamper rejection, independent database restore, Auth/Storage inventory, configuration manifest and restored Storage bytes');
 } catch (error) {
-  console.error('FAIL synthetic encrypted backup or restore:', error.status ?? error.message.split('\n')[0].replace(/postgresql:\/\/\S+/g, '[loopback]'));
+  const detail = error.stderr?.toString().split('\n').find(line => /(?:ERROR|error):/.test(line)) ?? error.message.split('\n')[0];
+  console.error('FAIL synthetic encrypted backup or restore:', detail.replace(/postgresql:\/\/\S+/g, '[loopback]'));
   process.exitCode = 1;
 } finally {
   if (created) query(db, `DROP DATABASE ${name}`);
