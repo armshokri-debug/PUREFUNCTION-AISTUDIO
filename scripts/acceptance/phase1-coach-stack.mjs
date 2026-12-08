@@ -82,6 +82,11 @@ async function redeem(email, type, redirectTo, secret) {
 
 let stage = 'freshness';
 const signals = [];
+const finish = setTimeout(() => {
+  console.error(`FAIL isolated ${stage}: suite deadline exceeded`);
+  process.exit(1);
+}, 75000);
+finish.unref();
 try {
   assert.equal(sql('SELECT count(*) FROM auth.users;'), '0', 'fresh Auth required');
   assert.equal(sql('SELECT count(*) FROM public.clients;'), '0', 'fresh app data required');
@@ -145,7 +150,9 @@ try {
       });
     });
   }
+  console.log('Checking native Realtime subscribers');
   await Promise.all([[client, 'athlete'], [unrelated, 'foreign-athlete'], [otherCoach, 'developer']].map(([actor, name]) => subscribe(actor, name)));
+  console.log('Checking concurrent PostgREST writes');
   const [a, b] = await Promise.all([
     batch(coach, [write]), batch(coach, [{ ...write, data: { ...saved, title: 'Concurrent candidate' } }]),
   ]);
@@ -196,5 +203,12 @@ try {
   console.error(`FAIL isolated ${stage}: ${error.message}`);
   process.exitCode = 1;
 } finally {
-  await Promise.all(signals.map(([actor, channel]) => actor.removeChannel(channel)));
+  await Promise.race([
+    Promise.allSettled(signals.map(([actor, channel]) => actor.removeChannel(channel))),
+    delay(3000),
+  ]);
+  for (const [actor] of signals) actor.realtime.disconnect();
+  clearTimeout(finish);
 }
+
+process.exit(process.exitCode ?? 0);

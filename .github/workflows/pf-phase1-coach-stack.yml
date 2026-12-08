@@ -64,9 +64,9 @@ jobs:
           psql "$url" -Xq -v ON_ERROR_STOP=1 -f supabase/proposals/phase1_coach_acceptance.sql
           psql "$url" -Xq -v ON_ERROR_STOP=1 -c "NOTIFY pgrst,'reload schema'"
       - name: Exercise actual GoTrue, SMTP capture, PostgREST and Realtime
-        run: node --import tsx scripts/acceptance/phase1-coach-stack.mjs "$RUNNER_TEMP/pf-coach-stack/status.json"
+        run: timeout 90s node --import tsx scripts/acceptance/phase1-coach-stack.mjs "$RUNNER_TEMP/pf-coach-stack/status.json"
       - name: Restore encrypted synthetic database and Storage archive
-        run: node scripts/acceptance/phase1-backup-stack.mjs "$RUNNER_TEMP/pf-coach-stack/status.json"
+        run: timeout 120s node scripts/acceptance/phase1-backup-stack.mjs "$RUNNER_TEMP/pf-coach-stack/status.json"
       - name: Destroy the disposable stack
         if: always()
         run: |
