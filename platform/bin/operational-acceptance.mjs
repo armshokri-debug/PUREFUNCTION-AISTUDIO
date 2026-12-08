@@ -29,6 +29,40 @@ function pinned(ref, privateInput = false) {
   return bytes;
 }
 
+async function fileDigest(file) {
+  const hash = createHash('sha256');
+  for await (const bytes of createReadStream(localFile(file))) hash.update(bytes);
+  return hash.digest('hex');
+}
+
+// Existing Contabo offsite backups are three independently encrypted
+// components. The trusted recovery receipt pins the SHA256SUMS bytes, not
+// an invented consolidated archive. Preserve the single-archive format too.
+export async function verifyEncryptedBackup(input, expectedSha) {
+  assert(sha.test(expectedSha));
+  if (typeof input === 'string') {
+    assert.equal(await fileDigest(input), expectedSha);
+    return;
+  }
+  assert(input && input.format === 'contabo-age-bundle');
+  const manifest = localFile(input.manifest);
+  assert.equal(path.basename(manifest), 'SHA256SUMS');
+  assert(lstatSync(manifest).size > 0 && lstatSync(manifest).size <= 1024);
+  const bytes = readFileSync(manifest);
+  assert.equal(digest(bytes), expectedSha);
+  const lines = bytes.toString('utf8').replace(/\n$/, '').split('\n');
+  const expected = new Set(['database.dump.age', 'globals.sql.age', 'storage.tar.age']);
+  assert.equal(lines.length, expected.size);
+  for (const line of lines) {
+    const match = /^([a-f0-9]{64})  ([a-z.]+)$/.exec(line);
+    assert(match && expected.delete(match[2]), 'unexpected or duplicate component');
+    const component = localFile(path.join(path.dirname(manifest), match[2]));
+    assert(lstatSync(component).size > 0);
+    assert.equal(await fileDigest(component), match[1]);
+  }
+  assert.equal(expected.size, 0);
+}
+
 export function verifyReview(review, upgrade) {
   for (const field of ['releaseSha', 'priorSha', 'candidateSha', 'configSha', 'backupSha']) {
     assert((field === 'releaseSha' ? /^[a-f0-9]{40}$/ : sha).test(upgrade[field]));
@@ -171,11 +205,9 @@ async function main() {
     verifyReview(review, upgrade);
     pinned({ path: upgrade.recoveryReceipt, sha256: upgrade.recoveryReceiptSha });
     pinned({ path: upgrade.schemaReceipt, sha256: upgrade.schemaReceiptSha });
-    const archiveHash = createHash('sha256');
-    for await (const bytes of createReadStream(localFile(plan.encryptedBackup))) archiveHash.update(bytes);
-    assert.equal(archiveHash.digest('hex'), upgrade.backupSha);
+    await verifyEncryptedBackup(plan.encryptedBackup, upgrade.backupSha);
     run('systemd-analyze', ['calendar', '--', review.backupCalendar]);
-    console.log('PASS encrypted archive, pinned recovery evidence and backup calendar');
+    console.log('PASS encrypted backup, pinned recovery evidence and backup calendar');
 
     stage = 'host capacity';
     assert(Array.isArray(plan.capacityBudgets) && plan.capacityBudgets.length > 0);
