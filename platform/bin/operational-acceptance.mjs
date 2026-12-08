@@ -6,7 +6,7 @@ import { createReadStream, lstatSync, readFileSync, realpathSync } from 'node:fs
 import { networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { originOf } from './tenant-release.mjs';
+import { originOf, signingIdentities } from './tenant-release.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const sha = /^[a-f0-9]{64}$/;
@@ -79,6 +79,79 @@ export async function verifyMonitor(value, token) {
   assert(admin.ok && Array.isArray((await admin.json()).events));
 }
 
+// Read-only checks on the three separately prepared loopback stacks.
+// Never transmit the operator credential to a tenant, or invoke apply/create/update.
+function isolatedOrigin(value) {
+  const url = new URL(originOf(value));
+  assert(url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port);
+  return url.origin;
+}
+
+function publicHeaders(key) {
+  if (typeof key === 'string' && /^sb_publishable_[\w-]+$/.test(key)) return { apikey: key };
+  assert(typeof key === 'string' && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(key));
+  assert.equal(JSON.parse(Buffer.from(key.split('.')[1], 'base64url')).role, 'anon');
+  return { apikey: key, Authorization: 'Bearer ' + key };
+}
+
+export async function verifySecondTenant(spec, existing, operatorToken) {
+  const first = isolatedOrigin(existing.origin);
+  const second = isolatedOrigin(spec.origin);
+  const control = isolatedOrigin(spec.controlOrigin);
+  assert.equal(new Set([first, second, control]).size, 3);
+  const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+  assert(uuid.test(existing.tenantId) && uuid.test(spec.tenantId) && existing.tenantId !== spec.tenantId);
+  assert(Number.isSafeInteger(spec.revision) && spec.revision >= 1);
+  assert(typeof spec.name === 'string' && spec.name.trim() && /^#[a-f0-9]{6}$/i.test(spec.accent));
+  assert(typeof spec.plan === 'string' && spec.plan.length && ['trial','active'].includes(spec.subscription));
+  assert(Number.isSafeInteger(spec.maxClients) && spec.maxClients > 0 &&
+    Number.isSafeInteger(spec.maxCoaches) && spec.maxCoaches > 0);
+  assert.equal(new Set([existing.publicKey, spec.publicKey, spec.controlPublicKey]).size, 3);
+  const a = publicHeaders(existing.publicKey);
+  const b = publicHeaders(spec.publicKey);
+  const ctl = publicHeaders(spec.controlPublicKey);
+  assert(typeof operatorToken === 'string' && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(operatorToken));
+  assert.equal(JSON.parse(Buffer.from(operatorToken.split('.')[1], 'base64url')).role, 'authenticated');
+  const request = (origin, route, headers, rpc = false) => fetch(origin + route, {
+    method: rpc ? 'POST' : 'GET', headers: { ...headers, ...(rpc ? { 'content-type': 'application/json' } : {}) },
+    ...(rpc ? { body: '{}' } : {}), redirect: 'error', signal: AbortSignal.timeout(10000),
+  });
+  const signers = await Promise.all([[first,a],[second,b],[control,ctl]].map(async ([origin, headers]) => {
+    const r = await request(origin, '/auth/v1/.well-known/jwks.json', headers);
+    assert(r.ok);
+    return signingIdentities(await r.json());
+  }));
+  for (let i = 0; i < signers.length; i++) {
+    for (let j = i + 1; j < signers.length; j++) {
+      assert(!signers[i].some(key => signers[j].includes(key)), 'shared signing identity');
+    }
+  }
+  const brand = await request(second, '/rest/v1/rpc/pf_tenant_brand', b, true);
+  assert(brand.ok);
+  assert.deepEqual(await brand.json(), { id: spec.tenantId, name: spec.name, accent: spec.accent });
+  const route = '/rest/v1/rpc/pf_platform_snapshot';
+  const denied = await request(control, route, ctl, true);
+  assert([401,403].includes(denied.status), 'anonymous registry access must be denied');
+  const allowed = await request(control, route, { ...ctl, Authorization: 'Bearer ' + operatorToken }, true);
+  assert(allowed.ok);
+  const snapshot = await allowed.json();
+  assert(Array.isArray(snapshot.tenants));
+  const matches = snapshot.tenants.filter(t => t.id === spec.tenantId);
+  assert.equal(matches.length, 1);
+  const state = matches[0];
+  assert.equal(state.name, spec.name);
+  assert.equal(state.accent, spec.accent);
+  assert.equal(state.revision, spec.revision);
+  assert.equal(state.applied_revision, spec.revision);
+  assert.equal(state.provisioning, 'applied');
+  assert.equal(state.plan, spec.plan);
+  assert.equal(state.subscription, spec.subscription);
+  assert.equal(state.max_clients, spec.maxClients);
+  assert.equal(state.max_coaches, spec.maxCoaches);
+  assert.equal(state.clients_used, 0);
+  assert.equal(state.coaches_used, 0);
+}
+
 async function main() {
   const [release, file, manifestSha] = process.argv.slice(2);
   let stage = 'checkout and isolation';
@@ -121,6 +194,15 @@ async function main() {
     assert(Number.isSafeInteger(plan.email.maxAgeHours) && plan.email.maxAgeHours > 0 && plan.email.maxAgeHours <= 168);
     verifyEmail(JSON.parse(pinned(plan.email.receipt, true)), plan.email, release);
     console.log('PASS branded invite and recovery delivery evidence');
+
+    stage = 'second tenant and control-plane acknowledgement';
+    const config = JSON.parse(readFileSync(localFile(path.join(upgrade.candidate, 'tenant.json')), 'utf8'));
+    assert.equal(isolatedOrigin(config.supabaseUrl), isolatedOrigin(upgrade.gateway));
+    assert.equal(config.tenantId, upgrade.adoption.tenant_id);
+    await verifySecondTenant(plan.secondTenant, {
+      origin: upgrade.gateway, tenantId: upgrade.adoption.tenant_id, publicKey: config.supabaseKey,
+    }, readFileSync(localFile(plan.secondTenant.operatorTokenFile, true), 'utf8').trim());
+    console.log('PASS independent signing identities, second-tenant brand and private registry acknowledgement');
 
     // The clone is committed by this last step. No earlier gate can leave
     // an adopted clone. A failed post-commit smoke still means HOLD.
