@@ -135,11 +135,17 @@ async function provisionClient(stack, coach, tenant) {
   const id = 'pf-client-' + suffix + '-' + run;
   const profile = { ...createClientProfile({ name: 'Synthetic athlete ' + suffix, email, phaseNumber: 1, phaseName: 'Reposition' }), id };
   const { workouts: _workouts, ...data } = profile;
+  const authState = await coach.session.auth.getSession();
+  assert(authState.data.session?.user?.id === coach.id, 'coach API client lost its authenticated identity');
+  const coachProfile = await coach.session.from('profiles').select('role').eq('id', coach.id).single();
+  assert(!coachProfile.error && coachProfile.data.role === 'coach', 'coach profile is not visible as a coach');
+  const membership = await coach.session.from('org_members').select('organization_id,org_role').eq('user_id', coach.id).single();
+  assert(!membership.error && membership.data.org_role === 'owner', 'coach owner membership is missing');
   const inserted = await coach.session.from('clients').insert({ id, email, coach_id: coach.id, data })
     .select('id,organization_id').single();
-  assert(!inserted.error, 'coach could not create an organization-scoped client: ' + (inserted.error?.code ?? 'unknown'));
-  const membership = await coach.session.from('org_members').select('organization_id').eq('user_id', coach.id).single();
-  assert(!membership.error && inserted.data.organization_id === membership.data.organization_id,
+  assert(!inserted.error, 'coach could not create an organization-scoped client: ' +
+    (inserted.error?.code ?? 'unknown') + ': ' + String(inserted.error?.message ?? '').slice(0, 180));
+  assert(inserted.data.organization_id === membership.data.organization_id,
     'client was not assigned to the coach organization');
   const service = admin(stack);
   const invitation = await service.auth.admin.generateLink({ type: 'invite', email });
