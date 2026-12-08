@@ -36,7 +36,7 @@ console.log(`
 REVOKE ALL ON SCHEMA private FROM PUBLIC, anon;
 GRANT USAGE ON SCHEMA private TO authenticated;
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA private FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION private.can_manage_client(text), private.my_client_id(), private.basic_is_coach(), private.has_profile(), private.is_coach() TO authenticated;
+GRANT EXECUTE ON FUNCTION private.can_manage_client(text), private.my_client_id(), private.basic_is_coach(), private.has_profile(), private.is_coach(), private.can_see_profile(uuid,text) TO authenticated;
 REVOKE ALL ON FUNCTION public.save_workout_results_secure(text,text,timestamptz,jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.save_workout_results_secure(text,text,timestamptz,jsonb) TO authenticated;
 ALTER PUBLICATION supabase_realtime ADD TABLE public.workouts;
