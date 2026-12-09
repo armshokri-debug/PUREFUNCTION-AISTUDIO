@@ -177,6 +177,42 @@ async function main() {
     const existing=await database(admin,'existing');
     databases.push(existing);
     await testAdoption(admin,existing);
+    const programs=await database(admin,'programs');
+    databases.push(programs);
+    await apply(programs,paths.baseline);
+    await apply(programs,paths.phase1);
+    await apply(programs,'supabase/proposals/phase1_coach_acceptance.sql');
+    await apply(programs,'supabase/proposals/trainer_program_library.sql');
+    await apply(programs,'supabase/qa/phase1/trainer-program-library.sql');
+    const copy=connection(programs.database);
+    await copy.connect();
+    try {
+      const source=await programs.query("SELECT data FROM public.program_templates WHERE id='qa-library'");
+      for(const db of [programs,copy]) {
+        await db.query("SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',false)");
+        await db.query('SET ROLE authenticated');
+      }
+      const updates=await Promise.allSettled([programs,copy].map((db,i) => db.query(
+        "SELECT public.pf_save_trainer_program('qa-library',2,$1) AS version",
+        [{ ...source.rows[0].data, name: 'Concurrent edit '+i }])));
+      assert.equal(updates.filter(result => result.status==='fulfilled').length,1);
+      assert.equal(updates.find(result => result.status==='rejected').reason.code,'40001');
+      console.log('PASS trainer library ownership, 24-workout schedule, retries, notes privacy and concurrent edits');
+    } finally { await copy.end(); }
+    await programs.query('RESET ROLE');
+    await apply(programs,'supabase/proposals/trainer_program_library_rollback.sql');
+    const rolled=await programs.query(
+      "SELECT to_regprocedure('public.pf_assign_trainer_program(uuid,text,bigint,text,date,int[],int,text,date[],date[],bigint)') AS rpc,"
+      +" to_regclass('private.client_training_context') AS context,"
+      +" to_regclass('private.trainer_program_assignments') AS receipts,"
+      +" (SELECT count(*) FROM public.program_templates) AS templates,"
+      +" (SELECT count(*) FROM private.program_versions) AS revisions");
+    assert.equal(rolled.rows[0].rpc,null);
+    assert.equal(rolled.rows[0].context,null);
+    assert.equal(rolled.rows[0].receipts,null);
+    assert.ok(rolled.rows[0].templates>=3,'every template survives the rollback');
+    assert.ok(rolled.rows[0].revisions>0,'template revision history survives the rollback');
+    console.log('PASS the trainer library rollback removes only its own objects and keeps templates, revisions and the coach batch endpoint');
   } finally { await Promise.all(databases.map(db=>db.end())); await admin.end(); }
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

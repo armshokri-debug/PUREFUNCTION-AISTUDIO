@@ -84,3 +84,9 @@ The Phase 1 coach candidate is scoped to the four coach reports. Preserve the or
 ## Status — Phase 4 integration
 
 The draft integration checkpoint and the private rehearsal and release procedure are in [Phase 4 integration](docs/PHASE4_INTEGRATION.md). Keep populated organization adoption separate from clean tenant provisioning.
+
+## Trainer Program Library
+
+Use the [feature acceptance record](docs/TRAINER_PROGRAM_LIBRARY.md) for the additive migration order, verification scope and release approval boundary.
+
+The current draft also covers [the assignment assistant](docs/TRAINER_PROGRAM_LIBRARY.md#assignment-assistant). Production data and the assignment RPC are unchanged.

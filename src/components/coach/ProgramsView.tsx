@@ -5,9 +5,10 @@ import type { SyncState } from '../../cloud/useClientsStore';
 import { WorkoutBuilderView } from './WorkoutBuilderView';
 import { ProgramTemplates } from './ProgramTemplates';
 import { ProgramTemplate } from '../../lib/programTemplates';
+import { TrainerProgramLibrary } from './TrainerProgramLibrary';
 
 /** 12-week programs: pick a client, build week by week with the library beside the calendar. */
-export const ProgramsView: React.FC<{
+interface ProgramsViewProps {
   clients: ClientProfile[];
   client: ClientProfile;
   onSelectClientId: (id: string) => void;
@@ -15,7 +16,9 @@ export const ProgramsView: React.FC<{
   syncState?: SyncState;
   onFlush?: () => Promise<boolean>;
   onApplyTemplate: (template: ProgramTemplate, ids: string[], start: string) => void;
-}> = ({ clients, client, onSelectClientId, onUpdateClient, onApplyTemplate, syncState, onFlush }) => {
+  onAssigned?: () => void;
+}
+const LegacyProgramsView: React.FC<ProgramsViewProps> = ({ clients, client, onSelectClientId, onUpdateClient, onApplyTemplate, syncState, onFlush }) => {
   const builderRef = useRef<HTMLDivElement>(null);
   const templateRef = useRef<HTMLDivElement>(null);
   const [blankRequest, setBlankRequest] = useState(0);
@@ -48,3 +51,14 @@ export const ProgramsView: React.FC<{
   </div>
   );
 };
+
+export function ProgramsView(props: ProgramsViewProps) {
+  return <div className="max-w-[1500px] mx-auto space-y-3">
+    <TrainerProgramLibrary clients={props.clients} client={props.client} onFlush={props.onFlush}
+      onAssigned={props.onAssigned} fallback={<LegacyProgramsView {...props} />} footer={<details className="pf-embed rounded-2xl bg-white border border-gray-100 p-4">
+      <summary className="min-h-[44px] cursor-pointer font-semibold">Client calendar · {props.client.name}</summary>
+      <WorkoutBuilderView clients={props.clients} client={props.client} onSelectClientId={props.onSelectClientId}
+        onUpdateClient={props.onUpdateClient} onFlush={props.onFlush} syncState={props.syncState} />
+    </details>} />
+  </div>;
+}

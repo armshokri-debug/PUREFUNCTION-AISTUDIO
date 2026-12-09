@@ -102,3 +102,7 @@ AI Studio supports owner pushes to main only. Main pushes now trigger validation
 - Isolated PostgreSQL checks passed for the revised SQL test suite, malformed payload regressions, direct-write denial, two simultaneous connections rejecting a stale save with 40001, and scoped schema rollback. These used synthetic fixtures and a minimal compatible schema with the actual ownership-helper definitions, not a full production restore.
 - The advisor added the expected authenticated SECURITY DEFINER API notice for this RPC. Authorization is explicit inside the static function; no anonymous execute privilege was introduced. Other advisor findings were unchanged. Reference: https://supabase.com/docs/guides/database/database-linter?lint=0029_authenticated_security_definer_function_executable .
 - Frontend source cd78c8745679db1fb74e7150b9351f6d7a2f00cb passed run https://github.com/armshokri-debug/PUREFUNCTION-NEW/actions/runs/43565679110 including 91 unit tests, responsive/library/PWA/cloud checks and focused editor validation. Mock browser tests do not prove positive live account saves. Frontend publication and smoke results must be checked separately.
+
+The later Trainer Program Library feature has a separate [acceptance record](TRAINER_PROGRAM_LIBRARY.md) for its migration order and isolated verification.
+
+The local-first assignment assistant and its release boundary are recorded in the [Trainer Program Library acceptance record](TRAINER_PROGRAM_LIBRARY.md#assignment-assistant).
