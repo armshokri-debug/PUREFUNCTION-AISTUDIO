@@ -254,15 +254,28 @@ try {
     input, encoding: 'utf8', stdio: ['pipe','pipe','pipe'], timeout: 30000,
   }).trim();
   adminSql('ALTER FUNCTION public.save_coach_workout_batch(jsonb) OWNER TO supabase_admin;');
-  // The November catalog used by the baseline tests predates the PT409/set
-  // integrity changes. Only this disposable rehearsal is brought up to the
-  // observed function body before the actual release package is run.
-  const observedResults = readFileSync(new URL('../../supabase/qa/phase1/baseline_fixture.sql', import.meta.url), 'utf8')
-    .match(/^CREATE OR REPLACE FUNCTION public\.save_workout_results_secure\([\s\S]*?^\$function\$;/m)?.[0];
+  // The archived November catalog predates the guarded results body, secure
+  // template edits and team transfer. Seed those already-applied baseline
+  // objects only in the throwaway stack, from the independent SQL fixture.
+  const liveBaselineFixture = readFileSync(new URL('../../supabase/qa/phase1/baseline_fixture.sql', import.meta.url), 'utf8');
+  const fixtureRoutine = name => {
+    const start = liveBaselineFixture.indexOf('CREATE OR REPLACE FUNCTION ' + name + '(');
+    assert(start >= 0, 'missing observed baseline fixture routine: ' + name);
+    const body = liveBaselineFixture.indexOf('AS $function$', start);
+    const end = liveBaselineFixture.indexOf('\n$function$', body);
+    assert(body > start && end > body, 'unexpected observed baseline fixture body');
+    return liveBaselineFixture.slice(start, end + '\n$function$'.length) + ';';
+  };
   const durationPatch = readFileSync(new URL('../../supabase/proposals/phase1_coach_acceptance.sql', import.meta.url), 'utf8')
     .match(/^DO \$duration\$[\s\S]*?^\$duration\$;/m)?.[0];
-  assert(observedResults && durationPatch, 'could not locate observed results fixture and duration-only amendment');
-  sql(observedResults + '\n' + durationPatch);
+  assert(durationPatch, 'could not locate duration-only amendment');
+  sql([
+    fixtureRoutine('private.is_valid_program_template_data'),
+    fixtureRoutine('public.pf_update_program_template'),
+    fixtureRoutine('public.pf_transfer_team_client'),
+    fixtureRoutine('public.save_workout_results_secure'),
+    durationPatch,
+  ].join('\n'));
   const snapshot = () => sql(`SELECT jsonb_build_array(
     (SELECT jsonb_agg(jsonb_build_array(id,role,client_id) ORDER BY id) FROM public.profiles),
     (SELECT jsonb_agg(jsonb_build_array(id,coach_id,data) ORDER BY id) FROM public.clients),
