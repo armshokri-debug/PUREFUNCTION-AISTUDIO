@@ -5,11 +5,12 @@ on:
       - '.github/workflows/pf-phase1-coach-stack.yml'
       - 'scripts/acceptance/phase1-*.mjs'
       - 'supabase/proposals/phase1_coach_acceptance.sql'
+      - 'supabase/proposals/trainer_program_library.sql'
 permissions:
   contents: read
 jobs:
   isolated:
-    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'feat/phase1-coach-acceptance' || github.head_ref == 'release/phase4-integration')
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'feat/phase1-coach-acceptance' || github.head_ref == 'release/phase4-integration' || github.head_ref == 'feat/trainer-program-library')
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:

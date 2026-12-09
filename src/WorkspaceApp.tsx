@@ -58,6 +58,7 @@ import { ClientsView } from './components/coach/ClientsView';
 import { ClientDetail } from './components/coach/ClientDetail';
 import { ProgramsView } from './components/coach/ProgramsView';
 import { ProgramTemplates } from './components/coach/ProgramTemplates';
+import { TrainerProgramLibrary } from './components/coach/TrainerProgramLibrary';
 import { CoachMessages, ClientMessages, useUnreadCount } from './components/MessagesView';
 import { ProgramTemplate, applyProgramTemplate } from './lib/programTemplates';
 import { canCreateTestClient, createTestClient } from './lib/testClient';
@@ -67,6 +68,9 @@ import { ExerciseLibraryView } from './components/coach/ExerciseLibraryView';
 import { InstallCard } from './components/client/InstallCard';
 import { ClientTodayView } from './components/client/ClientTodayView';
 import { ClientProgressView } from './components/client/ClientProgressView';
+import { ClientWorkspaceNavigation } from './components/coach/ClientWorkspaceNavigation';
+import { ClientTrainingContext } from './components/coach/ClientTrainingContext';
+import { GoalsPanel } from './components/coach/GoalsPanel';
 
 const COACH_NAV_ITEMS: {
   id: CoachTab;
@@ -184,6 +188,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
     if (coachTab === 'coaches' && (!coachId || (headAccess?.id === coachId && !headAccess.allowed))) setCoachTab('clients');
   }, [coachTab, coachId, headAccess]);
   const [clientTab, setClientTab] = useState<ClientTab>('today');
+  const [ownSection, setOwnSection] = useState<ClientSection>('exercises');
   const [selectedClientIdState, setSelectedClientId] = useState<string>(() => {
     const saved = readSaved('pf.clientId');
     return saved && clients.some((c) => c.id === saved) ? saved : clients[0]?.id ?? '';
@@ -696,6 +701,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 onUpdateClient={handleUpdateClient}
                 syncState={profile ? store.sync : undefined}
                 onFlush={profile ? store.flush : undefined}
+                onAssigned={() => void store.refreshRoster()}
                 onAddExercise={handleAddExerciseToClientWorkout}
               />
             ) : (
@@ -739,7 +745,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
             {coachTab === 'programs' && !selectedClient && (
               <div className="space-y-4">
                 <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight">Programs</h1>
-                <ProgramTemplates clients={[]} onApply={handleApplyTemplate} onFlush={profile ? store.flush : undefined} />
+                <TrainerProgramLibrary clients={[]} fallback={<ProgramTemplates clients={[]} onApply={handleApplyTemplate} onFlush={profile ? store.flush : undefined} />} />
                 <NoClientsYet onAdd={() => setCoachTab('clients')} />
               </div>
             )}
@@ -752,6 +758,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 syncState={profile ? store.sync : undefined}
                 onFlush={profile ? store.flush : undefined}
                 onApplyTemplate={handleApplyTemplate}
+                onAssigned={() => void store.refreshRoster()}
               />
             )}
 
@@ -791,9 +798,26 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 </div>
               </div>
             )}
+            {!!selectedClient && clientTab === 'today' && <div className="mb-3">
+              <ClientWorkspaceNavigation variant="detail" activeSection={ownSection} onSelect={setOwnSection} />
+            </div>}
             {!selectedClient ? (
               <div className="text-center text-sm text-gray-500 py-20">
                 Your coach is setting up your profile. Pull to refresh in a moment.
+              </div>
+            ) : clientTab === 'today' && ownSection !== 'exercises' ? (
+              <div className="space-y-3">
+                {ownSection === 'assessment' && <PostureReports clientId={selectedClient.id} />}
+                {ownSection === 'progression' && <ClientProgressView client={selectedClient} onUpdateClient={handleUpdateClient} wide={!clientPreviewFrame} />}
+                {ownSection === 'goals' && <>
+                  <GoalsPanel goals={selectedClient.goals ?? []} assessments={selectedClient.assessments ?? []} />
+                  <ClientTrainingContext key={selectedClient.id} clientId={selectedClient.id} readOnly />
+                </>}
+                {ownSection === 'notes' && <CoachNotesCard key={selectedClient.id} client={selectedClient} workspace />}
+                {ownSection === 'nutrition' && <>
+                  <FoodDiary clientId={selectedClient.id} />
+                  <NutritionTodayCard client={selectedClient} onUpdateClient={handleUpdateClient} />
+                </>}
               </div>
             ) : clientTab === 'today' ? (
               <div data-client-today-layout className={`grid grid-cols-1 gap-3 items-start ${clientPreviewFrame ? '' : 'xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] xl:gap-4'}`}>

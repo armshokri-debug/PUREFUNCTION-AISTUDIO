@@ -79,9 +79,32 @@ async function measureOverflow(page) {
   const templateRpcCalls = [];
   let templateDirectPatchCount = 0;
   let rejectWorkoutWrites = false;
+  let trainerLibrary = false;
+  let assignedRequest;
   const handleMockRequest = async (route) => {
     const req = route.request();
     const url = new URL(req.url());
+    if (trainerLibrary && req.method() === 'POST' && url.pathname.startsWith('/rest/v1/rpc/pf_')) {
+      const fixture = (data) => route.fulfill({ status: 200,
+        headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: JSON.stringify(data) });
+      if (url.pathname.endsWith('/pf_list_trainer_programs')) return fixture([{
+        number: 24, revision: 2, ownerId: 'trainer-a', designer: 'Hamoon', editable: false,
+        data: { id: 'jump', name: 'Volleyball Jump Training', scope: 'program', createdAt: '2026-12-09',
+          library: { category: 'Volleyball', goal: 'Jump practice', status: 'ready', duration: { value: 8, unit: 'weeks' }, sessionsPerWeek: 3 },
+          days: Array.from({ length: 24 }, (_,i) => ({ offset: Math.floor(i/3)*7+(i%3)*2, workout: {
+            id: 'jump-'+i, date: '2027-01-04', title: 'Session '+(i+1), status: 'planned', focus: '',
+            blocks: [{ id: 'block-'+i, exerciseId: 'squat', name: 'Squat', sets: 3, reps: '8', notes: '', loggedSets: [] }],
+          } })),
+        },
+      }]);
+      if (url.pathname.endsWith('/pf_get_training_context')) return fixture({
+        version: 7, data: { goals: [], limitations: [{ kind: 'exercise', value: 'squat' }] },
+      });
+      if (url.pathname.endsWith('/pf_assign_trainer_program')) {
+        assignedRequest = JSON.parse(req.postData());
+        return fixture({ assigned: 24, skipped: 0 });
+      }
+    }
     if (req.method() === 'POST' && url.pathname === '/rest/v1/rpc/save_coach_workout_batch') {
       const changes = JSON.parse(req.postData() || '{}').p_changes;
       const reply = (status, body) => route.fulfill({ status,
@@ -1561,6 +1584,27 @@ async function measureOverflow(page) {
       `duplicate long result: no horizontal overflow at ${w}x${h} (page=${ov.pageOverflow}, off=${ov.offRight.join(', ')})`
     );
   }
+
+  trainerLibrary = true;
+  await page.reload();
+  await page.getByRole('button', {name:'Programs', exact:true}).first().click();
+  const library = page.getByRole('region', { name: 'Trainer Program Library' });
+  await library.getByLabel('Find by name or number').fill('PF-024');
+  await library.getByRole('button', {name:/PF-024/}).click();
+  await page.getByRole('region', {name:'Program details'}).getByRole('button', {name:'Assign to Client'}).click();
+  const assignment = page.getByRole('region', { name: 'Assign to client' });
+  await assignment.getByLabel('Client', {exact:true}).selectOption('client-syn-1');
+  await assignment.getByLabel('Start date').fill('2027-01-04');
+  await assignment.getByRole('button', {name:'Preview assignment'}).click();
+  const scheduledPreview = assignment.getByRole('list', {name:'Scheduled workouts'}).getByRole('listitem');
+  ok(await scheduledPreview.count() === 24 && (await scheduledPreview.last().innerText()).includes('Session 24'), 'trainer library: 24 ordered previews by program number');
+  const confirm = assignment.getByRole('button', {name:'Confirm assignment'});
+  ok(await confirm.isDisabled(), 'trainer library: unresolved limitation blocks confirmation');
+  await assignment.getByLabel('I reviewed the findings').check();
+  await confirm.click();
+  await assignment.getByText('24 workouts scheduled. 0 occupied dates kept.').waitFor();
+  ok(assignedRequest.p_context_version === 7 && assignedRequest.p_revision === 2 && assignedRequest.p_preview.length === 24,
+    'trainer library: sends the reviewed context, source revision and dates');
 
   ok(pageErrors.length === 0, `no page errors (${pageErrors.join(' | ')})`);
 

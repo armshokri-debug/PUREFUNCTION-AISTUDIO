@@ -177,6 +177,28 @@ async function main() {
     const existing=await database(admin,'existing');
     databases.push(existing);
     await testAdoption(admin,existing);
+    const programs=await database(admin,'programs');
+    databases.push(programs);
+    await apply(programs,paths.baseline);
+    await apply(programs,paths.phase1);
+    await apply(programs,'supabase/proposals/phase1_coach_acceptance.sql');
+    await apply(programs,'supabase/proposals/trainer_program_library.sql');
+    await apply(programs,'supabase/qa/phase1/trainer-program-library.sql');
+    const copy=connection(programs.database);
+    await copy.connect();
+    try {
+      const source=await programs.query("SELECT data FROM public.program_templates WHERE id='qa-library'");
+      for(const db of [programs,copy]) {
+        await db.query("SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',false)");
+        await db.query('SET ROLE authenticated');
+      }
+      const updates=await Promise.allSettled([programs,copy].map((db,i) => db.query(
+        "SELECT public.pf_save_trainer_program('qa-library',2,$1) AS version",
+        [{ ...source.rows[0].data, name: 'Concurrent edit '+i }])));
+      assert.equal(updates.filter(result => result.status==='fulfilled').length,1);
+      assert.equal(updates.find(result => result.status==='rejected').reason.code,'40001');
+      console.log('PASS trainer library ownership, 24-workout schedule, retries, notes privacy and concurrent edits');
+    } finally { await copy.end(); }
   } finally { await Promise.all(databases.map(db=>db.end())); await admin.end(); }
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

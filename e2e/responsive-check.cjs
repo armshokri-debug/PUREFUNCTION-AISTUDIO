@@ -138,13 +138,13 @@ async function measure(p) {
       await report('nav-' + nav);
     }
     const sectionIds = ['exercises','assessment','progression','goals','notes','nutrition'];
-    const sectionNames = ['Exercises','Assessment','Progression','Goals','Notes','Nutrition'];
+    const sectionNames = ['Exercises','Assessment','Progression','Goals & Limitations','Notes','Nutrition'];
     const tileIcons = {};
     const rememberTiles = async (tiles) => {
       const actual = await tiles.evaluateAll(nodes => nodes.map(el => ({
         id: el.dataset.clientWorkspaceAction, icon: el.querySelector('svg')?.getAttribute('class')?.split(' ').find(c => c.startsWith('lucide-'))
       })));
-      const ok = actual.map(x => x.id).join(',') === ['exercises','goals','assessment','notes','progression','nutrition'].join(',') && actual.every(x => x.icon);
+      const ok = actual.map(x => x.id).join(',') === sectionIds.join(',') && actual.every(x => x.icon);
       if (!ok) failures++;
       actual.forEach(x => { tileIcons[x.id] = x.icon; });
     };
