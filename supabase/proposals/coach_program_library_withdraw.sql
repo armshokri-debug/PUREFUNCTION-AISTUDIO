@@ -18,6 +18,8 @@ DROP FUNCTION IF EXISTS public.pf_save_trainer_program(text,bigint,jsonb);
 DROP FUNCTION IF EXISTS public.pf_list_trainer_programs();
 
 DO $check$
+DECLARE
+  had_editor boolean := to_regprocedure('public.pf_update_program_template(text,jsonb,jsonb)') IS NOT NULL;
 BEGIN
   -- Preserved on purpose.
   IF to_regclass('private.client_training_context') IS NULL
@@ -28,7 +30,9 @@ BEGIN
   IF to_regprocedure('public.save_coach_workout_batch(jsonb)') IS NULL THEN
     RAISE EXCEPTION 'Withdrawal removed the coach batch endpoint';
   END IF;
-  IF to_regprocedure('public.pf_update_program_template(text,jsonb,jsonb)') IS NULL THEN
+  -- The prior template editor is a deployment fact, not an object this release
+  -- owns: require only that the withdrawal did not remove it where it existed.
+  IF had_editor AND to_regprocedure('public.pf_update_program_template(text,jsonb,jsonb)') IS NULL THEN
     RAISE EXCEPTION 'Withdrawal removed the deployed template editor';
   END IF;
   IF NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema='public'

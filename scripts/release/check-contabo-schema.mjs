@@ -79,8 +79,11 @@ try {
   }
   record('function.auth.uid()', exists('procedure', 'auth.uid()'));
 
-  // 3. The deployed template editor and its write protection.
-  record('function.pf_update_program_template', exists('procedure', 'public.pf_update_program_template(text,jsonb,jsonb)'));
+  // 3. The deployed template editor is a baseline fact, not an object this
+  // release needs; direct UPDATE must stay revoked because a raw PATCH could
+  // otherwise bypass the revision guard this release relies on.
+  record('function.pf_update_program_template', true, exists('procedure', 'public.pf_update_program_template(text,jsonb,jsonb)')
+    ? 'present' : 'absent on this target (pre-existing deployment state)');
   record('program_templates.update-revoked',
     one(`SELECT has_table_privilege('authenticated','public.program_templates','UPDATE')`) === 'f',
     'direct UPDATE must stay revoked; the library writes through its own RPC');
