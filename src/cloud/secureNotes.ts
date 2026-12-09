@@ -1,3 +1,4 @@
+import { legacyCoachPrograms } from './coachRelease';
 import { useCallback, useEffect, useState } from 'react';
 import { ClientProfile, CoachNote } from '../types';
 import { supabase } from './supabase';
@@ -9,7 +10,7 @@ export function useSecureNotes(client: ClientProfile, update?: (c: ClientProfile
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A database without the additive proposal keeps today's read-only shared notes.
-  const [noteEntry, setNoteEntry] = useState(true);
+  const [noteEntry, setNoteEntry] = useState(!legacyCoachPrograms);
   const load = useCallback(async () => {
     if (!supabase) return;
     const query = (columns: string) => supabase!.from('coach_notes_secure')

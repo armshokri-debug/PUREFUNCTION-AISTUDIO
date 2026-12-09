@@ -10,10 +10,15 @@ const read = path => readFileSync(resolve(root,path),'utf8').replace(/^\\set.*$/
 const connect = database => new Client({host:'127.0.0.1',port:5432,user:'postgres',database});
 const fixture = [
   'supabase/qa/phase1/baseline_fixture.sql',
-  'supabase/proposals/coaching_intelligence_phase1.sql',
   'supabase/proposals/phase1_coach_acceptance.sql',
-  'supabase/proposals/trainer_program_library.sql'
+  'supabase/qa/phase1/contabo-coach-inventory.sql'
 ];
+const retained = ['auth.users','public.profiles','public.clients','public.coach_client_assignments','public.workouts',
+  'public.program_templates','public.coach_notes_secure','public.coach_messages'];
+async function legacyRows(db) {
+  return (await db.query('SELECT jsonb_build_array('+retained.map(t =>
+    "(SELECT COALESCE(jsonb_agg(to_jsonb(r) - ARRAY['organization_id','location_id','assignment_role','revoked_at','author_id','updated_by','delivered_by','version','program_number','authored_at','author_label'] ORDER BY to_jsonb(r)::text),'[]') FROM "+t+" r)").join(',')+') AS state')).rows[0].state;
+}
 const rollback = read('supabase/proposals/trainer_program_library_rollback.sql');
 const tables=['public.program_templates','public.workouts','public.coach_notes_secure','private.program_versions',
   'private.client_training_context','private.trainer_program_assignments'];
@@ -22,6 +27,7 @@ async function snapshot(db) {
     '(SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),\'[]\'::jsonb) FROM '+t+' r)').join(',')+') AS state')).rows[0].state;
 }
 async function main(){
+  const { coachReleaseSql } = await import('../../../scripts/migration/render-contabo-coach-release.mjs');
   const admin=connect('postgres'); await admin.connect();
   const clients=[]; const names=[];
   async function fresh(tag){
@@ -29,10 +35,23 @@ async function main(){
     await admin.query('CREATE DATABASE '+name);
     const db=connect(name); clients.push(db); await db.connect();
     for(const path of fixture){try{await db.query(read(path))}catch(e){console.error(path,e.code,e.position,e.where);throw e}}
+    const before = await legacyRows(db);
+    if (tag === 'cold') {
+      const aborted = coachReleaseSql().replace(/COMMIT;\s*$/, "DO $$ BEGIN RAISE EXCEPTION 'synthetic cutover stop'; END $$; COMMIT;");
+      await assert.rejects(db.query(aborted), e => e.code === 'P0001');
+      await db.query('ROLLBACK');
+      assert.deepEqual(await legacyRows(db), before);
+      assert.equal((await db.query("SELECT to_regclass('public.organizations') AS org")).rows[0].org, null);
+      assert.equal((await db.query("SELECT count(*)::int AS published FROM pg_publication_tables WHERE pubname='supabase_realtime'")).rows[0].published, 6);
+      console.log('PASS forced cutover failure rolls back schema, data and original publication together');
+    }
+    await db.query(coachReleaseSql());
+    assert.deepEqual(await legacyRows(db), before, 'legacy account, ownership and application rows preserved');
     return db;
   }
   try{
     const db=await fresh('populated');
+    await db.query(read('supabase/qa/phase1/contabo-coach-realtime-assertions.sql'));
     await db.query(read('supabase/qa/phase1/trainer-program-library.sql'));
     const copy=connect(db.database); clients.push(copy); await copy.connect();
     const source=(await db.query("SELECT data FROM public.program_templates WHERE id='qa-library'")).rows[0].data;

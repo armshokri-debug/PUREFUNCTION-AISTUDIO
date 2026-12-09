@@ -469,6 +469,19 @@ async function measureOverflow(page) {
     { id: longTemplate.id, owner_id: coachProfile.id, data: longTemplate, created_at: '2026-11-05T10:00:00.000Z' }
   );
 
+  if (process.env.PF_COACH_ROLLBACK_SMOKE === '1') {
+    trainerLibrary = true; // the upgraded backend advertises the new library
+    await page.reload();
+    await page.getByRole('button', {name:'Programs', exact:true}).first().click();
+    await page.getByLabel('Saved template').waitFor();
+    ok(await page.getByRole('region', {name:'Trainer Program Library'}).count() === 0,
+      'rollback frontend keeps the previous Programs workflow on the upgraded API');
+    ok(pageErrors.length === 0, 'rollback frontend renders without browser errors');
+    await browser.close();
+    srv.close();
+    process.exit(failures ? 1 : 0);
+  }
+
   // ---------------- Retry failed template loading ----------------
   templateGetMode = 'fail';
   const retryLogStart = mock.log.length;

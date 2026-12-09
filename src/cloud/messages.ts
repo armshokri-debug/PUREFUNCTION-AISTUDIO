@@ -1,3 +1,5 @@
+import { useSession } from './Session';
+import { subscribeWorkspaceChanges } from './liveSync';
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from './supabase';
 
@@ -32,6 +34,7 @@ export function messagesErrorText(e: unknown): string {
 
 /** Live thread for one client (or all threads for the coach when clientId is null). */
 export function useMessages(clientId: string | null) {
+  const userId = useSession().profile?.id;
   const [messages, setMessages] = useState<Message[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -44,17 +47,29 @@ export function useMessages(clientId: string | null) {
     }
     const sb = supabase;
     let cancelled = false;
-    let q = sb.from('coach_messages').select('*').order('created_at', { ascending: true }).limit(500);
-    if (clientId) q = q.eq('client_id', clientId);
-    q.then(({ data, error }) => {
-      if (cancelled) return;
-      if (error) setError(messagesErrorText(error));
-      else setMessages((data ?? []).map(toMsg));
-      setLoading(false);
-    });
+    let readRevision = 0;
+    let legacyRevision = 0;
+    const read = () => {
+      const revision = ++readRevision;
+      const baseline = legacyRevision;
+      let q = sb.from('coach_messages').select('*').order('created_at', { ascending: true }).limit(500);
+      if (clientId) q = q.eq('client_id', clientId);
+      void q.then(({ data, error }) => {
+        if (cancelled || revision !== readRevision) return;
+        if (baseline !== legacyRevision) { read(); return; }
+        if (error) setError(messagesErrorText(error));
+        else { setMessages((data ?? []).map(toMsg)); setError(null); }
+        setLoading(false);
+      });
+    };
+    read();
+    const unsubscribe = userId ? subscribeWorkspaceChanges(userId, change => {
+      if (change.table === 'coach_messages' && (!clientId || change.clientId === clientId)) read();
+    }) : undefined;
     const ch = sb
       .channel(`messages-${clientId ?? 'all'}-${Math.random().toString(36).slice(2, 7)}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'coach_messages', ...(clientId ? { filter: `client_id=eq.${clientId}` } : {}) }, (p) => {
+        legacyRevision += 1;
         const row = (p.new && Object.keys(p.new).length ? p.new : p.old) as Row;
         const m = toMsg(row);
         setMessages((cur) => {
@@ -67,9 +82,10 @@ export function useMessages(clientId: string | null) {
       .subscribe();
     return () => {
       cancelled = true;
+      unsubscribe?.();
       sb.removeChannel(ch);
     };
-  }, [clientId]);
+  }, [clientId, userId]);
 
   const send = useCallback(
     async (input: { clientId: string; fromCoach: boolean; body: string; file?: File }) => {

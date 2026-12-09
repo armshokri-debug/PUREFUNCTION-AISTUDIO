@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CoachAccounts } from './components/coach/CoachAccounts';
 import { FoodDiary } from './components/FoodDiary';
 import { PostureReports } from './components/PostureReports';
 import { supabase } from './cloud/supabase';
+import { publishWorkspaceChange, refreshTarget, startLiveSync } from './cloud/liveSync';
 import { ProfilePhotoButton } from './components/client/ProfilePhotoButton';
 import { useSession, Profile } from './cloud/Session';
 import { LoadingScreen } from './cloud/AuthScreen';
@@ -212,6 +213,24 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
   const clientUsesSidebar=desktopClientViewport&&!clientPreviewFrame;
   const [signingOut, setSigningOut] = useState(false);
   const [signOutWarning, setSignOutWarning] = useState(false);
+
+  const liveStore = useRef(store);
+  useEffect(() => { liveStore.current = store; });
+  const liveUserId = profile?.id;
+  useEffect(() => {
+    if (!liveUserId || !supabase) return;
+    const live = startLiveSync({
+      client: supabase,
+      userId: liveUserId,
+      onChange: change => {
+        // The store holds roster refreshes until local changes are saved.
+        if (refreshTarget(change) === 'roster') void liveStore.current.refreshRoster();
+        else publishWorkspaceChange(liveUserId, change);
+      }
+    });
+    return () => live.stop();
+  }, [liveUserId]);
+
 
   const handleSignOut = async () => {
     if (signingOut) return;

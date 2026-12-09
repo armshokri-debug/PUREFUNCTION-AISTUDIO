@@ -59,6 +59,17 @@ jobs:
       - run: node e2e/cloud-flow.cjs dist-cloud
       - run: node e2e/program-template-preview.cjs dist-cloud
 
+      - name: Verify legacy Programs frontend with secure sync retained
+        if: github.event_name == 'pull_request' && github.head_ref == 'release/coach-program-library'
+        env:
+          VITE_SUPABASE_URL: https://mock.supabase.co
+          VITE_SUPABASE_ANON_KEY: anon
+          VITE_PF_LEGACY_COACH_PROGRAMS: 'true'
+          PF_COACH_ROLLBACK_SMOKE: '1'
+        run: |
+          npx vite build --outDir dist-coach-rollback --base=/
+          node e2e/program-template-preview.cjs dist-coach-rollback
+
       # Private review only; never build with live keys or deploy from this workflow.
       - name: Assemble independent coach release handoff
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'release/coach-program-library'
@@ -71,10 +82,9 @@ jobs:
           test "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "$REVIEWED_HEAD^{tree}")"
           bundle="$RUNNER_TEMP/coach-release-review"
           mkdir -p "$bundle/sql" "$bundle/docs"
-          cp supabase/proposals/coaching_intelligence_phase1.sql "$bundle/sql/01-coaching-intelligence.sql"
-          cp supabase/proposals/phase1_coach_acceptance.sql "$bundle/sql/02-coach-acceptance.sql"
-          cp supabase/proposals/trainer_program_library.sql "$bundle/sql/03-trainer-program-library.sql"
-          cp docs/TRAINER_PROGRAM_LIBRARY.md docs/PHASE1_OWNER_HANDOFF.md "$bundle/docs/"
+          node scripts/migration/render-contabo-coach-release.mjs > "$bundle/sql/contabo-coach-release.sql"
+          test -s "$bundle/sql/contabo-coach-release.sql"
+          cp docs/CONTABO_COACH_SCHEMA_COMPATIBILITY.md "$bundle/docs/"
           {
             printf 'Release candidate: %s\n' "$REVIEWED_HEAD"
             printf 'Tested tree: %s\n' "$(git rev-parse HEAD^{tree})"
@@ -83,8 +93,8 @@ jobs:
             printf 'Status: REVIEW ONLY / HOLD FOR PRIVATE CONTABO ACCEPTANCE\n'
             printf 'Source: https://github.com/%s/archive/%s.tar.gz\n' "$GITHUB_REPOSITORY" "$REVIEWED_HEAD"
             printf 'Other CI workflows must independently pass. No deployment approval is implied.\n'
-            printf 'Do not blindly apply all SQL: determine already-applied prerequisites and verify exact catalog definitions first.\n'
-            printf 'The production build must be made separately using the verified Contabo public connection configuration.\n'
+            printf 'The single atomic SQL file excludes the already-installed coach batch proposal. Use its companion compatibility runbook.\n'
+            printf 'Build both frontends using the verified Contabo public connection configuration. Use legacy Programs mode for rollback.\n'
             printf 'Retain the additive database schema on operational rollback. Never uninstall populated trainer data.\n'
           } > "$bundle/READ-ME.txt"
           (cd "$bundle" && sha256sum READ-ME.txt sql/*.sql docs/*.md > SHA256SUMS && sha256sum -c SHA256SUMS)

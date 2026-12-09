@@ -75,3 +75,5 @@ The Phase 1 coach candidate is scoped to the four coach reports. Preserve the or
 ## Independent coach library candidate — 2026-12-09
 
 Pinned from the published coach baseline with PR #97 feature changes and necessary Phase 1 SQL only. See [trainer library acceptance]( docs/TRAINER_PROGRAM_LIBRARY.md). CI and actual Contabo schema acceptance remain pending at creation. Do not uninstall populated trainer schema, merge, or deploy without the owner's explicit approval.
+
+The [Contabo coach schema compatibility record](docs/CONTABO_COACH_SCHEMA_COMPATIBILITY.md) pins the observed batch-present inventory and the secure frontend rollback.

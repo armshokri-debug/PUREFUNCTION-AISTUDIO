@@ -1,3 +1,4 @@
+import { legacyCoachPrograms } from './coachRelease';
 import { useCallback, useEffect, useState } from 'react';
 import { emptyTrainingContext, type AssignmentSelection, type ProgramLibraryRow, type TrainerProgram, type TrainingContext } from '../lib/trainerPrograms';
 import { supabase } from './supabase';
@@ -9,7 +10,7 @@ export function useTrainerPrograms() {
     { state: supabase ? 'loading' : 'legacy', rows: [] });
   const [reload, setReload] = useState(0);
   useEffect(() => {
-    if (!supabase || !profile?.id) return;
+    if (!supabase || !profile?.id || legacyCoachPrograms) return;
     let active = true;
     const actor = profile.id;
     void (async () => {
@@ -22,6 +23,7 @@ export function useTrainerPrograms() {
     return () => { active = false; };
   }, [profile?.id, reload]);
   const refresh = useCallback(() => setReload(n => n+1), []);
+  if (legacyCoachPrograms) return { state: 'legacy' as const, rows: [], refresh };
   return { ...(supabase && library.actor !== profile?.id ? { state: 'loading' as const, rows: [] } : library), refresh };
 }
 
@@ -53,7 +55,7 @@ export function useTrainingContext(clientId: string) {
   const [result, setResult] = useState<{ key: string; data: TrainingContext; version: number; available: boolean; error?: string }>();
   const scope = (actor ?? '') + ':' + clientId;
   useEffect(() => {
-    if (!clientId) return;
+    if (!clientId || (supabase && legacyCoachPrograms)) return;
     let active = true;
     void (async () => {
       if (!supabase) {
@@ -89,5 +91,5 @@ export function useTrainingContext(clientId: string) {
     if (reply.error || !Number.isInteger(reply.data)) throw Error('Client context could not be saved. Reopen the client before retrying.');
     setResult({ key: scope, data, version: reply.data, available: true });
   };
-  return { data: current?.data, version: current?.version, error: current?.error, available: current?.available !== false, save };
+  return { data: current?.data, version: current?.version, error: current?.error, available: !(supabase && legacyCoachPrograms) && current?.available !== false, save };
 }

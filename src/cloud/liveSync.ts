@@ -1,0 +1,161 @@
+/**
+ * Secure live synchronization for the coaching workspace.
+ *
+ * The database decides, for every change, who may still read that client, and
+ * sends only three identifiers to that person's own private topic. Nothing here
+ * trusts a message: a signal says *something changed*, and the workspace then
+ * re-reads through the row-level policies, which stay the authority. A message
+ * that is not that shape is ignored, and an unavailable or refused channel
+ * leaves the workspace exactly as it was.
+ */
+import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
+import type { SyncState } from './useClientsStore';
+
+/** The only content a live signal may carry: identifiers, never a row. */
+export interface LiveChange {
+  table: string;
+  operation: string;
+  clientId: string;
+}
+
+export interface LiveSyncOptions {
+  client: SupabaseClient;
+  userId: string;
+  /** Called once per change, so the caller re-reads with its own policies. */
+  onChange: (change: LiveChange) => void;
+  /** A join that never settles is treated as refused, never awaited forever. */
+  timeoutMs?: number;
+}
+
+export interface LiveSync {
+  stop: () => void;
+}
+
+const TABLES: readonly string[] = ['clients', 'workouts', 'coach_messages', 'referrals'];
+const OPERATIONS: readonly string[] = ['INSERT', 'UPDATE', 'DELETE'];
+const ALLOWED_KEYS: readonly string[] = ['client_id', 'operation', 'table'];
+const MESSAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** Nothing from a signal may be shown: three identifiers, and no other key. */
+export function liveSignalProblem(payload: unknown): string | null {
+  const missing = 'A live signal carries a table, an operation and a client id.';
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return missing;
+  const value = payload as Record<string, unknown>;
+  const table = typeof value.table === 'string' ? value.table : '';
+  const operation = typeof value.operation === 'string' ? value.operation : '';
+  const clientId = typeof value.client_id === 'string' ? value.client_id : '';
+  if (!TABLES.includes(table) || !OPERATIONS.includes(operation) || !clientId) return missing;
+  // Supabase realtime.send adds its generated message UUID to object payloads.
+  // Allow that metadata only in its documented shape and discard it on read.
+  const unexpected = Object.keys(value).some(key => !ALLOWED_KEYS.includes(key) &&
+    !(key === 'id' && typeof value.id === 'string' && MESSAGE_ID.test(value.id)));
+  return unexpected ? 'A live signal may not carry row content.' : null;
+}
+
+/** Reads a signal, and returns nothing for a row, a value or an unknown shape. */
+export function readLiveChange(payload: unknown): LiveChange | null {
+  if (liveSignalProblem(payload) !== null) return null;
+  const value = payload as Record<string, unknown>;
+  return { table: value.table as string, operation: value.operation as string, clientId: value.client_id as string };
+}
+
+/** Which application state one signal refreshes, and never another. */
+export type LiveRefreshTarget = 'roster' | 'messages' | 'referrals';
+
+export function refreshTarget(change: LiveChange): LiveRefreshTarget {
+  if (change.table === 'coach_messages') return 'messages';
+  if (change.table === 'referrals') return 'referrals';
+  return 'roster';
+}
+
+/**
+ * Nothing is refreshed while this browser has unsaved edits: a save in flight, a
+ * failed save or an offline edit would be overwritten by the server's copy.
+ * The signal is held instead, and applied after the store reports saved.
+ */
+export function liveRefreshAllowed(sync: SyncState | undefined): boolean {
+  return sync === 'saved';
+}
+
+/**
+ * What one signal does to this workspace, decided from the message and the
+ * store, never from a rendered value: the roster refreshes at once, while a
+ * message or referral thread is only marked so its panel re-reads when opened,
+ * which can never replace text the coach is writing.
+ */
+export function liveRefreshDecision(input: {
+  change: LiveChange;
+  sync: SyncState | undefined;
+}): { target: LiveRefreshTarget; apply: boolean } {
+  return { target: refreshTarget(input.change), apply: liveRefreshAllowed(input.sync) };
+}
+
+export function startLiveSync(options: LiveSyncOptions): LiveSync {
+  const { client, userId, onChange, timeoutMs = 12000 } = options;
+  let stopped = false;
+  let active = false;
+  let channel: RealtimeChannel | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const close = () => {
+    active = false;
+    const open = channel;
+    channel = null;
+    if (open) void client.removeChannel(open);
+  };
+  const clear = () => {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
+
+  void (async () => {
+    try {
+      const { data } = await client.auth.getSession();
+      const token = data.session?.access_token;
+      if (!token || stopped || !userId) return;
+      await client.realtime.setAuth(token);
+      if (stopped) return;
+      const joined: RealtimeChannel = client
+        .channel('user:' + userId, { config: { private: true } })
+        .on('broadcast', { event: 'change' }, (message: { payload?: unknown }) => {
+          if (!active || stopped) return;
+          const change = readLiveChange(message?.payload);
+          if (change) onChange(change);
+        });
+      channel = joined;
+      const subscribed = await new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+        joined.subscribe((state) => {
+          if (state === 'SUBSCRIBED') resolve(true);
+          if (state === 'CHANNEL_ERROR' || state === 'TIMED_OUT') resolve(false);
+        });
+      });
+      clear();
+      if (!subscribed || stopped) close();
+      else active = true;
+    } catch {
+      clear();
+      close();
+    }
+  })();
+
+  return {
+    stop: () => {
+      stopped = true;
+      clear();
+      close();
+    }
+  };
+}
+
+const workspaceSignals = new EventTarget();
+
+export function publishWorkspaceChange(userId: string, change: LiveChange): void {
+  workspaceSignals.dispatchEvent(new CustomEvent<LiveChange>(userId, { detail: change }));
+}
+
+export function subscribeWorkspaceChanges(userId: string, receive: (change: LiveChange) => void): () => void {
+  const listener: EventListener = event => receive((event as CustomEvent<LiveChange>).detail);
+  workspaceSignals.addEventListener(userId, listener);
+  return () => workspaceSignals.removeEventListener(userId, listener);
+}

@@ -106,3 +106,5 @@ AI Studio supports owner pushes to main only. Main pushes now trigger validation
 ## Independent coach library candidate — 2026-12-09
 
 Pinned from the published coach baseline with PR #97 feature changes and necessary Phase 1 SQL only. See [trainer library acceptance]( TRAINER_PROGRAM_LIBRARY.md). CI and actual Contabo schema acceptance remain pending at creation. Do not uninstall populated trainer schema, merge, or deploy without the owner's explicit approval.
+
+See the [Contabo coach schema compatibility record](CONTABO_COACH_SCHEMA_COMPATIBILITY.md) for the inventory-specific atomic cutover and frontend rollback.

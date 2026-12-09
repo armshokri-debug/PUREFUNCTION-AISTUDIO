@@ -57,3 +57,7 @@ Operational rollback retains all additive schema and data. Withdraw the feature 
 ## Independent release gate
 
 The standalone fixture runs proposals 1–3 on PostgreSQL 17 without commercial tables or scripts. It checks populated rollback refusal and cold-fixture uninstall separately. It does not certify target compatibility. Before any real migration: verify the current Contabo schema and which prerequisites are already applied; verify off-host backup and restoration, exact frontend configuration, effective role grants, existing account membership, prior frontend compatibility, and the dependency order. A maintenance window and owner approval remain mandatory. No new server is a requirement for preparing this candidate; target verification must not modify the live database.
+
+## Observed Contabo profile
+
+For the observed Phase 1-absent, batch-present host, use the [compatibility package](CONTABO_COACH_SCHEMA_COMPATIBILITY.md). The review artifact renders one atomic migration and excludes the previously applied batch proposal.
