@@ -2,7 +2,7 @@ name: Recovery validation
 on:
   pull_request:
   push:
-    branches: [main, recovery/stability-2026-11-13]
+    branches: [main, recovery/stability-2026-11-13, release/coach-2026-12]
 permissions:
   contents: read
 jobs:

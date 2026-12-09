@@ -71,3 +71,22 @@ Strict mode cannot be switched off silently: `node scripts/check-strict.cjs` run
 ## Status — coach acceptance, 2026-12-08
 
 The Phase 1 coach candidate is scoped to the four coach reports. Preserve the original schematic assessment. Read [Phase 1 coach release](docs/PHASE1_COACH_RELEASE.md) and the [owner handoff](docs/PHASE1_OWNER_HANDOFF.md) for isolated Supabase evidence, the SQL prerequisite, operational holds and the rollback sequence.
+
+
+## Status — independent coach release, 2026-12-12
+
+`release/coach-2026-12` starts from the deployed coach release `dcc57c7` and adds the trainer program
+library, weekly assignment, client planning context, attributed notes and the assignment assistant. It
+does not import the commercial multi-tenant platform: no control plane, tenant plane, entitlement,
+organization or Realtime object is present.
+
+- Read [the release package](docs/COACH_RELEASE_2026-12.md) for the verified SQL chain, deployment order,
+  preflight, backup receipt, approval gates, post-deployment probes and the non-destructive withdrawal.
+- [The feature acceptance record](docs/TRAINER_PROGRAM_LIBRARY.md) states what the code guarantees.
+- `node scripts/release/check-contabo-schema.mjs` is read-only and prints a receipt digest; it never reads a
+  customer row and never prints the connection string.
+- `node scripts/release/coach-release.mjs` is dry-run by default and refuses to apply without the reviewed
+  SHA, both SHA approvals, a verified backup receipt for that SHA and `PF_RELEASE_TARGET=contabo`.
+- The withdrawal removes only the six RPCs. It keeps every program, number, revision, goal, limitation,
+  note, attribution, receipt and scheduled workout. Do not add a destructive purge without a separate
+  reviewed decision and a separate backup.

@@ -494,6 +494,11 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                 aria-label="Workout title"
                 className="w-full text-xl sm:text-2xl font-bold text-[#111827] bg-transparent focus:outline-none border-b border-transparent focus:border-gray-200 pb-1 mb-1"
               />
+              {workout.programSource && <p className="mb-2 text-xs text-gray-600 break-words">
+                PF-{String(workout.programSource.programNumber).padStart(3,'0')} · Revision {workout.programSource.revision}
+                {' · Created by '}{workout.programSource.createdByName || 'Name unavailable'}
+                {' · Assigned by '}{workout.programSource.assignedByName || 'Name unavailable'}
+              </p>}
               <details key={selectedDate} className="mb-4 rounded-xl border border-gray-100 bg-gray-50 px-3">
                 <summary className="min-h-[44px] cursor-pointer py-3 text-xs font-semibold text-gray-600">
                   Workout details

@@ -260,6 +260,8 @@ export interface Workout {
   /** Additional sessions scheduled in the same calendar slot, with independent block IDs. */
   copiedSessions?: { key: string; id: string; title: string; focus: string; coachNotes?: string;
     durationMin?: number; blockIds: string[] }[];
+  programSource?: { programId: string; programNumber: number; revision: number; assignmentId: string;
+    createdBy: string | null; assignedBy: string; createdByName: string | null; assignedByName: string | null };
 }
 
 export interface ProgressSeriesPoint {
@@ -437,6 +439,9 @@ export function calculateEstimated1RM(loadKg: number, reps: number): number {
 
 export interface CoachNote {
   id: string;
+  author_id?: string | null;
+  author_label?: string | null;
+  authored_at?: string | null;
   date: string; // ISO yyyy-mm-dd
   text: string;
   /** Shown to the client when true. */
