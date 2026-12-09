@@ -53,7 +53,7 @@ BEGIN
     org := nullif(row ->> 'organization_id', '')::uuid;
     owner := nullif(row ->> 'coach_id', '')::uuid;
   ELSE
-    client := row ->> 'client_id';
+    client := row ->> CASE WHEN TG_TABLE_NAME='referrals' THEN 'referrer_client_id' ELSE 'client_id' END;
     SELECT c.organization_id,c.coach_id INTO org,owner FROM public.clients c WHERE c.id = client;
   END IF;
   IF client IS NULL OR org IS NULL THEN RETURN NULL; END IF;

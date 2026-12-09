@@ -8,7 +8,7 @@ CREATE TABLE private.coach_allowlist (email text PRIMARY KEY);
 INSERT INTO private.coach_allowlist SELECT email FROM auth.users WHERE id IN
   (SELECT id FROM public.profiles WHERE role='coach');
 
-CREATE TABLE public.referrals (id text PRIMARY KEY, client_id text REFERENCES public.clients(id));
+CREATE TABLE public.referrals (id text PRIMARY KEY, referrer_client_id text REFERENCES public.clients(id));
 CREATE TABLE public.exercises (id text PRIMARY KEY);
 -- This placeholder exists only in the synthetic database to match the publication inventory.
 CREATE TABLE public.messages (id text PRIMARY KEY);

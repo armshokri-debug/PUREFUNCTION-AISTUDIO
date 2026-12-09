@@ -17,7 +17,7 @@ const retained = ['auth.users','public.profiles','public.clients','public.coach_
   'public.program_templates','public.coach_notes_secure','public.coach_messages'];
 async function legacyRows(db) {
   return (await db.query('SELECT jsonb_build_array('+retained.map(t =>
-    "(SELECT COALESCE(jsonb_agg(to_jsonb(r) - ARRAY['organization_id','location_id','assignment_role','revoked_at','author_id','updated_by','delivered_by','version','program_number','authored_at','author_label'] ORDER BY to_jsonb(r)::text),'[]') FROM "+t+" r)").join(',')+') AS state')).rows[0].state;
+    "(SELECT COALESCE(jsonb_agg(to_jsonb(r) - ARRAY['organization_id','location_id','assignment_role','granted_at','granted_by','revoked_at','author_id','updated_by','delivered_by','version','program_number','authored_at','author_label'] ORDER BY to_jsonb(r)::text),'[]') FROM "+t+" r)").join(',')+') AS state')).rows[0].state;
 }
 const rollback = read('supabase/proposals/trainer_program_library_rollback.sql');
 const tables=['public.program_templates','public.workouts','public.coach_notes_secure','private.program_versions',

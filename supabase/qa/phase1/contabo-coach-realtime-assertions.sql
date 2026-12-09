@@ -1,5 +1,6 @@
 -- Synthetic fixture only. Verify the producer audience separately from topic RLS.
 UPDATE public.workouts SET data=jsonb_set(data,'{title}','"Scoped update"') WHERE id='wo-a-1';
+INSERT INTO public.referrals(id,referrer_client_id) VALUES('synthetic-referral','client-a');
 DO $$
 DECLARE audience text[];
 BEGIN
@@ -10,6 +11,8 @@ BEGIN
     'user:00000000-0000-4000-8000-000000000002',
     'user:00000000-0000-4000-8000-000000000004'
   ] THEN RAISE EXCEPTION 'Unexpected Realtime audience'; END IF;
+  IF (SELECT array_agg(topic ORDER BY topic) FROM realtime.messages WHERE payload->>'table'='referrals')
+       IS DISTINCT FROM audience THEN RAISE EXCEPTION 'Referral signal does not follow the referrer'; END IF;
   IF EXISTS (SELECT FROM realtime.messages WHERE payload - ARRAY['table','operation','client_id'] <> '{}'::jsonb)
     THEN RAISE EXCEPTION 'Realtime signal carries row content'; END IF;
 END $$;
