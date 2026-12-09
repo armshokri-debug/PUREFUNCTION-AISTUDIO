@@ -158,6 +158,11 @@ export function TrainerProgramLibrary({ clients, client, onFlush, onAssigned, fa
   const [selected, setSelected] = useState('');
   const [assigning, setAssigning] = useState(false);
   const [assignmentBusy, setAssignmentBusy] = useState(false);
+  const assignmentLock = useRef(false);
+  const updateAssignmentLock = (locked: boolean) => {
+    assignmentLock.current = locked;
+    setAssignmentBusy(locked);
+  };
   const [assisted, setAssisted] = useState<{ programId: string; clientId: string; intent: AssignmentIntent; key: string }>();
   const readyPrograms = rows.filter(isReady);
   const activeClients = clients.filter(person => !person.archived);
@@ -179,7 +184,7 @@ export function TrainerProgramLibrary({ clients, client, onFlush, onAssigned, fa
   for (const row of visible) groups.set(ownerKey(row), [...(groups.get(ownerKey(row)) ?? []), row]);
   const current = visible.find(row => row.data.id === selected);
   const assistedProgram = readyPrograms.find(row => row.data.id === assisted?.programId);
-  const clearAssisted = () => { if (!assignmentBusy) setAssisted(undefined); };
+  const clearAssisted = () => { if (!assignmentLock.current) setAssisted(undefined); };
 
   const startNew = () => {
     setEditing({ template: { id: newId('template'), name: '', scope: 'program', createdAt: new Date().toISOString(), days: [], library: defaultDetails() } });
@@ -249,14 +254,15 @@ export function TrainerProgramLibrary({ clients, client, onFlush, onAssigned, fa
     </section>}
     {readyPrograms.length > 0 && activeClients.length > 0 && <AssignmentAssistantPanel programs={readyPrograms}
       clients={activeClients} initialClient={client?.id} disabled={assignmentBusy} onInvalidate={clearAssisted} onReview={(programId, clientId, intent) => {
+        if (assignmentLock.current) return;
         setAssigning(false);
         setAssisted({ programId, clientId, intent, key: newId('intent') });
       }} />}
     {assistedProgram && assisted && <ClientAssignment key={assisted.key}
       row={assistedProgram} clients={activeClients} initialClient={assisted.clientId} intent={assisted.intent}
-      onClose={clearAssisted} onBusyChange={setAssignmentBusy} onAssigned={onAssigned} onFlush={onFlush} />}
+      onClose={clearAssisted} onBusyChange={updateAssignmentLock} onAssigned={onAssigned} onFlush={onFlush} />}
     {current && assigning && !assisted && <ClientAssignment key={current.data.id} row={current} clients={clients} initialClient={client?.id}
-      onClose={() => setAssigning(false)} onBusyChange={setAssignmentBusy} onAssigned={onAssigned} onFlush={onFlush} />}
+      onClose={() => setAssigning(false)} onBusyChange={updateAssignmentLock} onAssigned={onAssigned} onFlush={onFlush} />}
     {footer}
   </div>;
 }

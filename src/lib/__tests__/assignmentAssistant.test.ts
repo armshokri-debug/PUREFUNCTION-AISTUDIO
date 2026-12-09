@@ -62,7 +62,7 @@ describe('assignment assistant', () => {
     expect(review.requiresTrainerReview).toBe(true);
   });
 
-  it.each([{ weekdays: [0, 0, 2] }, { weekdays: [0, 2, 7] }, { weekdays: [0, 2, 4], action: 'write' }, { weekdays: ['0', 2, 4] }])(
+  it.each([{ weekdays: [0, 0, 2] }, { weekdays: [0, 2, 7] }, { weekdays: [0, 2, 4], action: 'write' }, { weekdays: ['0', 2, 4] }, { weekdays: [0, , 4] }])(
     'rejects malformed structured output and preserves deterministic results', async (output) => {
       const input = 'PF-024 to Alex 3 times per week';
       const provider: AssignmentAssistantProvider = { onDevice: true, suggestWeekdays: async () => output };

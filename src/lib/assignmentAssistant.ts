@@ -17,9 +17,12 @@ function readWeekdays(result: unknown, frequency: number): number[] | undefined 
   if (typeof result !== 'object' || result === null || Array.isArray(result) ||
     Object.keys(result).length !== 1 || !Object.hasOwn(result, 'weekdays')) return;
   const days = (result as Record<string, unknown>).weekdays;
-  if (!Array.isArray(days) || days.length !== frequency || new Set(days).size !== frequency ||
-    !days.every(day => typeof day === 'number' && Number.isInteger(day) && day >= 0 && day <= 6)) return;
-  return (days as number[]).slice().sort((a, b) => a-b);
+  if (!Array.isArray(days) || days.length !== frequency) return;
+  const values: unknown[] = Array.from(days);
+  const valid = values.filter((day): day is number =>
+    typeof day === 'number' && Number.isInteger(day) && day >= 0 && day <= 6);
+  if (valid.length !== frequency || new Set(valid).size !== frequency) return;
+  return valid.sort((a, b) => a-b);
 }
 
 export async function interpretAssignment(input: string, source: AssignmentIntent['source'], today: string,
