@@ -80,7 +80,7 @@ function ClientAssignment({ row, clients, initialClient, onFlush, onAssigned, on
       <button type="button" className={action} disabled={busy} onClick={onClose}>Close assignment</button></div>
     <fieldset disabled={busy || !!receipt} className="space-y-3">
       <div className="grid gap-2 sm:grid-cols-2">
-        <label>Client<select className={field} value={clientId} onChange={e => { setClientId(e.target.value); change(selection); }}>
+        <label>Client<select aria-label="Client" className={field} value={clientId} onChange={e => { setClientId(e.target.value); change(selection); }}>
           <option value="">Select client</option>{clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select></label>
         <label>Start date<input className={field} type="date" value={selection.start} onChange={e => change({ ...selection, start: e.target.value })} /></label>
