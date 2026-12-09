@@ -4,24 +4,36 @@
 -- Synthetic identities and records only. No production connection.
 \set ON_ERROR_STOP on
 
+-- Coaches: verified accounts on the allowlist, as the invitation path creates them.
 INSERT INTO auth.users(id,email,email_confirmed_at,raw_user_meta_data) VALUES
   ('ca000000-0000-4000-8000-000000000001','phase1-coach-a@example.test',now(),'{"display_name":"Coach A"}'),
-  ('ca000000-0000-4000-8000-000000000002','phase1-coach-b@example.test',now(),'{"display_name":"Coach B"}'),
-  ('ca000000-0000-4000-8000-000000000003','phase1-athlete-a@example.test',now(),'{"display_name":"Athlete A"}'),
-  ('ca000000-0000-4000-8000-000000000004','phase1-athlete-b@example.test',now(),'{}');
+  ('ca000000-0000-4000-8000-000000000002','phase1-coach-b@example.test',now(),'{"display_name":"Coach B"}');
 INSERT INTO private.coach_allowlist(email) VALUES ('phase1-coach-a@example.test'),('phase1-coach-b@example.test');
 INSERT INTO public.profiles(id,role) VALUES
-  ('ca000000-0000-4000-8000-000000000001','coach'),('ca000000-0000-4000-8000-000000000002','coach'),
-  ('ca000000-0000-4000-8000-000000000003','client'),('ca000000-0000-4000-8000-000000000004','client');
-UPDATE public.profiles SET client_id='client-a' WHERE id='ca000000-0000-4000-8000-000000000003';
-UPDATE public.profiles SET client_id='client-b' WHERE id='ca000000-0000-4000-8000-000000000004';
-INSERT INTO public.clients(id,coach_id,email,data) VALUES
-  ('client-a','ca000000-0000-4000-8000-000000000001','phase1-athlete-a@example.test','{"name":"Athlete A"}'),
-  ('client-b','ca000000-0000-4000-8000-000000000002','phase1-athlete-b@example.test','{"name":"Athlete B"}');
--- A template that already existed before this release.
-INSERT INTO public.program_templates(id,owner_id,data) VALUES ('tpl-legacy','ca000000-0000-4000-8000-000000000001',
-  '{"id":"tpl-legacy","name":"Legacy template","scope":"program","createdAt":"2026-01-01T00:00:00Z",
-    "days":[{"offset":0,"workout":{"id":"legacy-1","date":"2026-01-01","title":"Legacy session","status":"planned","blocks":[]}}]}');
+  ('ca000000-0000-4000-8000-000000000001','coach'),('ca000000-0000-4000-8000-000000000002','coach');
+
+-- Clients are created by their own coach: the deployed trigger sets ownership
+-- and requires a verified coach, exactly as in the application.
+SET ROLE authenticated;
+DO $setup$
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub','ca000000-0000-4000-8000-000000000001',true);
+  INSERT INTO public.clients(id,email,data) VALUES
+    ('client-a','phase1-athlete-a@example.test','{"name":"Athlete A"}');
+  INSERT INTO public.program_templates(id,owner_id,data) VALUES ('tpl-legacy','ca000000-0000-4000-8000-000000000001',
+    '{"id":"tpl-legacy","name":"Legacy template","scope":"program","createdAt":"2026-01-01T00:00:00Z",
+      "days":[{"offset":0,"workout":{"id":"legacy-1","date":"2026-01-01","title":"Legacy session","status":"planned","blocks":[]}}]}');
+  PERFORM set_config('request.jwt.claim.sub','ca000000-0000-4000-8000-000000000002',true);
+  INSERT INTO public.clients(id,email,data) VALUES
+    ('client-b','phase1-athlete-b@example.test','{"name":"Athlete B"}');
+END $setup$;
+RESET ROLE;
+
+-- The athletes accept their invitations afterwards; the deployed signup link
+-- creates their profiles and client ids.
+INSERT INTO auth.users(id,email,email_confirmed_at,raw_user_meta_data) VALUES
+  ('ca000000-0000-4000-8000-000000000003','phase1-athlete-a@example.test',now(),'{"display_name":"Athlete A"}'),
+  ('ca000000-0000-4000-8000-000000000004','phase1-athlete-b@example.test',now(),'{}');
 
 SET ROLE authenticated;
 DO $qa$
