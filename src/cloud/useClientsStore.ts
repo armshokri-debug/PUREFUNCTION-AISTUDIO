@@ -55,13 +55,43 @@ const workoutRow = (clientId: string, w: Workout): WorkoutRow => ({
   data: w
 });
 
+function workoutPrescription(row: WorkoutRow) {
+  const { status, completedAt, sessionRpe, clientFeedback, blocks, ...prescription } = row.data;
+  return stableStringify({
+    id: row.id, client_id: row.client_id, date: row.date,
+    data: {
+      ...prescription,
+      blocks: blocks.map(({ loggedSets, rpe, pain, clientNote, ...block }) => block)
+    }
+  });
+}
+
 const sortWorkouts = (list: Workout[]) => [...list].sort((a, b) => a.date.localeCompare(b.date));
+
+function readRoster(
+  sb: NonNullable<typeof supabase>,
+  cancelled: () => boolean
+) {
+  return Promise.all([
+    readCloudRows<ClientRow>((after, size, count) => {
+      const query = sb.from('clients').select('id, email, data, updated_at', count ? {count:'exact'} : {}).order('id').limit(size);
+      return after === null ? query : query.gt('id', after);
+    }, cancelled),
+    readCloudRows<WorkoutRow>((after, size, count) => {
+      const query = sb.from('workouts').select('id, client_id, date, data, updated_at', count ? {count:'exact'} : {}).order('id').limit(size);
+      return after === null ? query : query.gt('id', after);
+    }, cancelled)
+  ]);
+}
 
 export function useCloudClientsStore(profile: Profile | null): ClientsStore {
   const [clients, setState] = useState<ClientProfile[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [rosterRevision, setRosterRevision] = useState(0);
   const rosterChecking = useRef(false);
+  const [refreshRequest, setRefreshRequest] = useState<{ userId: string } | null>(null);
+  const completedRefresh = useRef<typeof refreshRequest>(null);
+  const legacyVersionRevision = useRef(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [sync, setSync] = useState<SyncState>('saved');
 
@@ -109,10 +139,43 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     [isCoach]
   );
 
+  const applyRoster = useCallback((clientRows: ClientRow[], workoutRows: WorkoutRow[]) => {
+    const byClient = new Map<string, Workout[]>();
+    const nextWorkouts = new Map<string, string>();
+    const nextWorkoutVersions = new Map<string, string>();
+    const visibleClients = new Set(clientRows.map(row => row.id));
+    for (const r of workoutRows) {
+      if (!visibleClients.has(r.client_id)) continue;
+      if (r.updated_at) nextWorkoutVersions.set(r.id, r.updated_at);
+      const wo = { ...r.data, id: r.id, date: r.date };
+      nextWorkouts.set(r.id, stableStringify(workoutRow(r.client_id, wo)));
+      const group = byClient.get(r.client_id);
+      if (group) group.push(wo);
+      else byClient.set(r.client_id, [wo]);
+    }
+    const nextClients = new Map<string, string>();
+    const nextClientVersions = new Map<string, string>();
+    const list = clientRows
+      .map((r) => {
+        if (r.updated_at) nextClientVersions.set(r.id, r.updated_at);
+        const profileDoc = { ...r.data, id: r.id, email: r.email } as ClientProfile;
+        nextClients.set(r.id, stableStringify(clientRow({ ...profileDoc, workouts: [] })));
+        return { ...profileDoc, workouts: sortWorkouts(byClient.get(r.id) ?? []) };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+    pushedClients.current = nextClients;
+    clientVersions.current = nextClientVersions;
+    pushedWorkouts.current = nextWorkouts;
+    workoutVersions.current = nextWorkoutVersions;
+    current.current = list;
+    setState(list);
+  }, []);
+
   /* ---------------- initial load ---------------- */
   const loadedFor = useRef<string | null>(null);
   useEffect(() => {
     if (!supabase || !profile) return;
+    const sb = supabase;
     let cancelled = false;
     (async () => {
       if (loadedFor.current !== profile.id) setLoaded(false); // first load only: later refreshes stay silent
@@ -121,17 +184,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
       let workoutRows: WorkoutRow[];
       const monitorGeneration = monitorSessionGeneration();
       try {
-        const sb = supabase!;
-        [clientRows, workoutRows] = await Promise.all([
-          readCloudRows<ClientRow>((after, size, count) => {
-            const query = sb.from('clients').select('id, email, data, updated_at', count ? {count:'exact'} : {}).order('id').limit(size);
-            return after === null ? query : query.gt('id', after);
-          }, () => cancelled),
-          readCloudRows<WorkoutRow>((after, size, count) => {
-            const query = sb.from('workouts').select('id, client_id, date, data, updated_at', count ? {count:'exact'} : {}).order('id').limit(size);
-            return after === null ? query : query.gt('id', after);
-          }, () => cancelled)
-        ]);
+        [clientRows, workoutRows] = await readRoster(sb, () => cancelled);
       } catch (e) {
         if (cancelled) return;
         if (monitorGeneration === monitorSessionGeneration()) reportError(e, 'sync');
@@ -141,31 +194,9 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
         return;
       }
       if (cancelled) return;
-      const byClient = new Map<string, Workout[]>();
-      pushedWorkouts.current.clear();
-      workoutVersions.current.clear();
-      for (const r of workoutRows) {
-        if (r.updated_at) workoutVersions.current.set(r.id, r.updated_at);
-        const wo = { ...r.data, id: r.id, date: r.date };
-        pushedWorkouts.current.set(r.id, stableStringify(workoutRow(r.client_id, wo)));
-        const group = byClient.get(r.client_id);
-        if (group) group.push(wo);
-        else byClient.set(r.client_id, [wo]);
-      }
-      pushedClients.current.clear();
-      clientVersions.current.clear();
-      const list = clientRows
-        .map((r) => {
-          if (r.updated_at) clientVersions.current.set(r.id, r.updated_at);
-          const profileDoc = { ...r.data, id: r.id, email: r.email } as ClientProfile;
-          pushedClients.current.set(r.id, stableStringify(clientRow({ ...profileDoc, workouts: [] })));
-          return { ...profileDoc, workouts: sortWorkouts(byClient.get(r.id) ?? []) };
-        })
-        .sort((a, b) => a.name.localeCompare(b.name));
+      applyRoster(clientRows, workoutRows);
       blocked.current = false;
       retryAttempts.current = 0;
-      current.current = list;
-      setState(list);
       setLoadError(null);
       setSync('saved');
       loadedFor.current = profile.id;
@@ -174,7 +205,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     return () => {
       cancelled = true;
     };
-  }, [profile?.id, profile?.role, profile?.clientId, rosterRevision]);
+  }, [profile?.id, profile?.role, profile?.clientId, rosterRevision, applyRoster]);
 
   /* ---------------- writes ---------------- */
   const flush = useCallback(async (): Promise<boolean> => {
@@ -422,7 +453,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
   /* Ownership transfer may not emit an UPDATE to the former owner under RLS.
    * Reconcile scoped IDs on focus and periodically, and reload complete workouts
    * when a new client enters this roster. Never replace unsaved local edits. */
-  const refreshRoster = useCallback(async (): Promise<boolean> => {
+  const reconcileRosterIds = useCallback(async (): Promise<boolean> => {
     if (!supabase || !profile || !isCoach || !loaded || blocked.current || rosterChecking.current ||
         inflightFlush.current || timer.current || hasPendingChanges(current.current)) return false;
     rosterChecking.current = true;
@@ -451,7 +482,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
 
   useEffect(() => {
     if (!isCoach || !loaded) return;
-    const check = () => { if (document.visibilityState !== 'hidden') void refreshRoster(); };
+    const check = () => { if (document.visibilityState !== 'hidden') void reconcileRosterIds(); };
     window.addEventListener('focus', check);
     document.addEventListener('visibilitychange', check);
     const interval = window.setInterval(check, 45000);
@@ -460,7 +491,47 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
       document.removeEventListener('visibilitychange', check);
       window.clearInterval(interval);
     };
-  }, [isCoach, loaded, refreshRoster]);
+  }, [isCoach, loaded, reconcileRosterIds]);
+
+  // A private Realtime signal requests a fresh RLS-scoped snapshot even if
+  // the roster IDs are unchanged. Keep the current workspace mounted.
+  const userId = profile?.id;
+  const refreshRoster = useCallback(async (): Promise<boolean> => {
+    if (!supabase || !userId) return false;
+    setRefreshRequest({ userId });
+    return true;
+  }, [userId]);
+
+  useEffect(() => {
+    if (!supabase || !refreshRequest || refreshRequest.userId !== userId ||
+        completedRefresh.current === refreshRequest || !loaded || sync !== 'saved') return;
+    const canApply = () => mounted.current && loadedFor.current === userId && !blocked.current &&
+      !inflightFlush.current && timer.current === null && !hasPendingChanges(current.current);
+    if (!canApply()) return;
+
+    const snapshot = current.current;
+    const versionRevision = legacyVersionRevision.current;
+    const monitorGeneration = monitorSessionGeneration();
+    let cancelled = false;
+    const sb = supabase;
+    void (async () => {
+      try {
+        const [clientRows, workoutRows] = await readRoster(sb, () => cancelled);
+        if (cancelled || !canApply()) return;
+        if (current.current !== snapshot || legacyVersionRevision.current !== versionRevision) {
+          // An edit or legacy row event raced this read. Re-read rather than
+          // replace the newer rows or their optimistic-lock versions.
+          setRefreshRequest(request => request === refreshRequest ? { userId: refreshRequest.userId } : request);
+          return;
+        }
+        applyRoster(clientRows, workoutRows);
+        completedRefresh.current = refreshRequest;
+      } catch (error) {
+        if (!cancelled && monitorGeneration === monitorSessionGeneration()) reportError(error, 'sync');
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [userId, profile?.role, profile?.clientId, refreshRequest, loaded, sync, hasPendingChanges, applyRoster]);
 
   /* ---------------- live changes from other devices ---------------- */
   useEffect(() => {
@@ -489,12 +560,15 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
         // Do not track a workout without its parent. Otherwise a newly
         // transferred client's history could be mistaken for a local deletion.
         if (!current.current.some(c => c.id === r.client_id)) {
-          if (isCoach) void refreshRoster();
+          if (isCoach) void reconcileRosterIds();
           return;
         }
         const local = current.current.flatMap((c) => (c.workouts ?? []).map((w) => workoutRow(c.id, w))).find((w) => w.id === r.id);
         if (local && pushedWorkouts.current.get(r.id) !== stableStringify(local)) return;
-        if (r.updated_at) workoutVersions.current.set(r.id, r.updated_at);
+        if (r.updated_at && workoutVersions.current.get(r.id) !== r.updated_at) {
+          workoutVersions.current.set(r.id, r.updated_at);
+          legacyVersionRevision.current += 1;
+        }
         const wo: Workout = { ...r.data, id: r.id, date: r.date };
         const json = stableStringify(workoutRow(r.client_id, wo));
         if (pushedWorkouts.current.get(r.id) === json) return; // our own write coming back
@@ -527,9 +601,12 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
         const local = current.current.find((c) => c.id === r.id);
         // A newly assigned coach needs the entire history, not an empty
         // workouts array reconstructed from one realtime client event.
-        if (!local && isCoach) { void refreshRoster(); return; }
+        if (!local && isCoach) { void reconcileRosterIds(); return; }
         if (local && pushedClients.current.get(r.id) !== stableStringify(clientRow(local))) return;
-        if (r.updated_at) clientVersions.current.set(r.id, r.updated_at);
+        if (r.updated_at && clientVersions.current.get(r.id) !== r.updated_at) {
+          clientVersions.current.set(r.id, r.updated_at);
+          legacyVersionRevision.current += 1;
+        }
         const doc = { ...r.data, id: r.id, email: r.email } as ClientProfile;
         const json = stableStringify(clientRow({ ...doc, workouts: [] }));
         if (pushedClients.current.get(r.id) === json) return;
@@ -547,7 +624,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     return () => {
       void supabase?.removeChannel(channel);
     };
-  }, [profile, loaded, isCoach, refreshRoster]);
+  }, [profile, loaded, isCoach, reconcileRosterIds]);
 
   return { clients, setClients, forgetClient, loaded, sync, loadError, flush, refreshRoster };
 }

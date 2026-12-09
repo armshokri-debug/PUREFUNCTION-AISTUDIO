@@ -5,11 +5,14 @@ on:
       - '.github/workflows/pf-phase1-coach-stack.yml'
       - 'scripts/acceptance/phase1-*.mjs'
       - 'supabase/proposals/phase1_coach_acceptance.sql'
+      - 'supabase/proposals/contabo_coach_release_*.sql'
+      - 'supabase/proposals/coaching_intelligence_phase1_realtime.sql'
+      - 'scripts/migration/render-contabo-coach-release.mjs'
 permissions:
   contents: read
 jobs:
   isolated:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/phase1-coach-acceptance'
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'feat/phase1-coach-acceptance' || github.head_ref == 'release/coach-program-library')
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:
@@ -65,7 +68,7 @@ jobs:
           psql "$url" -Xq -v ON_ERROR_STOP=1 -f supabase/proposals/phase1_coach_acceptance.sql
           psql "$url" -Xq -v ON_ERROR_STOP=1 -c "NOTIFY pgrst,'reload schema'"
       - name: Exercise actual GoTrue, SMTP capture, PostgREST and Realtime
-        run: timeout 90s node --import tsx scripts/acceptance/phase1-coach-stack.mjs "$RUNNER_TEMP/pf-coach-stack/status.json"
+        run: timeout 120s node --import tsx scripts/acceptance/phase1-coach-stack.mjs "$RUNNER_TEMP/pf-coach-stack/status.json"
       - name: Restore encrypted synthetic database and Storage archive
         if: ${{ !cancelled() && steps.catalog.outcome == 'success' }}
         run: timeout 120s node scripts/acceptance/phase1-backup-stack.mjs "$RUNNER_TEMP/pf-coach-stack/status.json"

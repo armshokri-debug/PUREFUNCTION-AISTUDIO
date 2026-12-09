@@ -1,0 +1,41 @@
+name: Independent coach library acceptance
+on:
+  pull_request:
+    branches: [feat/phase1-coach-acceptance]
+  push:
+    branches: [release/coach-program-library]
+permissions:
+  contents: read
+jobs:
+  independent-coach-library:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: synthetic-only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGPASSWORD: synthetic-only
+      PF_DISPOSABLE_STACK: 'yes'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install PostgreSQL test driver outside repository
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pf-coach-pg" --no-audit --no-fund pg@8
+          echo "PF_TEST_PG_MODULE=$RUNNER_TEMP/pf-coach-pg/node_modules/pg" >> "$GITHUB_ENV"
+      - name: Validate independent schema chain and preservation
+        run: node supabase/qa/phase1/trainer-program-library-acceptance.cjs

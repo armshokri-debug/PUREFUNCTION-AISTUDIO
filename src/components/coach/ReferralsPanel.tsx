@@ -1,3 +1,5 @@
+import { useSession } from '../../cloud/Session';
+import { subscribeWorkspaceChanges } from '../../cloud/liveSync';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Gift, ChevronDown } from 'lucide-react';
 import { ClientProfile } from '../../types';
@@ -17,6 +19,11 @@ import {
 
 /** Coach: see referral leads, mark them paying (earns credit), record credit used. */
 export const ReferralsPanel: React.FC<{ clients: ClientProfile[] }> = ({ clients }) => {
+  const userId = useSession().profile?.id;
+  const [revision, setRevision] = useState(0);
+  useEffect(() => userId ? subscribeWorkspaceChanges(userId, change => {
+    if (change.table === 'referrals') setRevision(value => value + 1);
+  }) : undefined, [userId]);
   const [open, setOpen] = useState(false);
   const [referrals, setReferrals] = useState<Referral[]>([]);
   const [redemptions, setRedemptions] = useState<Redemption[]>([]);
@@ -31,7 +38,7 @@ export const ReferralsPanel: React.FC<{ clients: ClientProfile[] }> = ({ clients
       })
       .catch((e) => setError(referralErrorText(e)));
   }, []);
-  useEffect(load, [load]);
+  useEffect(load, [load, revision, userId]);
 
   const nameOf = (id: string) => clients.find((c) => c.id === id)?.name ?? 'Client';
   const fresh = referrals.filter((r) => r.status === 'invited').length;

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useSecureNotes } from '../../cloud/secureNotes';
+import { useSession } from '../../cloud/Session';
 import { Eye, EyeOff, Lock, Pin, Trash2 } from 'lucide-react';
 import { ClientProfile, CoachNote } from '../../types';
 import { formatDate, newId, todayISO } from '../../lib/workouts';
@@ -9,6 +10,7 @@ const card = 'bg-white rounded-[28px] border border-gray-100 shadow-[0_2px_14px_
 /** Coach notes per client: private by default, can be shared with the client. */
 export const NotesPanel: React.FC<{ client: ClientProfile; onUpdateClient: (c: ClientProfile) => void }> = ({ client, onUpdateClient }) => {
   const { notes, ready, busy, error, save } = useSecureNotes(client, onUpdateClient);
+  const { profile } = useSession();
   const [text, setText] = useState('');
   const [shared, setShared] = useState(false);
 
@@ -54,10 +56,11 @@ export const NotesPanel: React.FC<{ client: ClientProfile; onUpdateClient: (c: C
         <ul className="divide-y divide-gray-100">
           {sorted.map((n) => (
             <li key={n.id} className="py-3.5 flex gap-3">
-              <div className="w-16 shrink-0 text-xs font-semibold text-gray-400 pt-0.5">{formatDate(n.date)}</div>
+              <div className="w-16 shrink-0 text-xs font-semibold text-gray-400 pt-0.5">{n.authored_at ? <time dateTime={n.authored_at}>{formatDate(n.authored_at.slice(0,10))}</time> : formatDate(n.date)}</div>
               <div className="flex-1 min-w-0">
                 <p className="text-sm text-[#111827] whitespace-pre-wrap break-words leading-relaxed">{n.text}</p>
                 <div className="flex items-center gap-2 mt-2">
+                  {n.author_id && <span className="text-xs text-gray-600">{n.author_id === profile?.id ? 'You' : n.author_label || 'Name unavailable'}</span>}
                   {n.pinned && <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#FFC809] text-[#111827]">Pinned</span>}
                   <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${n.shared ? 'bg-green-50 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
                     {n.shared ? 'Shared with client' : 'Private'}

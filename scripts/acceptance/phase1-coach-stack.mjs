@@ -7,6 +7,8 @@ import { createClient } from '@supabase/supabase-js';
 import { blankWorkout, copyWeek } from '../../src/lib/workouts.ts';
 import { applyProgramTemplate } from '../../src/lib/programTemplates.ts';
 import { createClientProfile } from '../../src/lib/clients.ts';
+import { coachReleaseSql } from '../migration/render-contabo-coach-release.mjs';
+import { readLiveChange } from '../../src/cloud/liveSync.ts';
 import { workoutResults } from '../../src/cloud/workoutResults.ts';
 
 const status = JSON.parse(readFileSync(process.argv[2], 'utf8'));
@@ -85,7 +87,7 @@ const signals = [];
 const finish = setTimeout(() => {
   console.error(`FAIL isolated ${stage}: suite deadline exceeded`);
   process.exit(1);
-}, 75000);
+}, 110000);
 finish.unref();
 try {
   assert.equal(sql('SELECT count(*) FROM auth.users;'), '0', 'fresh Auth required');
@@ -227,6 +229,94 @@ try {
   assert.equal(receivedWorkout.updated_at, persisted.updated_at);
   assert(!seen.has('foreign-athlete') && !seen.has('developer'), 'unauthorized actors receive no matching update');
   console.log('PASS native Realtime workout update and subscriber isolation');
+
+  stage = 'Contabo cutover on the populated isolated stack';
+  const third = address('third-coach');
+  sql(`INSERT INTO private.coach_allowlist(email) VALUES ('${third}');`);
+  await ok('create third synthetic coach', admin.auth.admin.createUser({ email: third, password, email_confirm: true }));
+  // Reconstruct the observed legacy publication shape. The unused messages
+  // placeholder is created only in this throwaway test database.
+  sql(`
+    CREATE TABLE public.messages (id text PRIMARY KEY);
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.clients, public.coach_messages,
+      public.exercises, public.messages, public.referrals;
+    CREATE UNIQUE INDEX IF NOT EXISTS basic_one_coach_per_client ON public.coach_client_assignments(client_id);
+  `);
+  // The native CLI's postgres role cannot transfer objects to the provider
+  // owner. Use the already verified local container path from backup acceptance.
+  const container = 'supabase_db_pf-coach-stack';
+  const ports = execFileSync('docker', ['port', container, '5432/tcp'], {
+    encoding: 'utf8', stdio: ['ignore','pipe','pipe'], timeout: 5000,
+  }).trim().split('\n');
+  assert(process.env.GITHUB_ACTIONS === 'true' && ports.some(line => line.endsWith(':' + db.port)),
+    'native cutover administration requires the disposable CI container');
+  const adminSql = input => execFileSync('docker', ['exec','-i',container,'psql','-XAtqw','-U','supabase_admin','-d','postgres','-v','ON_ERROR_STOP=1'], {
+    input, encoding: 'utf8', stdio: ['pipe','pipe','pipe'], timeout: 30000,
+  }).trim();
+  adminSql('ALTER FUNCTION public.save_coach_workout_batch(jsonb) OWNER TO supabase_admin;');
+  // The archived November catalog predates the guarded results body, secure
+  // template edits and team transfer. Seed those already-applied baseline
+  // objects only in the throwaway stack, from the independent SQL fixture.
+  const liveBaselineFixture = readFileSync(new URL('../../supabase/qa/phase1/baseline_fixture.sql', import.meta.url), 'utf8');
+  const fixtureRoutine = name => {
+    const start = liveBaselineFixture.indexOf('CREATE OR REPLACE FUNCTION ' + name + '(');
+    assert(start >= 0, 'missing observed baseline fixture routine: ' + name);
+    const body = liveBaselineFixture.indexOf('AS $function$', start);
+    const end = liveBaselineFixture.indexOf('\n$function$', body);
+    assert(body > start && end > body, 'unexpected observed baseline fixture body');
+    return liveBaselineFixture.slice(start, end + '\n$function$'.length) + ';';
+  };
+  const durationPatch = readFileSync(new URL('../../supabase/proposals/phase1_coach_acceptance.sql', import.meta.url), 'utf8')
+    .match(/^DO \$duration\$[\s\S]*?^\$duration\$;/m)?.[0];
+  assert(durationPatch, 'could not locate duration-only amendment');
+  sql([
+    fixtureRoutine('private.is_valid_program_template_data'),
+    fixtureRoutine('public.pf_update_program_template'),
+    fixtureRoutine('public.pf_transfer_team_client'),
+    fixtureRoutine('public.save_workout_results_secure'),
+    durationPatch,
+  ].join('\n'));
+  const snapshot = () => sql(`SELECT jsonb_build_array(
+    (SELECT jsonb_agg(jsonb_build_array(id,role,client_id) ORDER BY id) FROM public.profiles),
+    (SELECT jsonb_agg(jsonb_build_array(id,coach_id,data) ORDER BY id) FROM public.clients),
+    (SELECT jsonb_agg(jsonb_build_array(id,client_id,date,data) ORDER BY id) FROM public.workouts),
+    (SELECT jsonb_agg(jsonb_build_array(id,owner_id,data) ORDER BY id) FROM public.program_templates));`);
+  const cutoverBaseline = snapshot();
+  adminSql(coachReleaseSql());
+  assert.equal(snapshot(), cutoverBaseline, 'existing accounts, owners, workouts and program data preserved');
+
+  const received = new Map();
+  for (const [name, actor] of [['athlete', client], ['developer', otherCoach]]) {
+    const session = (await ok('local session', actor.auth.getSession())).session;
+    assert(session?.user?.id);
+    await actor.realtime.setAuth(session.access_token);
+    const channel = actor.channel('user:' + session.user.id, { config: { private: true } })
+      .on('broadcast', { event: 'change' }, msg => {
+        const change = readLiveChange(msg.payload);
+        if (change?.clientId === cid) received.set(name + ':' + change.table, change.operation);
+      });
+    signals.push([actor, channel]);
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(Error('private Realtime channel timed out')), 10000);
+      channel.subscribe(state => {
+        if (state === 'SUBSCRIBED') { clearTimeout(timeout); resolve(); }
+        else if (['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(state)) { clearTimeout(timeout); reject(Error(state)); }
+      });
+    });
+  }
+  const ready = () => sql("SELECT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_type='logical' AND active AND slot_name LIKE 'supabase_realtime_messages_replication_slot%')");
+  for (let i=0; i<40 && ready()!=='t'; i++) await delay(250);
+  assert.equal(ready(), 't', 'private broadcast replication consumer ready');
+  await ok('legacy batch write after cutover', batch(coach, [row({ ...source, title: 'Private cutover update' }, (await read(source.id)).updated_at)]));
+  sql("INSERT INTO public.coach_messages(id,client_id,from_coach,body) VALUES('5a1afe00-0000-4000-8000-000000000001','phase1-athlete',true,'Synthetic')");
+  for (let i=0; i<80 && !(received.has('athlete:workouts') && received.has('athlete:coach_messages')); i++) await delay(100);
+  assert.equal(received.get('athlete:workouts'), 'UPDATE');
+  assert.equal(received.get('athlete:coach_messages'), 'INSERT');
+  assert(!received.has('developer:workouts') && !received.has('developer:coach_messages'));
+  assert.equal((await ok('legacy scoped message read', client.from('coach_messages').select('body').eq('id','5a1afe00-0000-4000-8000-000000000001').single())).body, 'Synthetic');
+  assert.equal((await ok('legacy scoped workout read', client.from('workouts').select('data').eq('id',source.id).single())).data.title, 'Private cutover update');
+  console.log('PASS exact Contabo package, legacy HTTP compatibility and real private workout/message delivery');
+
 } catch (error) {
   console.error(`FAIL isolated ${stage}: ${error.message}`);
   process.exitCode = 1;
