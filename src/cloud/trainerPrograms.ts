@@ -13,7 +13,7 @@ export function useTrainerPrograms() {
     let active = true;
     const actor = profile.id;
     void (async () => {
-      const { data, error, status } = await supabase!.rpc('pf_list_trainer_programs');
+      const { data, error, status } = await supabase!.rpc('pf_list_trainer_programs', {}, { get: true });
       if (!active) return;
       if (error) {
         setLibrary({ actor, state: error.code === 'PGRST202' || error.code === '42883' || status === 404 ? 'legacy' : 'error', rows: [] });
@@ -61,7 +61,7 @@ export function useTrainingContext(clientId: string) {
         if (active) setResult({ key: scope, data: data ?? emptyTrainingContext, version: 0 });
         return;
       }
-      const { data, error } = await supabase.rpc('pf_get_training_context', { p_client: clientId });
+      const { data, error } = await supabase.rpc('pf_get_training_context', { p_client: clientId }, { get: true });
       if (!active) return;
       if (error) throw error;
       setResult({ key: scope, data: data?.data ?? emptyTrainingContext, version: data?.version ?? 0 });

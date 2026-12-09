@@ -84,10 +84,10 @@ async function measureOverflow(page) {
   const handleMockRequest = async (route) => {
     const req = route.request();
     const url = new URL(req.url());
-    if (trainerLibrary && req.method() === 'POST' && url.pathname.startsWith('/rest/v1/rpc/pf_')) {
+    if (trainerLibrary && url.pathname.startsWith('/rest/v1/rpc/pf_')) {
       const fixture = (data) => route.fulfill({ status: 200,
         headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: JSON.stringify(data) });
-      if (url.pathname.endsWith('/pf_list_trainer_programs')) return fixture([{
+      if (req.method() === 'GET' && url.pathname.endsWith('/pf_list_trainer_programs')) return fixture([{
         number: 24, revision: 2, ownerId: 'trainer-a', designer: 'Hamoon', editable: false,
         data: { id: 'jump', name: 'Volleyball Jump Training', scope: 'program', createdAt: '2026-12-09',
           library: { category: 'Volleyball', goal: 'Jump practice', status: 'ready', duration: { value: 8, unit: 'weeks' }, sessionsPerWeek: 3 },
@@ -97,10 +97,10 @@ async function measureOverflow(page) {
           } })),
         },
       }]);
-      if (url.pathname.endsWith('/pf_get_training_context')) return fixture({
+      if (req.method() === 'GET' && url.pathname.endsWith('/pf_get_training_context')) return fixture({
         version: 7, data: { goals: [], limitations: [{ kind: 'exercise', value: 'squat' }] },
       });
-      if (url.pathname.endsWith('/pf_assign_trainer_program')) {
+      if (req.method() === 'POST' && url.pathname.endsWith('/pf_assign_trainer_program')) {
         assignedRequest = JSON.parse(req.postData());
         return fixture({ assigned: 24, skipped: 0 });
       }
