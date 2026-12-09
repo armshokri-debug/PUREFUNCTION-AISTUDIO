@@ -241,15 +241,26 @@ try {
     ALTER PUBLICATION supabase_realtime ADD TABLE public.clients, public.coach_messages,
       public.exercises, public.messages, public.referrals;
     CREATE UNIQUE INDEX IF NOT EXISTS basic_one_coach_per_client ON public.coach_client_assignments(client_id);
-    ALTER FUNCTION public.save_coach_workout_batch(jsonb) OWNER TO supabase_admin;
   `);
+  // The native CLI's postgres role cannot transfer objects to the provider
+  // owner. Use the already verified local container path from backup acceptance.
+  const container = 'supabase_db_pf-coach-stack';
+  const ports = execFileSync('docker', ['port', container, '5432/tcp'], {
+    encoding: 'utf8', stdio: ['ignore','pipe','pipe'], timeout: 5000,
+  }).trim().split('\n');
+  assert(process.env.GITHUB_ACTIONS === 'true' && ports.some(line => line.endsWith(':' + db.port)),
+    'native cutover administration requires the disposable CI container');
+  const adminSql = input => execFileSync('docker', ['exec','-i',container,'psql','-XAtqw','-U','supabase_admin','-d','postgres','-v','ON_ERROR_STOP=1'], {
+    input, encoding: 'utf8', stdio: ['pipe','pipe','pipe'], timeout: 30000,
+  }).trim();
+  adminSql('ALTER FUNCTION public.save_coach_workout_batch(jsonb) OWNER TO supabase_admin;');
   const snapshot = () => sql(`SELECT jsonb_build_array(
     (SELECT jsonb_agg(jsonb_build_array(id,role,client_id) ORDER BY id) FROM public.profiles),
     (SELECT jsonb_agg(jsonb_build_array(id,coach_id,data) ORDER BY id) FROM public.clients),
     (SELECT jsonb_agg(jsonb_build_array(id,client_id,date,data) ORDER BY id) FROM public.workouts),
     (SELECT jsonb_agg(jsonb_build_array(id,owner_id,data) ORDER BY id) FROM public.program_templates));`);
   const cutoverBaseline = snapshot();
-  sql(coachReleaseSql());
+  adminSql(coachReleaseSql());
   assert.equal(snapshot(), cutoverBaseline, 'existing accounts, owners, workouts and program data preserved');
 
   const received = new Map();

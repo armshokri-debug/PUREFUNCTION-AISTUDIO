@@ -1,5 +1,7 @@
 -- Disposable only: inventory differences relative to the baseline SQL fixture.
-CREATE ROLE supabase_admin NOLOGIN;
+DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='supabase_admin') THEN
+  CREATE ROLE supabase_admin NOLOGIN;
+END IF; END $$;
 ALTER FUNCTION public.save_coach_workout_batch(jsonb) OWNER TO supabase_admin;
 REVOKE ALL ON FUNCTION public.save_workout_results_secure(text,text,timestamptz,jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.save_workout_results_secure(text,text,timestamptz,jsonb) TO authenticated;
