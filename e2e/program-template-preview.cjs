@@ -80,6 +80,7 @@ async function measureOverflow(page) {
   let templateDirectPatchCount = 0;
   let rejectWorkoutWrites = false;
   let trainerLibrary = false;
+  let assistantFixture = false;
   let assignedRequest;
   const handleMockRequest = async (route) => {
     const req = route.request();
@@ -87,22 +88,27 @@ async function measureOverflow(page) {
     if (trainerLibrary && url.pathname.startsWith('/rest/v1/rpc/pf_')) {
       const fixture = (data) => route.fulfill({ status: 200,
         headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: JSON.stringify(data) });
-      if (req.method() === 'GET' && url.pathname.endsWith('/pf_list_trainer_programs')) return fixture([{
-        number: 24, revision: 2, ownerId: 'trainer-a', designer: 'Hamoon', editable: false,
-        data: { id: 'jump', name: 'Volleyball Jump Training', scope: 'program', createdAt: '2026-12-09',
-          library: { category: 'Volleyball', goal: 'Jump practice', status: 'ready', duration: { value: 8, unit: 'weeks' }, sessionsPerWeek: 3 },
-          days: Array.from({ length: 24 }, (_,i) => ({ offset: Math.floor(i/3)*7+(i%3)*2, workout: {
-            id: 'jump-'+i, date: '2027-01-04', title: 'Session '+(i+1), status: 'planned', focus: '',
-            blocks: [{ id: 'block-'+i, exerciseId: 'squat', name: 'Squat', sets: 3, reps: '8', notes: '', loggedSets: [] }],
-          } })),
-        },
-      }]);
+      if (req.method() === 'GET' && url.pathname.endsWith('/pf_list_trainer_programs')) {
+        const ready = {
+          number: 24, revision: 2, ownerId: 'trainer-a', designer: 'Hamoon', editable: false,
+          data: { id: 'jump', name: 'Volleyball Jump Training', scope: 'program', createdAt: '2026-12-09',
+            library: { category: 'Volleyball', goal: 'Jump practice', status: 'ready', duration: { value: 8, unit: 'weeks' }, sessionsPerWeek: 3 },
+            days: Array.from({ length: 24 }, (_,i) => ({ offset: Math.floor(i/3)*7+(i%3)*2, workout: {
+              id: 'jump-'+i, date: '2027-01-04', title: 'Session '+(i+1), status: 'planned', focus: '',
+              blocks: [{ id: 'block-'+i, exerciseId: 'squat', name: 'Squat', sets: 3, reps: '8', notes: '', loggedSets: [] }],
+            } })),
+          },
+        };
+        return fixture(assistantFixture ? [ready, {
+          ...ready, number: 25, data: { ...ready.data, id: 'another-jump' },
+        }] : [ready]);
+      }
       if (req.method() === 'GET' && url.pathname.endsWith('/pf_get_training_context')) return fixture({
         version: 7, data: { goals: [], limitations: [{ kind: 'exercise', value: 'squat' }] },
       });
       if (req.method() === 'POST' && url.pathname.endsWith('/pf_assign_trainer_program')) {
         assignedRequest = JSON.parse(req.postData());
-        return fixture({ assigned: 24, skipped: 0 });
+        return fixture({ assigned: 24 - assignedRequest.p_skip.length, skipped: assignedRequest.p_skip.length });
       }
     }
     if (req.method() === 'POST' && url.pathname === '/rest/v1/rpc/save_coach_workout_batch') {
@@ -1605,6 +1611,71 @@ async function measureOverflow(page) {
   await assignment.getByText('24 workouts scheduled. 0 occupied dates kept.').waitFor();
   ok(assignedRequest.p_context_version === 7 && assignedRequest.p_revision === 2 && assignedRequest.p_preview.length === 24,
     'trainer library: sends the reviewed context, source revision and dates');
+
+  assistantFixture = true;
+  assignedRequest = undefined;
+  mock.db.workouts.push({
+    id: 'occupied-assistant-slot', client_id: 'client-syn-1', date: '2027-03-01',
+    data: { id: 'occupied-assistant-slot', date: '2027-03-01', title: 'Keep this workout', status: 'planned', focus: '', blocks: [] },
+    updated_at: new Date().toISOString(),
+  });
+  await page.reload();
+  await page.getByRole('button', {name:'Programs', exact:true}).first().click();
+  await page.getByText('Assignment assistant', {exact:true}).click();
+  const request = page.getByLabel('Assignment request');
+  await request.fill('Assign Volleyball Jump Training to Synthetic Athlete starting 2027-03-01 on Mon, Wed and Fri for 2 months');
+  await page.getByRole('button', {name:'Read request'}).click();
+  const interpreted = page.getByRole('region', {name:'Interpreted assignment'});
+  const reviewSchedule = interpreted.getByRole('button', {name:'Review schedule'});
+  ok(await reviewSchedule.isDisabled(), 'assistant: duplicate program names require an explicit match');
+  await interpreted.getByLabel('Program match').selectOption('jump');
+  await reviewSchedule.click();
+  ok(await assignment.evaluate(element => element === document.activeElement), 'assistant: keyboard focus follows the handoff');
+  await assignment.getByRole('button', {name:'Preview assignment'}).click();
+  ok(await scheduledPreview.count() === 24 && (await scheduledPreview.first().innerText()).includes('Occupied'),
+    'assistant: exact calendar preview exposes the occupied workout');
+  await assignment.getByLabel('I reviewed the findings').check();
+  ok(await confirm.isDisabled() && assignedRequest === undefined, 'assistant: only explicit conflict review allows confirmation');
+  await assignment.getByLabel('Keep existing workouts and skip these occupied dates').check();
+  await page.setViewportSize({width:375,height:812});
+  const assistantOverflow = await measureOverflow(page);
+  ok(assistantOverflow.pageOverflow <= 0 && assistantOverflow.offRight.length === 0, 'assistant: no horizontal overflow at phone width');
+  await confirm.click();
+  await assignment.getByText('23 workouts scheduled. 1 occupied dates kept.').waitFor();
+  ok(assignedRequest?.p_unit === 'months' && assignedRequest?.p_amount === 2 &&
+    assignedRequest?.p_skip.join() === '2027-03-01' && assignedRequest?.p_weekdays.join() === '0,2,4' &&
+    mock.db.workouts.some(w => w.id === 'occupied-assistant-slot' && w.data.title === 'Keep this workout'),
+    'assistant: calls the existing RPC with exact calendar values and preserves the occupied workout');
+
+  // Simulated browser API only. It checks that the app requests local speech
+  // and keeps the result editable before invoking any assignment operation.
+  await page.addInitScript(() => {
+    class LocalSpeech {
+      static async available(options) { return options.processLocally && options.langs[0] === 'en-US' ? 'available' : 'unavailable'; }
+      get processLocally() { return this.local; }
+      set processLocally(value) { this.local = value; }
+      start() {
+        if (!this.local) throw Error('Unexpected remote speech path');
+        setTimeout(() => this.onresult?.({ results: [[{transcript:'Assign PF-024 to Synthetic Athlete starting 2027-03-01 on Mon, Wed and Fri for 1 month'}]] }), 25);
+      }
+      abort() {}
+    }
+    Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: LocalSpeech });
+  });
+  assignedRequest = undefined;
+  await page.reload();
+  await page.getByRole('button', {name:'Programs', exact:true}).first().click();
+  await page.getByText('Assignment assistant', {exact:true}).click();
+  await page.getByRole('button', {name:'Dictate on device'}).click();
+  await page.getByText('Transcription ready to edit.').waitFor();
+  const heard = await request.inputValue();
+  ok(heard.endsWith('for 1 month') && assignedRequest === undefined, 'assistant: dictation remains editable and performs no write');
+  await request.fill(heard.replace('for 1 month', 'for 2 months'));
+  await page.getByRole('button', {name:'Read request'}).click();
+  await reviewSchedule.click();
+  await assignment.getByRole('button', {name:'Preview assignment'}).click();
+  ok(await scheduledPreview.count() === 24 && assignedRequest === undefined,
+    'assistant: edited speech uses the same calendar preview and requires final confirmation');
 
   ok(pageErrors.length === 0, `no page errors (${pageErrors.join(' | ')})`);
 

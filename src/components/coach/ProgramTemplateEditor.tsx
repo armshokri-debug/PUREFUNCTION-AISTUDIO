@@ -4,7 +4,7 @@ import { ProgramTemplate } from '../../lib/programTemplates';
 import { durationEnd, emptyTrainingContext, validateTrainingPlan, type TrainerProgram, type TrainingContext } from '../../lib/trainerPrograms';
 import { WEIGHT_UNIT } from '../../lib/units';
 import { addDays, blankWorkout, cloneWorkout, emptySets, newId, orderLabels, todayISO } from '../../lib/workouts';
-import { WorkoutBlock } from '../../types';
+import type { Workout, WorkoutBlock } from '../../types';
 import { WeightInput } from '../WeightInput';
 import { ExerciseVideoPlayer } from '../ExerciseMedia';
 import { useExerciseLibrary } from '../../state/ExerciseLibrary';
@@ -115,7 +115,7 @@ export const ProgramTemplateEditor: React.FC<{
   error: string | null;
   onSave: (draft: ProgramTemplate) => Promise<void> | void;
   onCancel: () => void;
-  details?: { designer: string; number?: string; context?: TrainingContext; categories: string[] };
+  details?: { designer: string; number?: string; context?: TrainingContext; clientWorkouts?: Workout[]; categories: string[] };
 }> = ({ snapshot, saving, error, onSave, onCancel, details }) => {
   const [draft, setDraft] = useState<TrainerProgram>(() => cloneTemplate(snapshot));
   const { getExercise, exercises } = useExerciseLibrary();
@@ -123,7 +123,8 @@ export const ProgramTemplateEditor: React.FC<{
   const [exerciseQuery, setExerciseQuery] = useState('');
   const [reviewed, setReviewed] = useState('');
   const library = details && draft.library;
-  const findings = library ? validateTrainingPlan(draft.days.map(d => d.workout), details?.context ?? emptyTrainingContext, getExercise) : [];
+  const findings = library ? validateTrainingPlan([...draft.days].sort((a, b) => a.offset-b.offset).map(d => d.workout), details?.context ?? emptyTrainingContext, getExercise,
+    { workouts: details?.clientWorkouts, before: todayISO() }) : [];
   const reviewKey = JSON.stringify({ days: draft.days, library, findings });
 
   const patch = (value: Partial<NonNullable<TrainerProgram['library']>>) => {

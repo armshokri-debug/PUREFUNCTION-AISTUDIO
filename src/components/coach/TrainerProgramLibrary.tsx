@@ -1,20 +1,21 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Plus } from 'lucide-react';
 import { assignTrainerProgram, saveTrainerProgram, useTrainerPrograms, useTrainingContext } from '../../cloud/trainerPrograms';
 import { useSession } from '../../cloud/Session';
 import { useExerciseLibrary } from '../../state/ExerciseLibrary';
 import { createProgramTemplate } from '../../lib/programTemplates';
 import { emptyTrainingContext, previewProgramAssignment, programNumber, validateTrainingPlan,
-  type AssignmentPreview, type AssignmentSelection, type ProgramDetails, type ProgramLibraryRow, type TrainerProgram } from '../../lib/trainerPrograms';
+  type AssignmentIntent, type AssignmentPreview, type AssignmentSelection, type ProgramDetails, type ProgramLibraryRow, type TrainerProgram } from '../../lib/trainerPrograms';
 import { newId, todayISO } from '../../lib/workouts';
 import type { ClientProfile } from '../../types';
 import { ProgramTemplateEditor } from './ProgramTemplateEditor';
+import { AssignmentAssistantPanel } from './AssignmentAssistantPanel';
+import { assignmentWeekdays as weekdays } from '../../lib/assignmentIntent';
 
 const field = 'w-full min-w-0 min-h-[44px] rounded-xl border border-gray-200 bg-white px-3 text-sm';
 const action = 'pf-program-secondary min-h-[44px]';
 const primary = 'pf-program-primary min-h-[44px]';
 const card = 'rounded-2xl border border-gray-100 bg-white p-4 min-w-0 space-y-3';
-const weekdays = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 const category = (row: ProgramLibraryRow) => row.data.library?.category || 'Uncategorized';
 const designer = (row: ProgramLibraryRow) => row.designer ?? (row.ownerId ? 'Designer name unavailable' : 'Unassigned Designer');
 const isReady = (row: ProgramLibraryRow) => row.data.library?.status !== 'draft';
@@ -27,15 +28,24 @@ function defaultDetails(program?: TrainerProgram): ProgramDetails {
   return { status: program ? 'ready' : 'draft', category: program ? 'Uncategorized' : '', goal: '', duration: { value: weeks, unit: 'weeks' }, sessionsPerWeek: sessions };
 }
 
-function ClientAssignment({ row, clients, initialClient, onFlush, onAssigned, onClose }: {
-  row: ProgramLibraryRow; clients: ClientProfile[]; initialClient?: string; onFlush?: () => Promise<boolean>;
-  onAssigned?: () => void; onClose: () => void;
+function ClientAssignment({ row, clients, initialClient, intent, onFlush, onAssigned, onClose, onBusyChange }: {
+  row: ProgramLibraryRow; clients: ClientProfile[]; initialClient?: string; intent?: AssignmentIntent; onFlush?: () => Promise<boolean>;
+  onAssigned?: () => void; onClose: () => void; onBusyChange: (busy: boolean) => void;
 }) {
   const details = row.data.library ?? defaultDetails(row.data);
   const [clientId, setClientId] = useState(initialClient ?? '');
-  const [selection, setSelection] = useState<AssignmentSelection>({ start: todayISO(), weekdays: weekdays.map((_,i) => i).slice(0, details.sessionsPerWeek), duration: details.duration });
+  const [selection, setSelection] = useState<AssignmentSelection>({
+    start: intent?.invalidStart ? '' : (intent?.schedule.start ?? todayISO()),
+    weekdays: intent?.chooseDays ? [] : (intent?.schedule.weekdays ?? weekdays.map((_, i) => i).slice(0, details.sessionsPerWeek)),
+    duration: intent?.invalidDuration ? { value: 0, unit: details.duration.unit } : (intent?.schedule.duration ?? details.duration),
+  });
+  const section = useRef<HTMLElement>(null);
+  useEffect(() => { if (intent) section.current?.focus(); }, [intent]);
+  const [acceptFrequency, setAcceptFrequency] = useState(false);
+  const frequencyMismatch = !!intent?.frequency && intent.frequency !== selection.weekdays.length;
   const [preview, setPreview] = useState<AssignmentPreview[]>();
-  const [requestId, setRequestId] = useState('');
+  const [request, setRequest] = useState<{ id: string; contextVersion: number }>();
+  const sending = useRef(false);
   const [keepOccupied, setKeepOccupied] = useState(false);
   const [reviewedKey, setReviewedKey] = useState('');
   const [busy, setBusy] = useState(false);
@@ -47,35 +57,40 @@ function ClientAssignment({ row, clients, initialClient, onFlush, onAssigned, on
   const findings = preview && context ? validateTrainingPlan(preview.filter(p => !p.conflict).map(p => p.workout), {
     ...context,
     goals: [...context.goals, ...(client?.goals ?? []).map(g => ({ label: g.label, patterns: [] }))],
-  }, getExercise) : [];
+  }, getExercise, { workouts: client?.workouts, before: selection.start }) : [];
   const findingKey = JSON.stringify({ findings, context });
   const change = (next: AssignmentSelection) => {
-    setSelection(next); setPreview(undefined); setKeepOccupied(false); setReviewedKey(''); setError('');
+    setSelection(next); setPreview(undefined); setKeepOccupied(false); setReviewedKey(''); setAcceptFrequency(false); setError('');
   };
   const showPreview = () => {
     setPreview(undefined); setError(''); setKeepOccupied(false); setReviewedKey('');
     try {
       if (!client || !context || contextError) throw Error('Choose a client and wait for goals and limitations.');
       setPreview(previewProgramAssignment(row.data, selection, new Set(client.workouts?.map(w => w.date))));
-      setRequestId(crypto.randomUUID());
+      setRequest({ id: crypto.randomUUID(), contextVersion: contextVersion ?? 0 });
     } catch (e) { setError(message(e)); }
   };
   const confirm = async () => {
-    if (!preview || !context || contextError || busy || receipt) return;
+    if (!preview || !request || !context || contextError || sending.current || receipt || (frequencyMismatch && !acceptFrequency)) return;
     if (findings.length && reviewedKey !== findingKey) return;
     const conflicts = preview.filter(p => p.conflict).map(p => p.date);
     if (conflicts.length && !keepOccupied) return;
-    setError(''); setBusy(true);
+    if ((contextVersion ?? 0) !== request.contextVersion) {
+      setError('Client goals or limitations changed. Preview again.');
+      return;
+    }
+    sending.current = true;
+    setError(''); setBusy(true); onBusyChange(true);
     try {
       if (onFlush && !(await onFlush())) throw Error('Save pending client changes before assigning.');
-      const result = await assignTrainerProgram(row, clientId, selection, preview.map(p => p.date), conflicts, requestId, contextVersion ?? 0);
+      const result = await assignTrainerProgram(row, clientId, selection, preview.map(p => p.date), conflicts, request.id, request.contextVersion);
       setReceipt(`${result.assigned} workouts scheduled. ${result.skipped} occupied dates kept.`);
       onAssigned?.();
     } catch (e) { setError(message(e)); }
-    finally { setBusy(false); }
+    finally { sending.current = false; setBusy(false); onBusyChange(false); }
   };
 
-  return <section className={card} aria-label="Assign to client">
+  return <section ref={section} tabIndex={-1} className={card} aria-label="Assign to client">
     <div className="flex flex-wrap justify-between gap-2"><h2 className="font-bold">Assign to Client · {programNumber(row.number)} · {row.data.name}</h2>
       <button type="button" className={action} disabled={busy} onClick={onClose}>Close assignment</button></div>
     <fieldset disabled={busy || !!receipt} className="space-y-3">
@@ -95,12 +110,18 @@ function ClientAssignment({ row, clients, initialClient, onFlush, onAssigned, on
           <input type="checkbox" checked={selection.weekdays.includes(i)} onChange={e => change({ ...selection, weekdays: e.target.checked ? [...selection.weekdays,i].sort() : selection.weekdays.filter(d => d!==i) })}/>{day}
         </label>)}</div>
       </fieldset>
+      {frequencyMismatch && <label className="flex min-h-[44px] gap-2 items-center">
+        <input type="checkbox" checked={acceptFrequency} onChange={e => {
+          setAcceptFrequency(e.target.checked);
+          setPreview(undefined);
+        }}/> Use {selection.weekdays.length} days instead of the requested {intent?.frequency} sessions per week
+      </label>}
       {clientId && <div className="rounded-xl bg-[#F7F8FA] p-3 text-sm">
         <strong>Client goals &amp; limitations</strong>
         {contextError ? <p role="alert">{contextError}</p> : context ? <><p>{[...(client?.goals?.map(g => g.label) ?? []), ...context.goals.map(g => g.label)].join(' · ') || 'No recorded goals'}</p>
           <p>{context.limitations.map(l => `${l.kind}: ${l.value}`).join(' · ') || 'No recorded limitations'}</p></> : <p>Loading client context…</p>}
       </div>}
-      <button type="button" className={action} disabled={!client || !context || !!contextError} onClick={showPreview}>Preview assignment</button>
+      <button type="button" className={action} disabled={!client || !context || !!contextError || !selection.weekdays.length || (frequencyMismatch && !acceptFrequency)} onClick={showPreview}>Preview assignment</button>
       {preview && <>
         <ol className="divide-y rounded-xl border border-gray-100" aria-label="Scheduled workouts">
           {preview.map(p => <li key={p.date} className="p-2 text-sm"><time>{p.date}</time> · {p.workout.title || 'Workout'}
@@ -136,6 +157,10 @@ export function TrainerProgramLibrary({ clients, client, onFlush, onAssigned, fa
   const [myPrograms, setMyPrograms] = useState(false);
   const [selected, setSelected] = useState('');
   const [assigning, setAssigning] = useState(false);
+  const [assignmentBusy, setAssignmentBusy] = useState(false);
+  const [assisted, setAssisted] = useState<{ programId: string; clientId: string; intent: AssignmentIntent; key: string }>();
+  const readyPrograms = rows.filter(isReady);
+  const activeClients = clients.filter(person => !person.archived);
   const [editing, setEditing] = useState<{ template: TrainerProgram; row?: ProgramLibraryRow }>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -153,10 +178,12 @@ export function TrainerProgramLibrary({ clients, client, onFlush, onAssigned, fa
   const groups = new Map<string,ProgramLibraryRow[]>();
   for (const row of visible) groups.set(ownerKey(row), [...(groups.get(ownerKey(row)) ?? []), row]);
   const current = visible.find(row => row.data.id === selected);
+  const assistedProgram = readyPrograms.find(row => row.data.id === assisted?.programId);
+  const clearAssisted = () => { if (!assignmentBusy) setAssisted(undefined); };
 
   const startNew = () => {
     setEditing({ template: { id: newId('template'), name: '', scope: 'program', createdAt: new Date().toISOString(), days: [], library: defaultDetails() } });
-    setError(null); setAssigning(false);
+    setError(null); setAssigning(false); clearAssisted();
   };
   const save = async (template: TrainerProgram) => {
     if (!editing || saving) return;
@@ -180,29 +207,29 @@ export function TrainerProgramLibrary({ clients, client, onFlush, onAssigned, fa
     <ProgramTemplateEditor key={editing.template.id} snapshot={editing.template} saving={saving} error={error} onSave={save}
       onCancel={() => setEditing(undefined)} details={{ designer: editing.row ? designer(editing.row) : (profile?.displayName || 'Signed-in trainer'),
         number: editing.row ? programNumber(editing.row.number) : undefined,
-        context: context && client ? { ...context, goals: [...context.goals, ...(client.goals ?? []).map(g => ({ label: g.label, patterns: [] }))] } : context, categories }} />
+        context: context && client ? { ...context, goals: [...context.goals, ...(client.goals ?? []).map(g => ({ label: g.label, patterns: [] }))] } : context, clientWorkouts: client?.workouts, categories }} />
   </div>;
 
   return <div className="space-y-3">
     <section className={card} aria-label="Trainer Program Library">
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-bold">{assignmentOnly ? 'Assign to Client' : 'Trainer Program Library'}</h2>
-        {!assignmentOnly && <button type="button" className={primary} onClick={startNew}><Plus size={16}/> New Program</button>}
+        {!assignmentOnly && <button type="button" className={primary} disabled={assignmentBusy} onClick={startNew}><Plus size={16}/> New Program</button>}
       </header>
       <div className="grid gap-2 sm:grid-cols-3">
-        <label>Find by name or number<input className={field} value={search} onChange={e => { setSearch(e.target.value); setAssigning(false); }} placeholder="PF-024 or program name" /></label>
-        <label>Trainer<select className={field} value={trainer} onChange={e => { setTrainer(e.target.value); setAssigning(false); }}><option value="">All trainers</option>{trainers.map(([id,name]) => <option key={id} value={id || 'unknown'}>{name}</option>)}</select></label>
-        <label>Category<select className={field} value={categoryFilter} onChange={e => { setCategory(e.target.value); setAssigning(false); }}><option value="">All categories</option>{categories.map(c => <option key={c}>{c}</option>)}</select></label>
+        <label>Find by name or number<input className={field} disabled={assignmentBusy} value={search} onChange={e => { setSearch(e.target.value); setAssigning(false); }} placeholder="PF-024 or program name" /></label>
+        <label>Trainer<select className={field} disabled={assignmentBusy} value={trainer} onChange={e => { setTrainer(e.target.value); setAssigning(false); }}><option value="">All trainers</option>{trainers.map(([id,name]) => <option key={id} value={id || 'unknown'}>{name}</option>)}</select></label>
+        <label>Category<select className={field} disabled={assignmentBusy} value={categoryFilter} onChange={e => { setCategory(e.target.value); setAssigning(false); }}><option value="">All categories</option>{categories.map(c => <option key={c}>{c}</option>)}</select></label>
       </div>
-      {!assignmentOnly && <button type="button" className={action} aria-pressed={myPrograms} onClick={() => { setMyPrograms(!myPrograms); setAssigning(false); }}>My Programs</button>}
+      {!assignmentOnly && <button type="button" className={action} disabled={assignmentBusy} aria-pressed={myPrograms} onClick={() => { setMyPrograms(!myPrograms); setAssigning(false); }}>My Programs</button>}
       {query && visible.length > 1 && <p role="status">Multiple matches. Select the exact program number.</p>}
       {!visible.length && <p>No matching programs.</p>}
       {[...groups.entries()].map(([owner, items]) => <details key={owner} open={!query || visible.length > 0} className="rounded-xl border border-gray-100">
         <summary className="font-semibold min-h-[44px] px-3 py-3 cursor-pointer">{designer(items[0])} · {items.length}</summary>
         <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] bg-[#F7F8FA] px-3 py-2 text-xs font-bold"><span>Category</span><span>Program Name</span></div>
-        {items.map(row => <button type="button" key={row.data.id} aria-pressed={selected === row.data.id}
+        {items.map(row => <button type="button" key={row.data.id} aria-pressed={selected === row.data.id} disabled={assignmentBusy}
           className="w-full grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] min-h-[44px] text-left px-3 py-2 gap-2 border-t border-gray-100 break-words hover:bg-gray-50"
-          onClick={() => { setSelected(row.data.id); setAssigning(assignmentOnly); }}>
+          onClick={() => { setSelected(row.data.id); setAssigning(assignmentOnly); clearAssisted(); }}>
           <span>{category(row)}</span><span><strong>{programNumber(row.number)} · {row.data.name}</strong><span className="block text-xs">{isReady(row) ? 'Ready to Use' : 'Draft'}</span></span>
         </button>)}
       </details>)}
@@ -216,12 +243,20 @@ export function TrainerProgramLibrary({ clients, client, onFlush, onAssigned, fa
         Week {1+Math.floor(day.offset/7)} · Day {1+day.offset%7} · {day.workout.title || 'Workout'}{day.workout.blocks.length ? ` · ${day.workout.blocks.length} exercises` : ''}
       </li>)}</ol>
       <div className="flex flex-wrap gap-2">
-        {current.editable && <button type="button" className={action} onClick={() => { setEditing({ row: current, template: { ...current.data, library: current.data.library ?? defaultDetails(current.data) } }); setError(null); }}>Edit program</button>}
-        {isReady(current) && clients.length > 0 && <button type="button" className={primary} onClick={() => setAssigning(true)}>Assign to Client</button>}
+        {current.editable && <button type="button" className={action} disabled={assignmentBusy} onClick={() => { setEditing({ row: current, template: { ...current.data, library: current.data.library ?? defaultDetails(current.data) } }); setError(null); }}>Edit program</button>}
+        {isReady(current) && clients.length > 0 && <button type="button" className={primary} disabled={assignmentBusy} onClick={() => { clearAssisted(); setAssigning(true); }}>Assign to Client</button>}
       </div>
     </section>}
-    {current && assigning && <ClientAssignment key={current.data.id} row={current} clients={clients} initialClient={client?.id}
-      onClose={() => setAssigning(false)} onAssigned={onAssigned} onFlush={onFlush} />}
+    {readyPrograms.length > 0 && activeClients.length > 0 && <AssignmentAssistantPanel programs={readyPrograms}
+      clients={activeClients} initialClient={client?.id} disabled={assignmentBusy} onInvalidate={clearAssisted} onReview={(programId, clientId, intent) => {
+        setAssigning(false);
+        setAssisted({ programId, clientId, intent, key: newId('intent') });
+      }} />}
+    {assistedProgram && assisted && <ClientAssignment key={assisted.key}
+      row={assistedProgram} clients={activeClients} initialClient={assisted.clientId} intent={assisted.intent}
+      onClose={clearAssisted} onBusyChange={setAssignmentBusy} onAssigned={onAssigned} onFlush={onFlush} />}
+    {current && assigning && !assisted && <ClientAssignment key={current.data.id} row={current} clients={clients} initialClient={client?.id}
+      onClose={() => setAssigning(false)} onBusyChange={setAssignmentBusy} onAssigned={onAssigned} onFlush={onFlush} />}
     {footer}
   </div>;
 }

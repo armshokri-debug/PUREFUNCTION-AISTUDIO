@@ -104,3 +104,5 @@ AI Studio supports owner pushes to main only. Main pushes now trigger validation
 - Frontend source cd78c8745679db1fb74e7150b9351f6d7a2f00cb passed run https://github.com/armshokri-debug/PUREFUNCTION-NEW/actions/runs/43565679110 including 91 unit tests, responsive/library/PWA/cloud checks and focused editor validation. Mock browser tests do not prove positive live account saves. Frontend publication and smoke results must be checked separately.
 
 The later Trainer Program Library feature has a separate [acceptance record](TRAINER_PROGRAM_LIBRARY.md) for its migration order and isolated verification.
+
+The local-first assignment assistant and its release boundary are recorded in the [Trainer Program Library acceptance record](TRAINER_PROGRAM_LIBRARY.md#assignment-assistant).

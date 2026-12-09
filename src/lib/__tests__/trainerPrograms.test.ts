@@ -37,4 +37,23 @@ describe('trainer program planning', () => {
     expect(findings.filter(item=>item.kind==='suggestion')).toHaveLength(2);
     expect(workout.blocks[0].sets).toBe(3);
   });
+
+  it('explains progression from prior completed sets and flags recent pain for trainer review', () => {
+    const exercise = { id: 'block', exerciseId: 'squat', name: 'Squat', sets: 3, reps: '8',
+      loadKg: 50, restSec: 60, notes: '', loggedSets: [] };
+    const plan = { ...blankWorkout('2027-01-04'), blocks: [exercise] };
+    const completed = { ...blankWorkout('2027-01-01'), status: 'completed' as const, blocks: [{
+      ...exercise, loggedSets: [{ setNumber: 1, kg: 40, reps: 8, completed: true },
+        { setNumber: 2, kg: 200, reps: null, completed: false }],
+    }] };
+    const context = { goals: [], limitations: [] };
+    const result = validateTrainingPlan([plan], context, () => undefined, {
+      workouts: [completed, { ...completed, date: '2027-01-05', blocks: [] }], before: '2027-01-04',
+    });
+    expect(result).toEqual([{ kind: 'suggestion', message: expect.stringContaining('40 kg') }]);
+    const painful = { ...completed, blocks: [{ ...completed.blocks[0], pain: true }] };
+    expect(validateTrainingPlan([plan], context, () => undefined, { workouts: [painful], before: '2027-01-04' }))
+      .toEqual([{ kind: 'suggestion', message: expect.stringContaining('Pain was logged') }]);
+    expect(plan.blocks[0].loadKg).toBe(50);
+  });
 });

@@ -16,16 +16,23 @@ export type ProgramFinding = { kind: 'rule' | 'suggestion'; message: string };
 export type AssignmentSelection = { start: string; weekdays: number[]; duration: ProgramDuration };
 export type AssignmentPreview = { date: string; workout: Workout; conflict: boolean };
 
-// Future providers only receive an explicitly reviewed, minimal input defined by the caller.
+// Names stay in the local review. A provider receives only a validated schedule projection.
 export interface AssignmentIntent {
   source: 'text' | 'voice';
   programQuery: string;
+  clientQuery?: string;
+  frequency?: number;
+  chooseDays?: boolean;
+  conflictingDays?: boolean;
+  invalidStart?: boolean;
+  invalidDuration?: boolean;
   schedule: Partial<AssignmentSelection>;
 }
 export interface AssignmentIntentReview {
   intent: AssignmentIntent;
   unresolved: string[];
   requiresTrainerReview: true;
+  suggestedWeekdays?: number[];
 }
 
 export function programNumber(number: number): string {
@@ -68,8 +75,42 @@ export function previewProgramAssignment(program: TrainerProgram, selection: Ass
 
 const normalize = (value: string) => value.trim().toLowerCase();
 
+type ProgressionEvidence = { workouts?: readonly Workout[]; before: string };
+
+function checkProgression(plan: readonly Workout[], evidence: ProgressionEvidence): ProgramFinding[] {
+  const recent = new Map<string, Workout['blocks'][]>();
+  const history = (evidence.workouts ?? [])
+    .filter(workout => workout.status === 'completed' && workout.date < evidence.before)
+    .sort((a, b) => b.date.localeCompare(a.date));
+  for (const workout of history) {
+    for (const id of new Set(workout.blocks.map(block => block.exerciseId))) {
+      const previous = recent.get(id) ?? [];
+      if (previous.length < 2) recent.set(id, [...previous, workout.blocks.filter(block => block.exerciseId === id)]);
+    }
+  }
+  const visited = new Set<string>();
+  const findings: ProgramFinding[] = [];
+  for (const workout of plan) for (const block of workout.blocks) {
+    if (visited.has(block.exerciseId)) continue;
+    visited.add(block.exerciseId);
+    const sessions = recent.get(block.exerciseId) ?? [];
+    if (sessions[0]?.some(previous => previous.pain)) {
+      findings.push({ kind: 'suggestion', message: `Review ${block.name}. Pain was logged in the most recent completed session for this exercise.` });
+      continue;
+    }
+    const measured = sessions.flat().flatMap(previous => previous.loggedSets)
+      .filter(set => set.completed && typeof set.kg === 'number' && set.kg > 0 && Number.isFinite(set.kg))
+      .flatMap(set => set.kg === null ? [] : [set.kg]);
+    const heaviest = measured.reduce((max, load) => Math.max(max, load), 0);
+    if (heaviest > 0 && block.loadKg > heaviest) {
+      findings.push({ kind: 'suggestion', message: `Review ${block.name}. Its first planned load is ${block.loadKg} kg and the highest completed set across up to two recent sessions was ${heaviest} kg.` });
+    }
+  }
+  return findings;
+}
+
 export function validateTrainingPlan(workouts: readonly Workout[], context: TrainingContext,
-  exercise: (id: string) => Exercise | undefined): ProgramFinding[] {
+  exercise: (id: string) => Exercise | undefined, progression?: ProgressionEvidence): ProgramFinding[] {
   const matched = new Set<string>();
   const patterns = new Set<string>();
   let missingMetadata = false;
@@ -95,5 +136,6 @@ export function validateTrainingPlan(workouts: readonly Workout[], context: Trai
   if (missingMetadata && context.limitations.some(limit => limit.kind !== 'exercise')) {
     findings.push({ kind: 'suggestion', message: 'Some exercises lack movement tags. Review those exercises against the recorded limitations.' });
   }
+  if (progression) findings.push(...checkProgression(workouts, progression));
   return findings;
 }
