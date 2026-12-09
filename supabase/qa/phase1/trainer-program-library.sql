@@ -93,7 +93,12 @@ BEGIN
   EXCEPTION WHEN SQLSTATE '40001' THEN NULL; END;
   IF (SELECT array_agg(date ORDER BY date) FROM public.workouts WHERE client_id='client-b' AND date>=DATE '2027-01-04')
       IS DISTINCT FROM dates THEN RAISE EXCEPTION 'Workout calendar differs from preview'; END IF;
+  IF (SELECT count(*) FROM public.workouts WHERE client_id='client-b' AND date=ANY(dates)
+    AND data#>>'{programSource,revision}'='2' AND data#>>'{programSource,assignmentId}'=key::text)<>24 THEN
+    RAISE EXCEPTION 'Canonical provenance missing from assigned workouts'; END IF;
   UPDATE public.workouts SET data=jsonb_set(data,'{title}','"Client edit"') WHERE client_id='client-b' AND date=dates[1];
+  IF (SELECT data#>>'{programSource,revision}' FROM public.workouts WHERE client_id='client-b' AND date=dates[1])
+    IS DISTINCT FROM '2' THEN RAISE EXCEPTION 'Editing an assigned workout lost its provenance'; END IF;
   IF EXISTS (SELECT FROM jsonb_array_elements((SELECT p#>'{data,days}' FROM jsonb_array_elements(public.pf_list_trainer_programs()) p
     WHERE p#>>'{data,id}'='qa-library')) d WHERE d#>>'{workout,title}'='Client edit') THEN
     RAISE EXCEPTION 'Assigned workout modified its source';

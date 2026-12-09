@@ -161,6 +161,7 @@ CREATE TABLE private.trainer_program_assignments (
   request_id uuid NOT NULL,
   request jsonb NOT NULL,
   receipt jsonb NOT NULL,
+  written_in xid8 NOT NULL DEFAULT pg_current_xact_id(),
   PRIMARY KEY (actor,request_id)
 );
 REVOKE ALL ON private.trainer_program_assignments FROM PUBLIC, anon, authenticated;
@@ -174,7 +175,7 @@ BEGIN
   ELSIF NEW.data ? 'programSource' THEN
     SELECT a.receipt-'assigned'-'skipped' INTO source
       FROM private.trainer_program_assignments a
-      WHERE a.actor=auth.uid() AND a.request_id::text=NEW.data#>>'{programSource,assignmentId}'
+      WHERE a.written_in=pg_current_xact_id() AND a.actor=auth.uid() AND a.request_id::text=NEW.data#>>'{programSource,assignmentId}'
         AND a.request->>2=NEW.client_id AND NEW.id ~ ('^pa-' || a.request_id::text || '-[0-9]+$');
   END IF;
   NEW.data := NEW.data-'programSource';
@@ -279,7 +280,8 @@ BEGIN
   END IF;
   IF jsonb_array_length(changes)=0 THEN RAISE EXCEPTION 'All scheduled dates are occupied' USING ERRCODE='22023'; END IF;
   receipt := attribution || jsonb_build_object('assigned',jsonb_array_length(changes),'skipped',cardinality(actual_skip));
-  INSERT INTO private.trainer_program_assignments VALUES(v_actor,p_request_id,request,receipt);
+  INSERT INTO private.trainer_program_assignments(actor,request_id,request,receipt)
+    VALUES(v_actor,p_request_id,request,receipt);
   PERFORM * FROM public.save_coach_workout_batch(changes);
   RETURN receipt;
 END $$;
