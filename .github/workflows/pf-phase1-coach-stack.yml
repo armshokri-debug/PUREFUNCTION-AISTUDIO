@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   isolated:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/phase1-coach-acceptance'
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'feat/phase1-coach-acceptance' || github.head_ref == 'release/coach-program-library')
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:
