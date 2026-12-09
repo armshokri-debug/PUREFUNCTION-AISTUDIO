@@ -13,6 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -57,3 +58,41 @@ jobs:
           VITE_SUPABASE_ANON_KEY: anon
       - run: node e2e/cloud-flow.cjs dist-cloud
       - run: node e2e/program-template-preview.cjs dist-cloud
+
+      # Private review only; never build with live keys or deploy from this workflow.
+      - name: Assemble independent coach release handoff
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'release/coach-program-library'
+        env:
+          REVIEWED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$REVIEWED_HEAD" =~ ^[0-9a-f]{40}$ ]]
+          # The tested PR merge must have exactly the candidate's source tree.
+          test "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "$REVIEWED_HEAD^{tree}")"
+          bundle="$RUNNER_TEMP/coach-release-review"
+          mkdir -p "$bundle/sql" "$bundle/docs"
+          cp supabase/proposals/coaching_intelligence_phase1.sql "$bundle/sql/01-coaching-intelligence.sql"
+          cp supabase/proposals/phase1_coach_acceptance.sql "$bundle/sql/02-coach-acceptance.sql"
+          cp supabase/proposals/trainer_program_library.sql "$bundle/sql/03-trainer-program-library.sql"
+          cp docs/TRAINER_PROGRAM_LIBRARY.md docs/PHASE1_OWNER_HANDOFF.md "$bundle/docs/"
+          {
+            printf 'Release candidate: %s\n' "$REVIEWED_HEAD"
+            printf 'Tested tree: %s\n' "$(git rev-parse HEAD^{tree})"
+            printf 'Tested checkout: %s\n' "$(git rev-parse HEAD)"
+            printf 'Validation run: %s\n' "$GITHUB_RUN_ID"
+            printf 'Status: REVIEW ONLY / HOLD FOR PRIVATE CONTABO ACCEPTANCE\n'
+            printf 'Source: https://github.com/%s/archive/%s.tar.gz\n' "$GITHUB_REPOSITORY" "$REVIEWED_HEAD"
+            printf 'Other CI workflows must independently pass. No deployment approval is implied.\n'
+            printf 'Do not blindly apply all SQL: determine already-applied prerequisites and verify exact catalog definitions first.\n'
+            printf 'The production build must be made separately using the verified Contabo public connection configuration.\n'
+            printf 'Retain the additive database schema on operational rollback. Never uninstall populated trainer data.\n'
+          } > "$bundle/READ-ME.txt"
+          (cd "$bundle" && sha256sum READ-ME.txt sql/*.sql docs/*.md > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - name: Publish review-only coach handoff
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'release/coach-program-library'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coach-release-review
+          path: ${{ runner.temp }}/coach-release-review/
+          if-no-files-found: error
+          retention-days: 7
