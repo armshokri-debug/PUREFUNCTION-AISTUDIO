@@ -254,6 +254,15 @@ try {
     input, encoding: 'utf8', stdio: ['pipe','pipe','pipe'], timeout: 30000,
   }).trim();
   adminSql('ALTER FUNCTION public.save_coach_workout_batch(jsonb) OWNER TO supabase_admin;');
+  // The November catalog used by the baseline tests predates the PT409/set
+  // integrity changes. Only this disposable rehearsal is brought up to the
+  // observed function body before the actual release package is run.
+  const observedResults = readFileSync(new URL('../../supabase/qa/phase1/baseline_fixture.sql', import.meta.url), 'utf8')
+    .match(/^CREATE OR REPLACE FUNCTION public\.save_workout_results_secure\([\s\S]*?^\$function\$;/m)?.[0];
+  const durationPatch = readFileSync(new URL('../../supabase/proposals/phase1_coach_acceptance.sql', import.meta.url), 'utf8')
+    .match(/^DO \$duration\$[\s\S]*?^\$duration\$;/m)?.[0];
+  assert(observedResults && durationPatch, 'could not locate observed results fixture and duration-only amendment');
+  sql(observedResults + '\n' + durationPatch);
   const snapshot = () => sql(`SELECT jsonb_build_array(
     (SELECT jsonb_agg(jsonb_build_array(id,role,client_id) ORDER BY id) FROM public.profiles),
     (SELECT jsonb_agg(jsonb_build_array(id,coach_id,data) ORDER BY id) FROM public.clients),

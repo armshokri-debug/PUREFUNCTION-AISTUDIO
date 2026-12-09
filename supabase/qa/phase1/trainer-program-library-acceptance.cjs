@@ -37,7 +37,7 @@ async function main(){
     for(const path of fixture){try{await db.query(read(path))}catch(e){console.error(path,e.code,e.position,e.where);throw e}}
     const before = await legacyRows(db);
     if (tag === 'cold') {
-      const aborted = coachReleaseSql().replace(/COMMIT;\s*$/, "DO $$ BEGIN RAISE EXCEPTION 'synthetic cutover stop'; END $$; COMMIT;");
+      const aborted = coachReleaseSql().replace(/COMMIT;\s*$/, () => "DO $$ BEGIN RAISE EXCEPTION 'synthetic cutover stop'; END $$; COMMIT;");
       await assert.rejects(db.query(aborted), e => e.code === 'P0001');
       await db.query('ROLLBACK');
       assert.deepEqual(await legacyRows(db), before);
