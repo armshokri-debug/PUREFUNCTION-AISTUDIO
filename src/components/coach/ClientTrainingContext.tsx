@@ -6,7 +6,7 @@ const field = 'w-full min-w-0 min-h-[44px] rounded-xl border border-gray-200 px-
 const button = 'pf-program-secondary min-h-[44px]';
 
 export function ClientTrainingContext({ clientId, readOnly }: { clientId: string; readOnly?: boolean }) {
-  const { data, error, save } = useTrainingContext(clientId);
+  const { data, error, available, save } = useTrainingContext(clientId);
   const [draft, setDraft] = useState<TrainingContext>();
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -21,6 +21,8 @@ export function ClientTrainingContext({ clientId, readOnly }: { clientId: string
     } catch (e) { setStatus(e instanceof Error ? e.message : 'Save failed.'); }
     finally { setBusy(false); }
   };
+  // The additive proposal is optional. Without it the prior goals view stays as it was.
+  if (!available) return null;
   if (error) return <p role="alert" className="text-sm text-gray-600">{error}</p>;
   if (!value) return <p role="status">Loading goals and limitations…</p>;
   if (readOnly) return <section className="rounded-2xl border border-gray-100 bg-white p-4 space-y-2">

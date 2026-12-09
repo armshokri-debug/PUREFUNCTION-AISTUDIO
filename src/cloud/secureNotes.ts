@@ -8,6 +8,8 @@ export function useSecureNotes(client: ClientProfile, update?: (c: ClientProfile
   const [ready, setReady] = useState(!supabase);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A database without the additive proposal keeps today's read-only shared notes.
+  const [noteEntry, setNoteEntry] = useState(true);
   const load = useCallback(async () => {
     if (!supabase) return;
     const query = (columns: string) => supabase!.from('coach_notes_secure')
@@ -47,15 +49,19 @@ export function useSecureNotes(client: ClientProfile, update?: (c: ClientProfile
     finally { setBusy(false); }
   };
   const addClientNote = async (id: string, text: string) => {
-    if (!supabase || busy) return false;
+    if (!supabase || busy || !noteEntry) return false;
     setBusy(true); setError(null);
     try {
       const reply = await supabase.rpc('pf_add_client_training_note', { p_client: client.id, p_id: id, p_text: text });
-      if (reply.error) throw reply.error;
+      if (reply.error) {
+        if (reply.error.code === 'PGRST202' || reply.error.code === '42883' ||
+          /could not find the function|does not exist|schema cache|unmocked/i.test(reply.error.message ?? '')) { setNoteEntry(false); return false; }
+        throw reply.error;
+      }
       setNotes(await load() ?? []);
       return true;
     } catch { setError('Your note could not be confirmed. Retry the same note.'); return false; }
     finally { setBusy(false); }
   };
-  return { notes: supabase ? notes : client.coachNotes ?? [], ready, busy, error, save, addClientNote };
+  return { notes: supabase ? notes : client.coachNotes ?? [], ready, busy, error, noteEntry, save, addClientNote };
 }

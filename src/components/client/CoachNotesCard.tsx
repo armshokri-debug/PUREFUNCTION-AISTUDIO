@@ -9,7 +9,7 @@ import { supabase } from '../../cloud/supabase';
 /** Notes the coach chose to share, newest (pinned first). */
 export const CoachNotesCard: React.FC<{ client: ClientProfile; workspace?: boolean }> = ({ client, workspace }) => {
   const { profile } = useSession();
-  const { notes: secureNotes, error, ready, busy, addClientNote } = useSecureNotes(client);
+  const { notes: secureNotes, error, ready, busy, noteEntry, addClientNote } = useSecureNotes(client);
   const [text, setText] = useState('');
   const [noteId, setNoteId] = useState(() => newId('note'));
   const notes = secureNotes
@@ -24,7 +24,7 @@ export const CoachNotesCard: React.FC<{ client: ClientProfile; workspace?: boole
         <MessageSquareQuote className="w-4 h-4 text-[#B45309]" /> {workspace ? 'Notes' : 'From your coach'}
       </h2>
       {workspace && error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-      {workspace && supabase && profile?.role === 'client' && <form className="mt-3 space-y-2" onSubmit={async e => {
+      {workspace && supabase && profile?.role === 'client' && noteEntry && <form className="mt-3 space-y-2" onSubmit={async e => {
         e.preventDefault();
         if (text.trim() && await addClientNote(noteId,text.trim())) { setText(''); setNoteId(newId('note')); }
       }}>

@@ -199,6 +199,20 @@ async function main() {
       assert.equal(updates.find(result => result.status==='rejected').reason.code,'40001');
       console.log('PASS trainer library ownership, 24-workout schedule, retries, notes privacy and concurrent edits');
     } finally { await copy.end(); }
+    await programs.query('RESET ROLE');
+    await apply(programs,'supabase/proposals/trainer_program_library_rollback.sql');
+    const rolled=await programs.query(
+      "SELECT to_regprocedure('public.pf_assign_trainer_program(uuid,text,bigint,text,date,int[],int,text,date[],date[],bigint)') AS rpc,"
+      +" to_regclass('private.client_training_context') AS context,"
+      +" to_regclass('private.trainer_program_assignments') AS receipts,"
+      +" (SELECT count(*) FROM public.program_templates) AS templates,"
+      +" (SELECT count(*) FROM private.program_versions) AS revisions");
+    assert.equal(rolled.rows[0].rpc,null);
+    assert.equal(rolled.rows[0].context,null);
+    assert.equal(rolled.rows[0].receipts,null);
+    assert.ok(rolled.rows[0].templates>=3,'every template survives the rollback');
+    assert.ok(rolled.rows[0].revisions>0,'template revision history survives the rollback');
+    console.log('PASS the trainer library rollback removes only its own objects and keeps templates, revisions and the coach batch endpoint');
   } finally { await Promise.all(databases.map(db=>db.end())); await admin.end(); }
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

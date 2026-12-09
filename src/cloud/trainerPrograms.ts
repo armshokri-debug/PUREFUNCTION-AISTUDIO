@@ -50,7 +50,7 @@ export function useTrainingContext(clientId: string) {
   const { profile } = useSession();
   const actor = profile?.id;
   const key = 'pf.training-context.'+clientId;
-  const [result, setResult] = useState<{ key: string; data: TrainingContext; version: number; error?: string }>();
+  const [result, setResult] = useState<{ key: string; data: TrainingContext; version: number; available: boolean; error?: string }>();
   const scope = (actor ?? '') + ':' + clientId;
   useEffect(() => {
     if (!clientId) return;
@@ -58,27 +58,36 @@ export function useTrainingContext(clientId: string) {
     void (async () => {
       if (!supabase) {
         const data = JSON.parse(localStorage.getItem(key) ?? 'null') as TrainingContext | null;
-        if (active) setResult({ key: scope, data: data ?? emptyTrainingContext, version: 0 });
+        if (active) setResult({ key: scope, data: data ?? emptyTrainingContext, version: 0, available: true });
         return;
       }
-      const { data, error } = await supabase.rpc('pf_get_training_context', { p_client: clientId }, { get: true });
+      const { data, error, status } = await supabase.rpc('pf_get_training_context', { p_client: clientId }, { get: true });
       if (!active) return;
-      if (error) throw error;
-      setResult({ key: scope, data: data?.data ?? emptyTrainingContext, version: data?.version ?? 0 });
-    })().catch(() => { if (active) setResult({ key: scope, data: emptyTrainingContext, version: 0, error: 'Goals and limitations could not be loaded.' }); });
+      if (error) {
+        // A database without the additive proposal keeps the prior goals view instead of an error.
+        if (error.code === 'PGRST202' || error.code === '42883' || status === 404 ||
+          /could not find the function|does not exist|schema cache|unmocked/i.test(error.message ?? '')) {
+          setResult({ key: scope, data: emptyTrainingContext, version: 0, available: false });
+        } else {
+          setResult({ key: scope, data: emptyTrainingContext, version: 0, available: true, error: 'Goals and limitations could not be loaded.' });
+        }
+        return;
+      }
+      setResult({ key: scope, data: data?.data ?? emptyTrainingContext, version: data?.version ?? 0, available: true });
+    })().catch(() => { if (active) setResult({ key: scope, data: emptyTrainingContext, version: 0, available: true, error: 'Goals and limitations could not be loaded.' }); });
     return () => { active = false; };
   }, [clientId, key, scope]);
   const current = result?.key === scope ? result : undefined;
   const save = async (data: TrainingContext) => {
-    if (!current || current.error) throw Error('Client context is unavailable.');
+    if (!current || current.error || !current.available) throw Error('Client context is unavailable.');
     if (!supabase) {
       localStorage.setItem(key, JSON.stringify(data));
-      setResult({ key: scope, data, version: 0 });
+      setResult({ key: scope, data, version: 0, available: true });
       return;
     }
     const reply = await supabase.rpc('pf_save_training_context', { p_client: clientId, p_version: current.version, p_data: data });
     if (reply.error || !Number.isInteger(reply.data)) throw Error('Client context could not be saved. Reopen the client before retrying.');
-    setResult({ key: scope, data, version: reply.data });
+    setResult({ key: scope, data, version: reply.data, available: true });
   };
-  return { data: current?.data, version: current?.version, error: current?.error, save };
+  return { data: current?.data, version: current?.version, error: current?.error, available: current?.available !== false, save };
 }

@@ -150,7 +150,7 @@ export function TrainerProgramLibrary({ clients, client, onFlush, onAssigned, fa
 }) {
   const { rows, state, refresh } = useTrainerPrograms();
   const { profile } = useSession();
-  const { data: context, error: contextError } = useTrainingContext(client?.id ?? '');
+  const { data: context, error: contextError, available: contextAvailable } = useTrainingContext(client?.id ?? '');
   const [search, setSearch] = useState('');
   const [trainer, setTrainer] = useState('');
   const [categoryFilter, setCategory] = useState('');
@@ -194,7 +194,7 @@ export function TrainerProgramLibrary({ clients, client, onFlush, onAssigned, fa
     if (!editing || saving) return;
     setSaving(true); setError(null);
     try {
-      if (client && (!context || contextError)) throw Error('Client goals and limitations must load before saving.');
+      if (client && (!context || contextError || !contextAvailable)) throw Error('Client goals and limitations must load before saving.');
       await saveTrainerProgram(template, editing.row?.revision ?? null);
       setSelected(template.id); setEditing(undefined); setSearch(''); refresh();
     } catch (e) { setError(message(e)); }

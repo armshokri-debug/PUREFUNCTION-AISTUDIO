@@ -22,6 +22,11 @@ BEGIN
       WHERE p#>>'{data,id}'='tpl-a' AND p#>>'{data,name}'='Synthetic template') THEN
     RAISE EXCEPTION 'Legacy program missing';
   END IF;
+  IF EXISTS (SELECT FROM jsonb_array_elements(public.pf_list_trainer_programs()) p
+      WHERE NOT ((p ? 'data') AND (p ? 'number') AND (p ? 'revision') AND (p ? 'ownerId') AND (p ? 'designer') AND (p ? 'editable'))
+        OR p#>>'{data,id}' IS NULL) THEN
+    RAISE EXCEPTION 'List row contract mismatch';
+  END IF;
   SELECT jsonb_build_object('id','qa-library','name','QA eight-week program','scope','program',
     'createdAt','2026-12-09T00:00:00Z','library',jsonb_build_object('status','draft','category','Volleyball',
       'goal','Jump training','duration',jsonb_build_object('value',8,'unit','weeks'),'sessionsPerWeek',3),
@@ -60,8 +65,8 @@ BEGIN
 
   PERFORM set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
   SELECT p INTO visible FROM jsonb_array_elements(public.pf_list_trainer_programs()) p WHERE p#>>'{data,id}'='qa-library';
-  IF visible IS NULL OR visible->>'editable'<>'false' OR visible->>'designer'<>'Trainer A'
-     OR (visible->>'number')::bigint<>number THEN RAISE EXCEPTION 'Staff program attribution mismatch'; END IF;
+  IF visible IS NULL OR (visible->>'editable') IS DISTINCT FROM 'false' OR (visible->>'designer') IS DISTINCT FROM 'Trainer A'
+     OR (visible->>'number')::bigint IS DISTINCT FROM number THEN RAISE EXCEPTION 'Staff program attribution mismatch'; END IF;
   -- January 31, 2028 is Monday. Four fixed weeks end before February 28.
   PERFORM set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
   month_routine := routine || jsonb_build_object('id','qa-month','days',
