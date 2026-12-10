@@ -7,6 +7,7 @@ import { workoutResults } from './workoutResults';
 import { isVersionConflictCode } from './versionConflict';
 import { syncRetryDelay } from './syncRetry';
 import { persistNewClient, clientSaveProblem } from './clientCreation';
+import { mergeIndependentJson, saveWithIndependentRebase } from './independentRebase';
 import { readCloudRows } from './readCloudRows';
 import { monitorSessionGeneration, reportError } from '../lib/monitoring';
 
@@ -233,6 +234,11 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
       let conflict = false;
       let creatingClient = false;
       let retryDelay: number | null = null;
+      const requireActive = () => {
+        if (!mounted.current || loadedFor.current !== profile.id || monitorGeneration !== monitorSessionGeneration()) {
+          throw new Error('Save session changed');
+        }
+      };
       try {
         do {
           again.current = false;
@@ -275,33 +281,71 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
               return { row, json: stableStringify(row) };
             })
             .filter((x) => pushedClients.current.get(x.row.id) !== x.json);
+          // New clients do not depend on unrelated existing profile versions.
+          // Process creation intents first, but still stop on an unverified write.
+          changedClients.sort((a,b) => Number(pushedClients.current.has(a.row.id)) - Number(pushedClients.current.has(b.row.id)));
           for (const x of changedClients) {
+            requireActive();
             const version = clientVersions.current.get(x.row.id);
             if (!isCoach && x.row.id !== profile.clientId) throw new Error('Own profile only');
-            if (pushedClients.current.has(x.row.id)) {
+            const baseline = pushedClients.current.get(x.row.id);
+            if (baseline !== undefined) {
               if (!version) throw new Error('Missing profile version. Reload before saving.');
-              const { data, error } = await supabase!.from('clients')
-                .update(isCoach ? x.row : { data: x.row.data })
-                .eq('id', x.row.id).eq('updated_at', version).select('id,updated_at');
-              if (error) throw error;
-              if (!data?.length) throw { code: '40001', message: 'Profile changed on another device. Reload before saving.' };
-              clientVersions.current.set(x.row.id, data[0].updated_at);
+              const base = JSON.parse(baseline) as ClientRow;
+              const confirmed = await saveWithIndependentRebase(base, x.row, version, {
+                active: requireActive,
+                read: async () => {
+                  const { data, error } = await supabase!.from('clients')
+                    .select('id,email,data,updated_at').eq('id', x.row.id);
+                  if (error) throw error;
+                  if (!data || data.length !== 1) return null;
+                  const row = data[0] as ClientRow;
+                  return { row: clientRow({ ...row.data, id: row.id, email: row.email, workouts: [] }), version: row.updated_at ?? '' };
+                },
+                write: async (row, expected) => {
+                  const { data, error } = await supabase!.from('clients')
+                    .update(isCoach ? row : { data: row.data })
+                    .eq('id', row.id).eq('updated_at', expected).select('id,updated_at');
+                  if (error) throw error;
+                  return data?.length === 1 && data[0].id === row.id ? data[0].updated_at : null;
+                },
+              });
+              requireActive();
+              clientVersions.current.set(x.row.id, confirmed.version);
+              pushedClients.current.set(x.row.id, stableStringify(confirmed.row));
+              // Reconcile edits made while awaiting the server without replacing
+              // workouts, notes or a newer local profile. If newer edits overlap
+              // the remote change, retain the draft and require explicit review.
+              const latest = current.current.find(c => c.id === x.row.id);
+              if (!latest) throw { code: '40001', message: 'Client changed during save' };
+              const rebased = mergeIndependentJson(x.row, clientRow(latest), confirmed.row);
+              if (!rebased.ok) throw { code: '40001', message: 'New local edits conflict with the acknowledged profile' };
+              const next = { ...rebased.value.data, id: latest.id, email: rebased.value.email,
+                workouts: latest.workouts, weeklyWorkouts: latest.weeklyWorkouts, coachNotes: latest.coachNotes };
+              current.current = current.current.map(c => c.id === latest.id ? next : c);
+              setState(current.current);
+              continue;
             } else {
               if (!isCoach) throw new Error('Clients cannot create profiles');
               creatingClient = true;
               const version = await persistNewClient(x.row, profile.id, {
                 read: async () => {
+                  requireActive();
                   const { data, error } = await supabase!.from('clients')
                     .select('id,email,data,coach_id,updated_at').eq('id', x.row.id);
+                  requireActive();
                   if (error) throw error;
                   if (!data) throw new Error('Client acknowledgement could not be verified');
                   return data;
                 },
                 insert: async () => {
+                  requireActive();
                   const { error } = await supabase!.from('clients').insert(x.row);
+                  requireActive();
                   return { error };
                 },
               });
+              requireActive();
               clientVersions.current.set(x.row.id, version);
               creatingClient = false;
             }

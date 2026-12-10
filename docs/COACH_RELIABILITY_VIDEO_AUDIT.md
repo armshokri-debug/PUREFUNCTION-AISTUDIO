@@ -21,3 +21,11 @@ Candidate references (not accepted by visual review): PureGym Cable Face Pull ht
 Review all 10 core definitions/aliases and the scoped database exercise overrides in addition to every imported record. Record source, review date, reviewer, exact match, access/embedding, and any approved replacement. Shared-source and coach-reported cases go first. Require individual visual sign-off before claiming a comprehensive correction.
 
 Status: draft, CI and authenticated acceptance pending. Preserve the currently published release until separate approval.
+
+## Follow-up: safe profile conflict handling
+
+A native stack reproduced legacy INSERT RETURNING success and migrated INSERT RETURNING rejection with SQLSTATE 42501; the separate create/readback path passed in both. This is verified in the isolated stack, not attributed to the actual affected account without evidence.
+
+The follow-up implements a bounded three-way compare-and-swap merge for client profile updates. Independent nested JSON fields merge against a fresh scoped read, with one version-checked retry; conflicting fields, array changes, missing rows, and authorization errors fail closed. Previously acknowledged intent is not written again. Newer in-session local edits are reconciled without replacing workout history or coach notes. New-client intents are attempted before unrelated profile updates, but a remaining unresolved error still blocks the global flush; full per-record isolation and durable cross-reload recovery are not implemented. Browser storage of assessment/client data must not be introduced silently on shared devices. Existing explicit export remains available; it is not an automatic restore mechanism. Multi-workout atomic batch and result RPC paths remain unchanged to preserve their tested contracts.
+
+New unit tests cover merge semantics, bounded retries, missing rows, session changes, same-intent acknowledgement, and overlap. Native integration exercises two independent coach sessions with simultaneous disjoint and overlapping assessment changes in the migrated disposable stack. CI and production acceptance pending.
