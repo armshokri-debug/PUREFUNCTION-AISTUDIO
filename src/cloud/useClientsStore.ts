@@ -6,6 +6,7 @@ import type { Profile } from './Session';
 import { workoutResults } from './workoutResults';
 import { isVersionConflictCode } from './versionConflict';
 import { syncRetryDelay } from './syncRetry';
+import { persistNewClient, clientSaveProblem } from './clientCreation';
 import { readCloudRows } from './readCloudRows';
 import { monitorSessionGeneration, reportError } from '../lib/monitoring';
 
@@ -230,6 +231,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
       const monitorGeneration = monitorSessionGeneration();
       let failed = false;
       let conflict = false;
+      let creatingClient = false;
       let retryDelay: number | null = null;
       try {
         do {
@@ -286,10 +288,22 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
               clientVersions.current.set(x.row.id, data[0].updated_at);
             } else {
               if (!isCoach) throw new Error('Clients cannot create profiles');
-              const { data, error } = await supabase!.from('clients').insert(x.row).select('id,updated_at');
-              if (error) throw error;
-              if (!data?.length) throw new Error('Profile was not saved');
-              clientVersions.current.set(x.row.id, data[0].updated_at);
+              creatingClient = true;
+              const version = await persistNewClient(x.row, profile.id, {
+                read: async () => {
+                  const { data, error } = await supabase!.from('clients')
+                    .select('id,email,data,coach_id,updated_at').eq('id', x.row.id);
+                  if (error) throw error;
+                  if (!data) throw new Error('Client acknowledgement could not be verified');
+                  return data;
+                },
+                insert: async () => {
+                  const { error } = await supabase!.from('clients').insert(x.row);
+                  return { error };
+                },
+              });
+              clientVersions.current.set(x.row.id, version);
+              creatingClient = false;
             }
             pushedClients.current.set(x.row.id, x.json);
           }
@@ -347,7 +361,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
         conflict = (isVersionConflictCode((e as { code?: string }).code) || ['42501', '23505', '23503'].includes((e as { code?: string }).code ?? ''));
         if (!conflict) retryDelay = syncRetryDelay(e, retryAttempts.current);
         if (conflict) blocked.current = true;
-        if (conflict) setLoadError('Your changes could not be saved safely. Reload to fetch the latest data before editing again.');
+        if (conflict) setLoadError(clientSaveProblem((e as { code?: string }).code, creatingClient));
       } finally {
         flushing.current = false;
         inflightFlush.current = null;

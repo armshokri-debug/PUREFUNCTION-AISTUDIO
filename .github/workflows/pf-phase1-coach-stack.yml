@@ -4,6 +4,8 @@ on:
     paths:
       - '.github/workflows/pf-phase1-coach-stack.yml'
       - 'scripts/acceptance/phase1-*.mjs'
+      - 'src/cloud/clientCreation.ts'
+      - 'src/cloud/useClientsStore.ts'
       - 'supabase/proposals/phase1_coach_acceptance.sql'
       - 'supabase/proposals/contabo_coach_release_*.sql'
       - 'supabase/proposals/coaching_intelligence_phase1_realtime.sql'
@@ -12,7 +14,7 @@ permissions:
   contents: read
 jobs:
   isolated:
-    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'feat/phase1-coach-acceptance' || github.head_ref == 'release/coach-program-library')
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'feat/phase1-coach-acceptance' || github.head_ref == 'release/coach-program-library' || github.head_ref == 'fix/coach-reliability-video-audit')
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:

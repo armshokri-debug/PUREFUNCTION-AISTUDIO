@@ -1,7 +1,7 @@
 name: Independent coach library acceptance
 on:
   pull_request:
-    branches: [feat/phase1-coach-acceptance]
+    branches: [feat/phase1-coach-acceptance, release/coach-program-library]
   push:
     branches: [release/coach-program-library]
 permissions:
