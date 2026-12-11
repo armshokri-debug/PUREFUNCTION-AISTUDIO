@@ -201,4 +201,67 @@ describe('draft restore planning', () => {
     expect(plan.creates).toHaveLength(0);
     expect(plan.skipped).toBe(1);
   });
+
+  it('never resurrects a previously acknowledged workout that no longer exists on the server', () => {
+    const c = profile('c1');
+    const deleted = workout('w-gone', '2026-12-11');
+    const plan = planDraftRestore(
+      draft([], [workoutEntry('c1', deleted, 'wv1')]),
+      [c],
+      { clientVersions: new Map([['c1', 'v1']]), workoutVersions: new Map() }
+    );
+    // It was acknowledged before (version stored) but is absent now: it was
+    // deleted elsewhere. Neither an edit nor a re-insert may apply.
+    expect(plan.workoutEdits).toHaveLength(0);
+    expect(plan.workoutInserts).toHaveLength(0);
+    expect(plan.skipped).toBe(1);
+  });
+
+  it('rejects workout entries whose stored identity does not match the entry', () => {
+    const c = profile('c1', { workouts: [workout('w1', '2026-12-11')] });
+    const versions = new Map([['w1', 'wv1']]);
+    const context = { clientVersions: new Map([['c1', 'v1']]), workoutVersions: versions };
+    // The stored row's client_id disagrees with the draft entry's client.
+    const wrongClient = planDraftRestore(
+      draft([], [{ id: 'w1', clientId: 'c2', row: stable(workoutRow('c1', workout('w1', '2026-12-11'))), version: 'wv1' }]),
+      [c, profile('c2')],
+      context
+    );
+    expect(wrongClient.workoutEdits).toHaveLength(0);
+    expect(wrongClient.workoutInserts).toHaveLength(0);
+    expect(wrongClient.skipped).toBe(1);
+    // The stored row's id disagrees with the draft entry's id.
+    const wrongId = planDraftRestore(
+      draft([], [{ id: 'w-other', clientId: 'c1', row: stable(workoutRow('c1', workout('w1', '2026-12-11'))), version: 'wv1' }]),
+      [c],
+      context
+    );
+    expect(wrongId.workoutEdits).toHaveLength(0);
+    expect(wrongId.skipped).toBe(1);
+  });
+
+  it('rejects a version-matched edit when the server copy moved to another client or another date', () => {
+    const edited = workout('w1', '2026-12-11');
+    const versions = new Map([['w1', 'wv1']]);
+    // Ownership moved: the server copy now belongs to c2, the draft to c1.
+    const moved = profile('c2', { workouts: [workout('w1', '2026-12-11')] });
+    const ownershipPlan = planDraftRestore(
+      draft([], [workoutEntry('c1', edited, 'wv1')]),
+      [profile('c1'), moved],
+      { clientVersions: new Map([['c1', 'v1'], ['c2', 'v1']]), workoutVersions: versions }
+    );
+    expect(ownershipPlan.workoutEdits).toHaveLength(0);
+    expect(ownershipPlan.workoutInserts).toHaveLength(0);
+    expect(ownershipPlan.skipped).toBe(1);
+    // The date moved: the server copy now sits on a different day.
+    const rescheduled = profile('c1', { workouts: [workout('w1', '2026-12-12')] });
+    const datePlan = planDraftRestore(
+      draft([], [workoutEntry('c1', edited, 'wv1')]),
+      [rescheduled],
+      { clientVersions: new Map([['c1', 'v1']]), workoutVersions: versions }
+    );
+    expect(datePlan.workoutEdits).toHaveLength(0);
+    expect(datePlan.workoutInserts).toHaveLength(0);
+    expect(datePlan.skipped).toBe(1);
+  });
 });

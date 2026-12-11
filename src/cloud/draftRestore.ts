@@ -14,7 +14,11 @@
  *    as a create; the persistence engine's exact scoped readback keeps the
  *    create idempotent, so it cannot become a duplicate;
  *  - a row that was acknowledged before but is gone from the roster was deleted
- *    elsewhere: drafts never resurrect deleted records;
+ *    elsewhere: drafts never resurrect deleted records — this holds for clients
+ *    and for previously acknowledged workouts alike;
+ *  - a stored workout edit is applied only when the server copy still belongs
+ *    to the same client on the same date as the draft row: a workout moved to
+ *    another client or another date while this device was away is stale;
  *  - a stored workout insert is applied only when its parent client exists (or
  *    is being restored in the same plan) and no other workout already occupies
  *    that client and date, so a restore cannot create duplicate sessions;
@@ -81,7 +85,7 @@ function workoutRowOf(entry: { id: string; clientId: string; row: string }): Wor
     const parsed: unknown = JSON.parse(entry.row);
     if (!isRecord(parsed)) return null;
     const id = typeof parsed.id === 'string' ? parsed.id : null;
-    const clientId = typeof parsed.client_id === 'string' ? parsed.clientId : null;
+    const clientId = typeof parsed.client_id === 'string' ? parsed.client_id : null;
     const date = typeof parsed.date === 'string' ? parsed.date : null;
     const data = isWorkout(parsed.data) ? parsed.data : null;
     if (!id || !clientId || !date || !data || id !== entry.id || clientId !== entry.clientId) return null;
@@ -118,10 +122,10 @@ export function planDraftRestore(
     }
   }
   const occupiedDates = new Set<string>();
-  const presentWorkouts = new Set<string>();
+  const rosterWorkouts = new Map<string, { clientId: string; date: string }>();
   for (const c of roster) {
     for (const w of (c.workouts ?? []) as { id: string; date: string }[]) {
-      presentWorkouts.add(w.id);
+      rosterWorkouts.set(w.id, { clientId: c.id, date: w.date });
       occupiedDates.add(`${c.id}|${w.date}`);
     }
   }
@@ -132,13 +136,28 @@ export function planDraftRestore(
       plan.skipped += 1;
       continue;
     }
-    if (presentWorkouts.has(entry.id)) {
+    const server = rosterWorkouts.get(entry.id);
+    if (server) {
+      // The row exists on the server: before a version-matched edit may apply,
+      // it must still belong to the same client on the same date. A workout
+      // moved to another client or another date while this device was away is
+      // stale and is never re-applied blind.
+      if (server.clientId !== entry.clientId || server.date !== row.date) {
+        plan.skipped += 1;
+        continue;
+      }
       const serverVersion = context.workoutVersions.get(entry.id);
       if (entry.version && serverVersion && entry.version === serverVersion) {
         plan.workoutEdits.push(row);
       } else {
         plan.skipped += 1;
       }
+      continue;
+    }
+    if (entry.version) {
+      // Acknowledged before, absent now: deleted elsewhere. Drafts never
+      // resurrect deleted workouts, not even as a re-insert.
+      plan.skipped += 1;
       continue;
     }
     const slot = `${row.client_id}|${row.date}`;

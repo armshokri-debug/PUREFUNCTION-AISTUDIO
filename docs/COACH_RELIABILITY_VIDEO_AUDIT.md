@@ -136,11 +136,15 @@ account's user id (`pf.cloud.pending.v1.<user id>`, via the prepared
   server row still carries the exact version the draft was based on; a client
   the server never acknowledged is restored as a create (the engine's exact
   scoped readback keeps it idempotent, so it cannot duplicate); an
-  acknowledged-but-absent row was deleted elsewhere and is never resurrected;
-  a workout insert applies only when its parent exists (or is restored in the
-  same plan) and no other workout occupies that client and date; unreadable or
-  mismatched entries are skipped, never guessed. Deletion intents are never
-  captured — a draft only preserves unsaved content, it never removes records;
+  acknowledged-but-absent row was deleted elsewhere and is never resurrected —
+  for clients and for previously acknowledged workouts alike; a workout edit
+  applies only when the server copy still belongs to the same client on the
+  same date, so a workout moved elsewhere while this device was away is never
+  re-applied blind; a workout insert applies only when its parent exists (or is
+  restored in the same plan) and no other workout occupies that client and
+  date; unreadable or mismatched entries are skipped, never guessed. Deletion
+  intents are never captured — a draft only preserves unsaved content, it never
+  removes records;
 - restored entries re-enter the ordinary per-record persistence path
   (optimistic version checks, held-on-conflict review, atomic workout batch),
   so a server change between crash and restore fails closed into the existing
