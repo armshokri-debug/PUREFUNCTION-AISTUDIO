@@ -4,7 +4,7 @@ import {
   syncRecords,
   type RecordSyncTransport
 } from '../recordSync';
-import { clientRow, hasPendingChanges, workoutRow, type SyncMaps } from '../rows';
+import { clientRow, hasPendingChanges, workoutRow, type ClientRow, type SyncMaps } from '../rows';
 import { createClientProfile } from '../../lib/clients';
 import { blankWorkout } from '../../lib/workouts';
 import { stableStringify } from '../supabase';
@@ -138,15 +138,14 @@ describe('profile conflict isolation', () => {
     seedClient(m, a, 'v1');
     const baseline = m.pushedClients.get(a.id);
     const persisted = new Map<string, ObservedClientRow>();
-    const remote: ObservedClientRow = {
+    const remoteRow: ClientRow = {
       ...clientRow(a),
       data: { ...clientRow(a).data, inBody: { ...a.inBody, weight: 80 } },
-      coach_id: 'coach-a',
       updated_at: 'v2'
     };
     const t = transport({
       updateClient: vi.fn(async () => null),
-      readClient: vi.fn(async () => remote),
+      readClient: vi.fn(async () => remoteRow),
       readClientForCreate: async (id) => (persisted.has(id) ? [persisted.get(id)!] : []),
       insertClient: async (row) => {
         persisted.set(row.id, { ...row, coach_id: 'coach-a', updated_at: 'v1' });
