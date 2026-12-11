@@ -1007,6 +1007,8 @@ const today = iso(new Date());
   ok(await C.locator('section[aria-label="Client list"]').getByText('Alias Guard', { exact: true }).first().isVisible(), 'clients safety: restored client remains in Active after refresh');
 
   // A stale coach editor must fail closed instead of replacing newer results.
+  // The held record no longer blocks the workspace: unrelated records keep
+  // saving, and the failure shows as a review banner instead of a full block.
   await goToClientsList();
   await C.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Exercises', exact: true }).click();
@@ -1015,8 +1017,23 @@ const today = iso(new Date());
   serverWorkout.updated_at = new Date(Date.now() + 10000).toISOString(); // another device, deliberately no event
   await C.locator('input[placeholder="8-10"]').first().fill('12');
   await C.locator('input[placeholder="8-10"]').first().blur();
-  await C.getByRole('heading', { name: 'Data needs a fresh load', exact: true }).waitFor();
+  await C.getByRole('heading', { name: 'Some changes need review', exact: true }).waitFor();
   ok(serverWorkout.data.blocks[0].reps === protectedReps, 'stale editor cannot overwrite a newer workout version');
+
+  // Conflict isolation: a held record must not block an unrelated client creation.
+  await goToClientsList();
+  await C.getByRole('button', { name: 'Add client', exact: true }).first().click();
+  await C.getByPlaceholder('e.g., Jordan Taylor').fill('Isolation Guard');
+  await C.getByPlaceholder('jordan.taylor@example.com').fill('isolation.guard@example.com');
+  await C.locator('form').getByRole('button', { name: 'Add client', exact: true }).click();
+  await C.getByRole('button', { name: 'Close', exact: true }).last().click();
+  await C.waitForTimeout(1200);
+  ok(Boolean(mock.db.clients.find(c => c.email === 'isolation.guard@example.com')),
+    'conflict isolation: unrelated client creation still saves while another record is held');
+  ok(await C.getByRole('heading', { name: 'Some changes need review', exact: true }).isVisible(),
+    'conflict isolation: the held record stays visible for review after another record saved');
+  await C.getByRole('button', { name: 'Reload latest data', exact: true }).click();
+  await C.getByRole('heading', { name: 'Clients', exact: true }).waitFor();
 
   // Head coach team management: one directory, three-dot actions, preserved history.
   mock.db.teamHeadEnabled=true;
@@ -1115,6 +1132,76 @@ const today = iso(new Date());
   ok(await T.evaluate(()=>document.documentElement.scrollWidth-innerWidth)===0,'team manager fits mobile viewport');
   T.errors.forEach(e=>C.errors.push(e));
   await T.context().close();
+
+  /* ---------------- durable recovery of unsaved changes ---------------- */
+  // An edit that never reached the server (the page closed before the debounced
+  // flush) must survive as an account-scoped local draft, surface exactly once
+  // on the next load, and be applied only on an explicit restore — never
+  // automatically, never as a stale overwrite.
+  const newRecoveryPage = async () => {
+    const page = await C.context().newPage();
+    page.errors = [];
+    page.on('pageerror', (e) => page.errors.push(e.message));
+    // Start every recovery page from the default workspace view: persisted UI
+    // state (last tab, last open client, last section) must not decide where
+    // the page lands. Only UI keys are cleared — the stored account draft is
+    // never touched.
+    await page.addInitScript(() => {
+      for (const key of ['pf.coachTab', 'pf.clientOpen', 'pf.clientSection', 'pf.clientId']) {
+        try { window.localStorage.removeItem(key); } catch { /* storage optional */ }
+      }
+    });
+    return page;
+  };
+  const openRecoveryBuilder = async (page) => {
+    await page.goto(`http://localhost:${PORT}/`);
+    await page.getByRole('heading', { name: 'Clients' }).waitFor({ timeout: 15000 });
+    // A single desktop click only highlights the roster row; the documented
+    // double-click opens the client workspace at Exercises. Use it so the
+    // previously selected client can never decide where this page ends up.
+    await page.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().dblclick();
+    await page.getByRole('heading', { name: 'Workout Builder' }).waitFor({ timeout: 5000 });
+    return page.getByLabel('Sets', { exact: true }).first();
+  };
+  const RC = await newRecoveryPage();
+  const setsRC = await openRecoveryBuilder(RC);
+  // Offline makes the interrupted session deterministic: no request can save it.
+  await RC.context().setOffline(true);
+  await setsRC.fill('13');
+  await setsRC.blur();
+  await RC.close(); // unexpected browser closure with the work unsaved
+  await C.context().setOffline(false);
+  ok(mock.db.workouts.find(x => x.id === w.id)?.data.blocks[0].sets !== 13, 'closed session never wrote the offline edit');
+  const RR = await newRecoveryPage();
+  await RR.goto(`http://localhost:${PORT}/`);
+  await RR.getByText('Unsaved changes kept from your last session').waitFor({ timeout: 15000 });
+  ok(true, 'interrupted session surfaces its draft once on the next load');
+  await RR.getByRole('button', { name: 'Restore unsaved changes', exact: true }).click();
+  await RR.getByText('Unsaved changes kept from your last session').waitFor({ state: 'hidden' });
+  await RR.waitForFunction(() => !!Array.from(document.querySelectorAll('[role=status]')).find(e=>e.textContent.trim()==='Saved'), null, {timeout:15000});
+  ok(mock.db.workouts.find(x => x.id === w.id)?.data.blocks[0].sets === 13, 'explicit restore persists the recovered edit through the normal save path');
+  RC.errors.forEach(e=>C.errors.push(e));
+  await RR.close();
+  // A draft awaiting a decision must never be discarded silently, and discard
+  // must not write anything to the server.
+  const RD = await newRecoveryPage();
+  const setsRD = await openRecoveryBuilder(RD);
+  await RD.context().setOffline(true);
+  await setsRD.fill('9');
+  await setsRD.blur();
+  await RD.close();
+  await C.context().setOffline(false);
+  const RE = await newRecoveryPage();
+  await RE.goto(`http://localhost:${PORT}/`);
+  await RE.getByText('Unsaved changes kept from your last session').waitFor({ timeout: 15000 });
+  await RE.getByRole('button', { name: 'Discard', exact: true }).click();
+  await RE.getByText('Unsaved changes kept from your last session').waitFor({ state: 'hidden' });
+  await RE.waitForTimeout(1500);
+  ok(mock.db.workouts.find(x => x.id === w.id)?.data.blocks[0].sets === 13, 'discarding the draft writes nothing to the server');
+  RD.errors.forEach(e=>C.errors.push(e));
+  RR.errors.forEach(e=>C.errors.push(e));
+  RE.errors.forEach(e=>C.errors.push(e));
+  await RE.close();
 
   // layout
   for (const [n, p] of [['client', R], ['stranger', S], ['reset', F]]) {

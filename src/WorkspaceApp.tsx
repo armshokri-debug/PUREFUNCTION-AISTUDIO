@@ -106,6 +106,59 @@ export function CloudApp({ profile }: { profile: Profile }) {
   </div>;
   return (
     <ExerciseLibraryProvider>
+      {store.heldRecords.length > 0 && (
+        <div role="alert" aria-live="polite" className="max-w-5xl mx-auto px-4 pt-3">
+          <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            <h2 className="font-semibold">Some changes need review</h2>
+            <p className="mb-2">
+              These records could not be confirmed saved. Nothing was overwritten and other records keep saving.
+            </p>
+            <ul className="list-disc pl-5 space-y-1">
+              {store.heldRecords.map((record) => (
+                <li key={`${record.kind}-${record.id}`} className="flex items-start justify-between gap-3">
+                  <span>{record.message}</span>
+                  <button
+                    className="shrink-0 min-h-[32px] underline"
+                    onClick={() => store.retryHeldRecord(record.kind, record.id)}
+                  >
+                    Retry this save
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <button className="mt-2 min-h-[32px] underline" onClick={() => window.location.reload()}>
+              Reload latest data
+            </button>
+          </div>
+        </div>
+      )}
+      {store.recoverableDraft && (
+        <div role="status" aria-live="polite" className="max-w-5xl mx-auto px-4 pt-3">
+          <div className="rounded-xl border border-sky-300 bg-sky-50 p-3 text-sm text-sky-900">
+            <h2 className="font-semibold">Unsaved changes kept from your last session</h2>
+            <p className="mb-2">
+              Work that had not finished saving was kept on this device for this account. It was not applied
+              automatically; stale or conflicting entries are left out when you restore.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="min-h-[44px] px-4 rounded-xl bg-[#111827] text-white font-semibold text-xs cursor-pointer"
+                onClick={store.restoreDrafts}
+              >
+                Restore unsaved changes
+              </button>
+              <button
+                type="button"
+                className="min-h-[44px] px-4 rounded-xl border border-sky-300 bg-white text-sky-900 font-semibold text-xs cursor-pointer"
+                onClick={store.discardDrafts}
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <Workspace store={store} profile={profile} />
     </ExerciseLibraryProvider>
   );

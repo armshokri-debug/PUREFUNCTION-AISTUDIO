@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { Exercise } from '../types';
 import { EXERCISES_LIBRARY } from '../data/coreExercises';
+import { withoutFlaggedDemonstration } from '../lib/exerciseVideoReview';
 import { usePersistentState } from '../lib/storage';
 import { useSession } from '../cloud/Session';
 import { stableStringify, supabase } from '../cloud/supabase';
@@ -144,7 +145,7 @@ export const ExerciseLibraryProvider: React.FC<{ children: React.ReactNode }> = 
     const customs = Object.values(coach.edits)
       .filter((e) => !builtInIds.has(e.id))
       .sort((a, b) => b.id.localeCompare(a.id)); // newest first
-    return [...customs, ...builtIn.map((e) => coach.edits[e.id] ?? e)];
+    return [...customs, ...builtIn.map((e) => coach.edits[e.id] ?? e)].map(withoutFlaggedDemonstration);
   }, [builtInList, coach]);
 
   const byId = useMemo(() => {

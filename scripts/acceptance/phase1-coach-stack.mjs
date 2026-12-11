@@ -7,6 +7,8 @@ import { createClient } from '@supabase/supabase-js';
 import { blankWorkout, copyWeek } from '../../src/lib/workouts.ts';
 import { applyProgramTemplate } from '../../src/lib/programTemplates.ts';
 import { createClientProfile } from '../../src/lib/clients.ts';
+import { persistNewClient } from '../../src/cloud/clientCreation.ts';
+import { saveWithIndependentRebase } from '../../src/cloud/independentRebase.ts';
 import { coachReleaseSql } from '../migration/render-contabo-coach-release.mjs';
 import { readLiveChange } from '../../src/cloud/liveSync.ts';
 import { workoutResults } from '../../src/cloud/workoutResults.ts';
@@ -82,6 +84,90 @@ async function redeem(email, type, redirectTo, secret) {
   return account(email, secret);
 }
 
+// The old browser used INSERT RETURNING, whereas the earlier native acceptance
+// used INSERT without representation. Exercise both the actual old contract and
+// the new verified creation path on each schema, using only synthetic accounts.
+async function verifyClientCreation(label, actors) {
+  const entries = await Promise.all(actors.map(async (actor, i) => {
+    const user = (await ok('synthetic creation identity', actor.auth.getSession())).session.user;
+    const profile = createClientProfile({name:'Synthetic create '+label+' '+i, email:address(label+'-creation-'+i), phaseNumber:1, phaseName:'Reposition'});
+    const {workouts, weeklyWorkouts, coachNotes, ...data} = profile;
+    const row = {id:profile.id, email:profile.email, data};
+    const transport = {
+      read: async () => ok('scoped create acknowledgement', actor.from('clients').select('id,email,data,coach_id,updated_at').eq('id',row.id)),
+      insert: async () => actor.from('clients').insert(row),
+    };
+    return {actor, user, row, transport};
+  }));
+  const legacy = {...entries[0].row, id:'returning-'+label+'-'+id, email:address(label+'-returning')};
+  legacy.data = {...legacy.data,id:legacy.id,email:legacy.email};
+  const prior = await entries[0].actor.from('clients').insert(legacy).select('id,updated_at');
+  const observed = await ok('inspect old create contract', admin.from('clients').select('id').eq('id',legacy.id));
+  if (prior.error) {
+    assert.equal(observed.length,0,'failed INSERT RETURNING must not leave a row');
+    console.log('OBSERVED '+label+' old INSERT RETURNING rejected: '+prior.error.code);
+  } else {
+    assert.equal(prior.data.length,1);
+    assert.equal(observed.length,1);
+    console.log('OBSERVED '+label+' old INSERT RETURNING accepted');
+  }
+  const versions = await Promise.all(entries.flatMap(({row,user,transport}) => [
+    persistNewClient(row,user.id,transport), persistNewClient(row,user.id,transport)
+  ]));
+  assert(versions.every(Boolean),'each independent client creation receives a version');
+  for (const {actor,user,row,transport} of entries) {
+    const persisted = await transport.read();
+    assert.equal(persisted.length,1);
+    assert.equal(persisted[0].coach_id,user.id);
+    assert.deepEqual(persisted[0].data,row.data);
+    await assert.rejects(persistNewClient({...row,data:{...row.data,name:'Conflicting edit'}},user.id,transport),
+      e=>e.code==='40001');
+    assert.equal((await ok('idempotent client row count', admin.from('clients').select('id').eq('id',row.id))).length,1);
+  }
+  console.log('PASS '+label+' simultaneous coach creates, same-intent retry, ownership and conflicting payload protection');
+}
+
+async function verifyProfileRebase(label, actor, clientId, email, password) {
+  // A second independent session for the same coach models a second device.
+  const second = await account(email,password);
+  const transport = who => ({
+    active: () => {},
+    read: async () => {
+      const rows = await ok('scoped profile rebase read', who.from('clients').select('id,email,data,updated_at').eq('id',clientId));
+      if (rows.length!==1) return null;
+      const {updated_at,...row}=rows[0]; return {row,version:updated_at};
+    },
+    write: async (row,expected) => {
+      const rows = await ok('profile CAS', who.from('clients').update(row).eq('id',row.id).eq('updated_at',expected).select('id,updated_at'));
+      return rows.length===1 ? rows[0].updated_at : null;
+    }
+  });
+  const a=transport(actor), b=transport(second);
+  const before=await a.read();
+  assert(before?.version);
+  const one={...before.row,data:{...before.row.data,inBody:{...before.row.data.inBody,weight:72}}};
+  const two={...before.row,data:{...before.row.data,inBody:{...before.row.data.inBody,bmr:1111}}};
+  await Promise.all([
+    saveWithIndependentRebase(before.row,one,before.version,a),
+    saveWithIndependentRebase(before.row,two,before.version,b)
+  ]);
+  const after=await a.read();
+  assert.deepEqual(after.row.data,{...before.row.data,inBody:{...before.row.data.inBody,weight:72,bmr:1111}});
+  const conflictA={...after.row,data:{...after.row.data,inBody:{...after.row.data.inBody,weight:73}}};
+  const conflictB={...after.row,data:{...after.row.data,inBody:{...after.row.data.inBody,weight:74}}};
+  const settled=await Promise.allSettled([
+    saveWithIndependentRebase(after.row,conflictA,after.version,a),
+    saveWithIndependentRebase(after.row,conflictB,after.version,b)
+  ]);
+  assert.equal(settled.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(settled.find(x=>x.status==='rejected').reason.code,'40001');
+  const final=await a.read();
+  assert([73,74].includes(final.row.data.inBody.weight));
+  assert.equal(final.row.data.inBody.bmr,1111);
+  assert.deepEqual(final.row.data.progressHistory,before.row.data.progressHistory);
+  console.log('PASS '+label+' two independent coach sessions: non-overlapping assessment rebase and overlapping conflict protection');
+}
+
 let stage = 'freshness';
 const signals = [];
 const finish = setTimeout(() => {
@@ -121,6 +207,8 @@ try {
   assert((await make(key).auth.signInWithPassword({ email: athlete, password })).error, 'superseded password rejected');
   console.log('PASS native GoTrue invite/recovery through SMTP catcher, verified callback, scoped roles and developer invisibility');
 
+  stage = 'legacy client creation';
+  await verifyClientCreation('legacy',[coach,otherCoach]);
   stage = 'backend workout writes';
   const date = '2026-12-28', destination = '2027-01-04';
   const block = { id: 'coach-set', exerciseId: 'ex', name: 'Synthetic hold', sets: 1, reps: '45 sec each side', loadKg: 0,
@@ -316,6 +404,10 @@ try {
   assert.equal((await ok('legacy scoped message read', client.from('coach_messages').select('body').eq('id','5a1afe00-0000-4000-8000-000000000001').single())).body, 'Synthetic');
   assert.equal((await ok('legacy scoped workout read', client.from('workouts').select('data').eq('id',source.id).single())).data.title, 'Private cutover update');
   console.log('PASS exact Contabo package, legacy HTTP compatibility and real private workout/message delivery');
+  stage = 'migrated client creation';
+  await verifyClientCreation('migrated',[coach,otherCoach]);
+  stage = 'migrated profile conflict resolution';
+  await verifyProfileRebase('migrated',coach,cid,head,password);
 
 } catch (error) {
   console.error(`FAIL isolated ${stage}: ${error.message}`);
