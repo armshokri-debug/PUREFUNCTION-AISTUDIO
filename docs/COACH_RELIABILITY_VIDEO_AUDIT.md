@@ -29,3 +29,45 @@ A native stack reproduced legacy INSERT RETURNING success and migrated INSERT RE
 The follow-up implements a bounded three-way compare-and-swap merge for client profile updates. Independent nested JSON fields merge against a fresh scoped read, with one version-checked retry; conflicting fields, array changes, missing rows, and authorization errors fail closed. Previously acknowledged intent is not written again. Newer in-session local edits are reconciled without replacing workout history or coach notes. New-client intents are attempted before unrelated profile updates, but a remaining unresolved error still blocks the global flush; full per-record isolation and durable cross-reload recovery are not implemented. Browser storage of assessment/client data must not be introduced silently on shared devices. Existing explicit export remains available; it is not an automatic restore mechanism. Multi-workout atomic batch and result RPC paths remain unchanged to preserve their tested contracts.
 
 New unit tests cover merge semantics, bounded retries, missing rows, session changes, same-intent acknowledgement, and overlap. Native integration exercises two independent coach sessions with simultaneous disjoint and overlapping assessment changes in the migrated disposable stack. CI and production acceptance pending.
+
+## Follow-up 2: isolated per-record persistence engine (checkpoint)
+
+`src/cloud/recordSync.ts` replaces the single serial whole-roster flush with one
+persistence engine that is durable-injection ready and record-isolated:
+
+- every record (client create/update, workout insert/update/delete, client
+  result save) is attempted independently; a failure is recorded against that
+  record only and never blocks unrelated client creation, profile updates,
+  assessments or workout results from another trainer;
+- deterministic failures (40001/PT409, 42501, 23505, 23503) are held for
+  explicit review — never auto-retried — while transient failures keep the
+  existing bounded backoff (`syncRetry.ts` classification is reused, not
+  duplicated);
+- the only ordering constraint is the foreign key: a workout whose client
+  create failed this round is deferred to the next round instead of failed;
+- the atomic `save_coach_workout_batch` path is preserved on success, and on
+  rejection the engine falls back to per-row version-checked writes so one
+  stale or unauthorized row cannot hold unrelated workouts;
+- idempotent client creation (exact scoped readback), the bounded three-way
+  compare-and-swap rebase, the secure result RPC contract and authorization
+  checks (`Own profile only`, `Existing own workouts only`) are unchanged.
+
+Covered by `src/cloud/__tests__/recordSync.test.ts` (isolation, held vs
+retriable classification, deferral, batch fallback/acknowledgement, session
+abort, idempotent create, deletion guards, pending-change accounting) and shared
+row helpers in `src/cloud/rows.ts`.
+
+Status: engine complete and unit-verified. `src/cloud/draftRecovery.ts`
+(durable, account-scoped, size/age-bounded recovery of unsaved changes) is
+prepared but **not yet wired**: the store still flushes through the previous
+global-blocking path, so the live app behavior is unchanged by this checkpoint
+and the existing e2e expectations remain valid. Wiring the engine into
+`useClientsStore.ts` (held-record UI, restore/discard actions, draft write on
+failed flush) is the next step and is deliberately deferred to a separate
+change so this checkpoint can be reviewed and reverted on its own.
+
+Client-count investigation: verified no roster-size cap exists in application
+code — `readCloudRows` keyset-paginates the complete RLS-scoped roster without
+a limit, and no quota, plan or invite-count guard restricts adding clients.
+A server-side plan or instance-level limit remains unverifiable without
+production access and stays a hypothesis, not a finding.
