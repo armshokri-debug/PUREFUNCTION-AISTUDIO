@@ -106,6 +106,32 @@ export function CloudApp({ profile }: { profile: Profile }) {
   </div>;
   return (
     <ExerciseLibraryProvider>
+      {store.heldRecords.length > 0 && (
+        <div role="alert" aria-live="polite" className="max-w-5xl mx-auto px-4 pt-3">
+          <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            <h2 className="font-semibold">Some changes need review</h2>
+            <p className="mb-2">
+              These records could not be confirmed saved. Nothing was overwritten and other records keep saving.
+            </p>
+            <ul className="list-disc pl-5 space-y-1">
+              {store.heldRecords.map((record) => (
+                <li key={`${record.kind}-${record.id}`} className="flex items-start justify-between gap-3">
+                  <span>{record.message}</span>
+                  <button
+                    className="shrink-0 min-h-[32px] underline"
+                    onClick={() => store.retryHeldRecord(record.kind, record.id)}
+                  >
+                    Retry save
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <button className="mt-2 min-h-[32px] underline" onClick={() => window.location.reload()}>
+              Reload latest data
+            </button>
+          </div>
+        </div>
+      )}
       <Workspace store={store} profile={profile} />
     </ExerciseLibraryProvider>
   );

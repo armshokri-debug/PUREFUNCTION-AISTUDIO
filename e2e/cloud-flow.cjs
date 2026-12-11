@@ -1007,6 +1007,8 @@ const today = iso(new Date());
   ok(await C.locator('section[aria-label="Client list"]').getByText('Alias Guard', { exact: true }).first().isVisible(), 'clients safety: restored client remains in Active after refresh');
 
   // A stale coach editor must fail closed instead of replacing newer results.
+  // The held record no longer blocks the workspace: unrelated records keep
+  // saving, and the failure shows as a review banner instead of a full block.
   await goToClientsList();
   await C.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Exercises', exact: true }).click();
@@ -1015,8 +1017,23 @@ const today = iso(new Date());
   serverWorkout.updated_at = new Date(Date.now() + 10000).toISOString(); // another device, deliberately no event
   await C.locator('input[placeholder="8-10"]').first().fill('12');
   await C.locator('input[placeholder="8-10"]').first().blur();
-  await C.getByRole('heading', { name: 'Data needs a fresh load', exact: true }).waitFor();
+  await C.getByRole('heading', { name: 'Some changes need review', exact: true }).waitFor();
   ok(serverWorkout.data.blocks[0].reps === protectedReps, 'stale editor cannot overwrite a newer workout version');
+
+  // Conflict isolation: a held record must not block an unrelated client creation.
+  await goToClientsList();
+  await C.getByRole('button', { name: 'Add client', exact: true }).first().click();
+  await C.getByPlaceholder('e.g., Jordan Taylor').fill('Isolation Guard');
+  await C.getByPlaceholder('jordan.taylor@example.com').fill('isolation.guard@example.com');
+  await C.locator('form').getByRole('button', { name: 'Add client', exact: true }).click();
+  await C.getByRole('button', { name: 'Close', exact: true }).last().click();
+  await C.waitForTimeout(1200);
+  ok(Boolean(mock.db.clients.find(c => c.email === 'isolation.guard@example.com')),
+    'conflict isolation: unrelated client creation still saves while another record is held');
+  ok(await C.getByRole('heading', { name: 'Some changes need review', exact: true }).isVisible(),
+    'conflict isolation: the held record stays visible for review after another record saved');
+  await C.getByRole('button', { name: 'Reload latest data', exact: true }).click();
+  await C.getByRole('heading', { name: 'Clients', exact: true }).waitFor();
 
   // Head coach team management: one directory, three-dot actions, preserved history.
   mock.db.teamHeadEnabled=true;

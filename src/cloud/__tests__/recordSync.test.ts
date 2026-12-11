@@ -192,7 +192,7 @@ describe('profile conflict isolation', () => {
 });
 
 describe('workout batch isolation', () => {
-  it('falls back to per-row writes when the atomic batch is rejected, holding only the stale row', async () => {
+  it('holds the whole atomic batch after a deterministic rejection and never writes rows individually', async () => {
     const a = profile('A');
     const w1 = workout('w1', '2026-12-01');
     const w2 = workout('w2', '2026-12-02');
@@ -206,18 +206,53 @@ describe('workout batch isolation', () => {
     };
     const t = transport({
       saveWorkoutBatch: vi.fn(async () => { throw { code: '40001' }; }),
-      updateWorkout: vi.fn(async (row: { id: string }) => (row.id === 'w2' ? null : 'wv9'))
+      updateWorkout: vi.fn(async () => 'wv9')
     });
     const result = await syncRecords({
       getList: () => [edited], maps: m, isCoach: true,
       actor: { id: 'coach-a', clientId: null }, transport: t, requireActive: active
     });
     expect(t.saveWorkoutBatch).toHaveBeenCalledTimes(1);
-    expect(result.failures).toHaveLength(1);
-    expect(result.failures[0]).toMatchObject({ kind: 'workout', id: 'w2', code: '40001', retriable: false });
-    expect(m.workoutVersions.get('w1')).toBe('wv9');
-    expect(m.pushedWorkouts.get('w1')).toBe(stableStringify(workoutRow(a.id, edited.workouts![0])));
+    expect(result.failures).toHaveLength(2);
+    expect(result.failures.every((f) => f.kind === 'workout' && f.code === '40001' && !f.retriable)).toBe(true);
+    expect(t.updateWorkout).not.toHaveBeenCalled();
+    expect(m.pushedWorkouts.get('w1')).toBe(stableStringify(workoutRow(a.id, w1)));
     expect(m.pushedWorkouts.get('w2')).toBe(stableStringify(workoutRow(a.id, w2)));
+  });
+
+  it('retries the batch after an ambiguous acknowledgement or network failure, still without individual writes', async () => {
+    const a = profile('A');
+    const w1 = workout('w1', '2026-12-01');
+    const w2 = workout('w2', '2026-12-02');
+    const build = () => {
+      const m = maps();
+      seedClient(m, a);
+      seedWorkout(m, a, w1);
+      seedWorkout(m, a, w2);
+      const edited: ClientProfile = {
+        ...a,
+        workouts: [{ ...w1, title: 'Changed 1' }, { ...w2, title: 'Changed 2' }]
+      };
+      return { m, edited };
+    };
+    for (const batch of [
+      vi.fn(async () => { throw { status: 0, message: 'Failed to fetch' }; }),
+      vi.fn(async () => null)
+    ]) {
+      const { m, edited } = build();
+      const t = transport({
+        saveWorkoutBatch: batch as unknown as RecordSyncTransport['saveWorkoutBatch'],
+        updateWorkout: vi.fn(async () => 'wv9')
+      });
+      const result = await syncRecords({
+        getList: () => [edited], maps: m, isCoach: true,
+        actor: { id: 'coach-a', clientId: null }, transport: t, requireActive: active
+      });
+      expect(result.failures).toHaveLength(2);
+      expect(result.failures.every((f) => f.kind === 'workout' && f.retriable)).toBe(true);
+      expect(t.updateWorkout).not.toHaveBeenCalled();
+      expect(m.pushedWorkouts.get('w1')).toBe(stableStringify(workoutRow(a.id, w1)));
+    }
   });
 
   it('uses the atomic batch acknowledgement when the whole batch succeeds', async () => {

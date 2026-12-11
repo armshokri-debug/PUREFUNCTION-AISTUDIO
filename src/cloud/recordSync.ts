@@ -17,6 +17,11 @@
  *    keep the existing bounded retry backoff;
  *  - the only enforced ordering is the foreign key: a workout whose client
  *    create failed this round is deferred to the next round, not failed;
+ *  - the atomic multi-workout batch is preserved exactly: on success it is
+ *    acknowledged as one operation, and on an ambiguous acknowledgement, a
+ *    network failure or a deterministic rejection the whole batch stays pending
+ *    and is retried as a batch — individual writes are never substituted for a
+ *    half-applied batch;
  *  - new clients are attempted before unrelated profile updates (a pending
  *    create is what the coach is waiting on), and idempotent create intents are
  *    recognized by exact scoped readback rather than blindly re-inserted.
@@ -357,19 +362,32 @@ export async function syncRecords(input: RecordSyncInput): Promise<RecordSyncRes
           processedWorkouts.add(change.id);
         }
       } else {
-        // The batch is atomic on the server, but one stale or unauthorized row
-        // must not hold unrelated workouts: fall back to per-row writes so
-        // independent rows persist and only the failing row is held. A
-        // deterministic whole-batch rejection fails each row on its own merits
-        // (each row gets its own accurate failure), and a transient one retries
-        // per row with bounded backoff.
-        if (batchError !== null && isSessionChangeError(batchError)) throw batchError;
+        // The batch is atomic on the server, and an ambiguous acknowledgement
+        // or a network failure leaves it unknown which rows committed. Never
+        // fall back to individual writes here: a per-row retry could replay a
+        // half-applied batch out of order. The whole batch stays pending and is
+        // retried as a batch (the RPC acknowledges identical writes), with
+        // bounded backoff for transient failures and an explicit reload for
+        // deterministic conflicts.
+        const retriable = batchError === null || syncRetryDelay(batchError, 0) !== null;
+        const code = codeOf(batchError ?? undefined);
         for (const change of batchable) {
           processedWorkouts.add(change.id);
-          await persistOneWorkout(
-            { id: change.id, client_id: change.client_id, date: change.date, data: change.data },
-            maps, isCoach, actor, transport, failures, requireActive
-          );
+          if (retriable) {
+            // An empty/ambiguous acknowledgement is retriable by definition;
+            // a transient transport error keeps its own classification.
+            const failure = failureOf(
+              batchError ?? { message: 'Workout batch was not acknowledged' },
+              'workout', change.id, 'update', change.client_id
+            );
+            failures.push({ ...failure, retriable: true });
+          } else {
+            failures.push(heldFailure('workout', change.id, 'update', code,
+              code === '40001' || code === 'PT409'
+                ? 'A workout in this group changed on another device. Your unsaved work has not been confirmed. Reload the latest data before editing again.'
+                : messageFor('workout', code, 'update', batchError),
+              change.client_id));
+          }
         }
       }
     }

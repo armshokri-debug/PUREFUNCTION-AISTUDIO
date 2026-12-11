@@ -50,7 +50,12 @@ persistence engine that is durable-injection ready and record-isolated:
   stale or unauthorized row cannot hold unrelated workouts;
 - idempotent client creation (exact scoped readback), the bounded three-way
   compare-and-swap rebase, the secure result RPC contract and authorization
-  checks (`Own profile only`, `Existing own workouts only`) are unchanged.
+  checks (`Own profile only`, `Existing own workouts only`) are unchanged;
+- the atomic `save_coach_workout_batch` path is preserved: on success it is
+  acknowledged as one operation, and on an ambiguous acknowledgement, a network
+  failure or a deterministic rejection the whole batch stays pending and is
+  retried as a batch. Per-row writes are never substituted for a possibly
+  half-applied batch.
 
 Covered by `src/cloud/__tests__/recordSync.test.ts` (isolation, held vs
 retriable classification, deferral, batch fallback/acknowledgement, session
@@ -71,3 +76,35 @@ code — `readCloudRows` keyset-paginates the complete RLS-scoped roster without
 a limit, and no quota, plan or invite-count guard restricts adding clients.
 A server-side plan or instance-level limit remains unverifiable without
 production access and stays a hypothesis, not a finding.
+## Follow-up 3: store integration (checkpoint)
+
+`useCloudClientsStore.ts` now persists through the `recordSync` engine instead of
+its own serial whole-roster flush. The store's state model (current roster,
+acknowledged-version maps, debounce timer, bounded retry, load/refresh paths)
+is unchanged; only the write path moved.
+
+- The global `blocked` flag is gone. Save failures are recorded per record:
+  deterministic failures (40001/PT409, 42501, 23505, 23503) are held —
+  `heldRecords` + `retryHeldRecord` in the store, surfaced as a review banner in
+  `WorkspaceApp` with per-record Retry save and Reload latest data — while
+  transient failures keep the existing bounded backoff. An unrelated client
+  creation, profile update or workout result still saves while another record
+  is held.
+- A remote DELETE of a record with unsaved local edits now holds that record
+  for review instead of blocking the whole workspace; the local work is kept.
+- `heldRecords`/`retryHeldRecord` are added to `ClientsStore`; the local demo
+  store returns empty defaults. Row shapes and pending-change accounting come
+  from `src/cloud/rows.ts` (held records do not auto-retry, but any local
+  difference still blocks a server snapshot from replacing local work).
+- Atomic batches are preserved: the engine never falls back to individual
+  workout writes after an ambiguous acknowledgement or network failure; the
+  batch is retried as a batch with bounded backoff.
+- `e2e/cloud-flow.cjs`: the stale-editor scenario now expects the review banner
+  (not the full-screen block) and asserts conflict isolation — a new client
+  saves while the stale workout edit is held, the held record stays visible,
+  and server data is never overwritten.
+
+`src/cloud/draftRecovery.ts` remains prepared but unwired for the next
+checkpoint (durable, account-scoped recovery of unsaved changes across
+reloads). Client-count restrictions: verified absent in application code; a
+server-side instance limit remains a hypothesis.

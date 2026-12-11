@@ -29,7 +29,7 @@ function useLocalClientsStore(): ClientsStore {
     },
     [setClients]
   );
-  return { clients, setClients, forgetClient, loaded: true, sync: 'saved', loadError: null, flush: async () => true, refreshRoster: async () => true };
+  return { clients, setClients, forgetClient, loaded: true, sync: 'saved', loadError: null, flush: async () => true, refreshRoster: async () => true, heldRecords: [], retryHeldRecord: () => {} };
 }
 
 export default function LocalApp() {
