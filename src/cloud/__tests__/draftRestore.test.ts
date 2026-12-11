@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { planDraftRestore } from '../draftRestore';
 import { clientRow, workoutRow } from '../rows';
 import type { ClientProfile, Workout } from '../../types';
-import type { PendingDrafts } from '../draftRecovery';
+import type { PendingClientDraft, PendingDrafts, PendingWorkoutDraft } from '../draftRecovery';
 
 const profile = (id: string, over: Partial<ClientProfile> = {}): ClientProfile => ({
   id,
@@ -35,7 +35,7 @@ const profile = (id: string, over: Partial<ClientProfile> = {}): ClientProfile =
 
 const workout = (id: string, date: string, over: Partial<Workout> = {}): Workout => ({
   id, date, title: `Session ${id}`, focus: '', status: 'planned',
-  blocks: [{ id: `b-${id}`, exerciseId: 'ex-1', name: 'Squat', sets: 3, reps: '8', notes: '', loggedSets: [] }],
+  blocks: [{ id: `b-${id}`, exerciseId: 'ex-1', name: 'Squat', sets: 3, reps: '8', loadKg: 20, restSec: 90, notes: '', loggedSets: [] }],
   ...over
 });
 
@@ -43,12 +43,12 @@ const workout = (id: string, date: string, over: Partial<Workout> = {}): Workout
 // key order, only that the row parses back to the right shape.
 const stable = (value: unknown) => JSON.stringify(value);
 
-const clientEntry = (c: ClientProfile, version?: string) => ({ id: c.id, row: stable(clientRow(c)), version });
-const workoutEntry = (clientId: string, w: Workout, version?: string) =>
+const clientEntry = (c: ClientProfile, version?: string): PendingClientDraft =>
+  ({ id: c.id, row: stable(clientRow(c)), version });
+const workoutEntry = (clientId: string, w: Workout, version?: string): PendingWorkoutDraft =>
   ({ id: w.id, clientId, row: stable(workoutRow(clientId, w)), version });
 
-type DraftEntry = { id: string; row: string; version?: string };
-const draft = (clients: DraftEntry[], workouts: DraftEntry[]): PendingDrafts =>
+const draft = (clients: PendingClientDraft[], workouts: PendingWorkoutDraft[]): PendingDrafts =>
   ({ version: 1, userId: 'user-a', savedAt: Date.now(), clients, workouts });
 
 describe('draft restore planning', () => {

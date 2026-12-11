@@ -26,6 +26,7 @@
  */
 import type { PendingDrafts } from './draftRecovery';
 import { type ClientRow, type WorkoutRow } from './rows';
+import type { Workout } from '../types';
 
 export interface DraftRestoreContext {
   /** Current server versions from the fresh scoped load. */
@@ -49,6 +50,18 @@ export interface DraftRestorePlan {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
+/** Runtime narrowing for a stored workout document: the fields every later
+ * consumer reads unconditionally (and the planner's date/duplicate checks use)
+ * must really be there before the row is trusted. */
+const isWorkout = (value: unknown): value is Workout =>
+  isRecord(value) &&
+  typeof value.id === 'string' &&
+  typeof value.date === 'string' &&
+  typeof value.title === 'string' &&
+  typeof value.focus === 'string' &&
+  typeof value.status === 'string' &&
+  Array.isArray(value.blocks);
+
 function clientRowOf(entry: { id: string; row: string }): ClientRow | null {
   try {
     const parsed: unknown = JSON.parse(entry.row);
@@ -70,9 +83,9 @@ function workoutRowOf(entry: { id: string; clientId: string; row: string }): Wor
     const id = typeof parsed.id === 'string' ? parsed.id : null;
     const clientId = typeof parsed.client_id === 'string' ? parsed.clientId : null;
     const date = typeof parsed.date === 'string' ? parsed.date : null;
-    const data = isRecord(parsed.data) ? parsed.data : null;
+    const data = isWorkout(parsed.data) ? parsed.data : null;
     if (!id || !clientId || !date || !data || id !== entry.id || clientId !== entry.clientId) return null;
-    return { id, client_id: clientId, date, data: data as WorkoutRow['data'] };
+    return { id, client_id: clientId, date, data };
   } catch {
     return null;
   }
