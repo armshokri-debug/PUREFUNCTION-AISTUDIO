@@ -60,7 +60,8 @@ interface WorkoutBuilderViewProps {
   onSelectClientId: (id: string) => void;
   onUpdateClient: (updated: ClientProfile) => void;
   syncState?: SyncState;
-  onFlush?: () => Promise<boolean>;
+  /** An explicit user retry (Save now / Retry save) also re-attempts records held for review. */
+  onFlush?: (options?: { includeHeld?: boolean }) => Promise<boolean>;
 }
 
 const card = 'bg-white rounded-2xl shadow-[0_2px_14px_rgba(0,0,0,0.04)] border border-gray-100';
@@ -317,7 +318,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
         <span className="text-sm font-bold text-[#111827]">Workout results · {client.name}</span>
         {onFlush && syncState && <div role="status" aria-live="polite" className="flex items-center gap-2 text-xs">
           <span>{syncState === 'saved' ? 'All changes saved' : syncState === 'saving' ? 'Saving…' : syncState === 'offline' ? 'Offline — not saved yet' : 'Save failed — retry'}</span>
-          <button type="button" disabled={syncState === 'saving'} onClick={() => void onFlush()} className="underline font-semibold disabled:opacity-40">Save now</button>
+          <button type="button" disabled={syncState === 'saving'} onClick={() => void onFlush({ includeHeld: true })} className="underline font-semibold disabled:opacity-40">Save now</button>
         </div>}
       </div>
       <ClientTodayView key={`${client.id}:${workout.id}`} client={client} onUpdateClient={commitClient} fixedDate={selectedDate} wide />
@@ -378,7 +379,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                  syncState === 'offline' ? 'Offline — not saved yet' : 'Save failed — retry'}
               </span>
               <button type="button" disabled={syncState === 'saving'}
-                onClick={() => void onFlush()}
+                onClick={() => void onFlush({ includeHeld: true })}
                 className="text-xs font-semibold text-[#111827] underline disabled:opacity-40">
                 {syncState === 'error' || syncState === 'offline' ? 'Retry save' : 'Save now'}
               </button>

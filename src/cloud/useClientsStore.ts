@@ -43,7 +43,8 @@ export interface ClientsStore {
   loaded: boolean;
   sync: SyncState;
   loadError: string | null;
-  flush: () => Promise<boolean>;
+  /** includeHeld: an explicit user retry (Save now / Retry save) also re-attempts records held for review. */
+  flush: (options?: { includeHeld?: boolean }) => Promise<boolean>;
   refreshRoster: () => Promise<boolean>;
   /** Records held for review after a conflict; other records keep saving. */
   heldRecords: HeldRecord[];
@@ -231,7 +232,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
   }, [profile?.id, profile?.role, profile?.clientId, rosterRevision, applyRoster]);
 
   /* ---------------- writes ---------------- */
-  const flush = useCallback(async (): Promise<boolean> => {
+  const flush = useCallback(async (options?: { includeHeld?: boolean }): Promise<boolean> => {
     if (timer.current) {
       window.clearTimeout(timer.current);
       timer.current = null;
@@ -244,6 +245,13 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     if (inflightFlush.current) {
       again.current = true;
       return inflightFlush.current;
+    }
+    if (options?.includeHeld && (heldClients.current.size > 0 || heldWorkouts.current.size > 0)) {
+      // An explicit user retry re-attempts held records; the background timer
+      // and lifecycle handlers never do.
+      heldClients.current = new Set<string>();
+      heldWorkouts.current = new Set<string>();
+      setHeldRecords([]);
     }
     flushing.current = true;
     // Register the in-flight promise before work can finish. A no-op flush has

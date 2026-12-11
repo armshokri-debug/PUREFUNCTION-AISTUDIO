@@ -121,7 +121,7 @@ export function CloudApp({ profile }: { profile: Profile }) {
                     className="shrink-0 min-h-[32px] underline"
                     onClick={() => store.retryHeldRecord(record.kind, record.id)}
                   >
-                    Retry save
+                    Retry this save
                   </button>
                 </li>
               ))}

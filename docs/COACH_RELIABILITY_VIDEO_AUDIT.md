@@ -86,10 +86,13 @@ is unchanged; only the write path moved.
 - The global `blocked` flag is gone. Save failures are recorded per record:
   deterministic failures (40001/PT409, 42501, 23505, 23503) are held —
   `heldRecords` + `retryHeldRecord` in the store, surfaced as a review banner in
-  `WorkspaceApp` with per-record Retry save and Reload latest data — while
-  transient failures keep the existing bounded backoff. An unrelated client
-  creation, profile update or workout result still saves while another record
-  is held.
+  `WorkspaceApp` with per-record "Retry this save" and Reload latest data —
+  while transient failures keep the existing bounded backoff. An unrelated
+  client creation, profile update or workout result still saves while another
+  record is held. The workout builder's explicit Save now / Retry save action
+  passes `includeHeld` so a deliberate user retry re-attempts held records (a
+  held workout batch is retried as one batch); background timers and lifecycle
+  handlers never do.
 - A remote DELETE of a record with unsaved local edits now holds that record
   for review instead of blocking the whole workspace; the local work is kept.
 - `heldRecords`/`retryHeldRecord` are added to `ClientsStore`; the local demo

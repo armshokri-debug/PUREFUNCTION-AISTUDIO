@@ -939,7 +939,10 @@ async function measureOverflow(page) {
   ok(JSON.stringify(mock.db.workouts.find(w => w.id === 'wo-lc-comp-mon')) === JSON.stringify(completedBenchmarkBefore), 'failed batch kept occupied day unchanged');
   ok(!mock.db.workouts.some(w => w.client_id === 'client-syn-2' && w.date === destWed), 'failed batch created no destination rows');
   rejectWorkoutWrites = false;
-  await page.getByRole('button', { name: 'Retry save', exact: true }).click();
+  // The review banner lists each held record with its own "Retry this save"
+  // button; the single explicit retry in the workout builder is "Retry save",
+  // scoped here so the two can never be confused.
+  await page.locator('.pf-workout-save').getByRole('button', { name: 'Retry save', exact: true }).click();
 
   // 4. Wait for persistence, reload, and verify resulting workouts
   let persistedDestWed = null;
