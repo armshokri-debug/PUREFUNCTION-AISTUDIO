@@ -439,6 +439,7 @@ export function calculateEstimated1RM(loadKg: number, reps: number): number {
 
 export interface CoachNote {
   id: string;
+  revision?: number;
   author_id?: string | null;
   author_label?: string | null;
   authored_at?: string | null;

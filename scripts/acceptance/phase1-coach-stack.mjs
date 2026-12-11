@@ -409,6 +409,94 @@ try {
   stage = 'migrated profile conflict resolution';
   await verifyProfileRebase('migrated',coach,cid,head,password);
 
+  stage = 'coach collaboration on native Auth, PostgREST and private Realtime';
+  adminSql(readFileSync(new URL('../../supabase/proposals/coach_collaboration.sql', import.meta.url), 'utf8'));
+  const memberId = (await ok('assigned coach identity', otherCoach.auth.getUser())).user.id;
+  const thirdCoach = await account(third);
+  const thirdId = (await ok('unassigned coach identity', thirdCoach.auth.getUser())).user.id;
+  const listAccess = async () => {
+    for (let i=0;i<40;i++) {
+      const result = await coach.rpc('pf_list_client_coach_access', { p_client: cid });
+      if (!result.error) return result.data;
+      if (result.error.code !== 'PGRST202') throw Error(result.error.code);
+      await delay(250);
+    }
+    throw Error('Coach access RPC did not load');
+  };
+  const eligible = await listAccess();
+  assert(eligible.some(row => row.id===thirdId && row.role===null), 'verified coach can be onboarded before creating a client');
+  const grant = (actor, id, role, expected) => actor.rpc('pf_set_client_coach_access', {
+    p_client: cid, p_coach: id, p_role: role, p_expected: expected,
+  });
+  const getContext = actor => actor.rpc('pf_get_training_context', { p_client: cid });
+  const note = (actor,id,revision,text,shared=false) => actor.rpc('pf_write_coach_note', {
+    p_client: cid, p_id: id, p_expected: revision, p_text: text, p_shared: shared, p_pinned: false,
+  });
+  const scope = actor => actor.from('clients').select('id,coach_id').eq('id',cid);
+  const waitForSignal = async (key, operation) => {
+    for(let i=0;i<70 && received.get(key)!==operation;i++) await delay(100);
+    assert.equal(received.get(key), operation, key);
+  };
+  assert.equal((await grant(otherCoach,memberId,'contributing',null)).error?.code,'42501');
+  await ok('head grants contributor access', grant(coach,memberId,'contributing',null));
+  await waitForSignal('developer:coach_client_assignments','UPDATE');
+  assert.deepEqual(await ok('canonical shared profile', scope(otherCoach)),await ok('original profile',scope(coach)));
+  assert.equal((await ok('unassigned coach roster',scope(thirdCoach))).length,0);
+  assert.equal((await getContext(thirdCoach)).error?.code,'42501');
+  assert.deepEqual(await ok('editable blank context',getContext(otherCoach)),{data:null,version:0,canEdit:true});
+  const contexts = ['Balance','Sprint'].map(label => ({
+    goals:[{label,patterns:[],term:'short'},{label:'Return to training',patterns:[],term:'long'}],
+    limitations:[{kind:'equipment',value:'Barbell'}],
+  }));
+  const writes=await Promise.all([coach,otherCoach].map((actor,i)=>actor.rpc('pf_save_training_context',{
+    p_client:cid,p_version:0,p_data:contexts[i],
+  })));
+  assert.equal(writes.filter(result=>!result.error).length,1);
+  assert.equal(writes.find(result=>result.error).error.code,'40001');
+  await waitForSignal('developer:client_training_context','INSERT');
+  assert.deepEqual((await ok('re-read saved context',getContext(otherCoach))).data,contexts[writes.findIndex(result=>!result.error)]);
+
+  received.clear();
+  await ok('create coach note',note(otherCoach,'native-collab-note',0,'Private stretch note'));
+  await ok('retry same note',note(otherCoach,'native-collab-note',0,'Private stretch note'));
+  await waitForSignal('developer:coach_notes_secure','INSERT');
+  const visibleNote = actor => actor.from('coach_notes_secure').select('text,author_id,authored_at,revision')
+    .eq('id','native-collab-note');
+  const [stored] = await ok('head sees attributed note',visibleNote(coach));
+  assert(stored.authored_at && stored.author_id===memberId && stored.revision===1);
+  assert.deepEqual(await ok('client cannot see private note',visibleNote(client)),[]);
+  assert(!received.has('athlete:coach_notes_secure'));
+  const noteWrites = await Promise.all([coach,otherCoach].map((actor,i)=>note(actor,'native-collab-note',1,'Edited '+i,true)));
+  assert.equal(noteWrites.filter(result=>!result.error).length,1);
+  assert.equal(noteWrites.find(result=>result.error).error.code,'40001');
+  await waitForSignal('athlete:coach_notes_secure','UPDATE');
+  const [shared] = await ok('client sees explicitly shared note',visibleNote(client));
+  assert(shared.author_id===memberId && shared.authored_at===stored.authored_at && shared.revision===2);
+
+  await ok('grant limited access to a newly enrolled coach',grant(coach,thirdId,'delivering',null));
+  assert.equal((await ok('read-only goals for delivering coach',getContext(thirdCoach))).canEdit,false);
+  assert.equal((await note(thirdCoach,'unauthorized-note',0,'Rejected')).error?.code,'42501');
+  const sessionBefore=await read(source.id);
+  const resultOnly=workoutResults({...sessionBefore.data,status:'completed'});
+  await ok('assigned session coach can log results',thirdCoach.rpc('save_workout_results_secure',{
+    p_workout_id:source.id,p_client_id:cid,p_expected_version:sessionBefore.updated_at,p_results:resultOnly,
+  }));
+  const disallowed=await thirdCoach.from('workouts').update({ data: {...sessionBefore.data,title:'Unauthorized rewrite'} })
+    .eq('id',source.id).select('id');
+  assert(disallowed.error?.code==='42501' || Array.isArray(disallowed.data) && !disallowed.data.length);
+  assert.equal((await read(source.id)).data.title,sessionBefore.data.title);
+
+  received.clear();
+  await ok('revoke contributor',grant(coach,memberId,null,'contributing'));
+  await waitForSignal('developer:coach_client_assignments','UPDATE');
+  assert.equal((await ok('revoked roster refresh',scope(otherCoach))).length,0);
+  assert.equal((await getContext(otherCoach)).error?.code,'42501');
+  assert.deepEqual(await ok('revoked note read',visibleNote(otherCoach)),[]);
+  await ok('edit shared note after revoke',note(coach,'native-collab-note',2,'Still shared',true));
+  await waitForSignal('athlete:coach_notes_secure','UPDATE');
+  assert(!received.has('developer:coach_notes_secure'), 'revoked socket receives no subsequent profile signal');
+  console.log('PASS canonical sharing, session-only results, concurrent edits, attribution, private synchronization and live revocation');
+
 } catch (error) {
   console.error(`FAIL isolated ${stage}: ${error.message}`);
   process.exitCode = 1;

@@ -419,3 +419,26 @@ describe('pending-change accounting', () => {
       .toBe(false);
   });
 });
+describe('shared session coach persistence', () => {
+  it.each([true, false])('preserves prescriptions and uses the existing secure results RPC only for results (%s)', async (resultOnly) => {
+    const client = profile('Shared');
+    const session = workout('existing', '2026-12-01');
+    const state = maps();
+    seedClient(state, client);
+    seedWorkout(state, client, session);
+    client.workouts = [{ ...session, status: 'completed', title: resultOnly ? session.title : 'Changed prescription' }];
+    const io = transport({ updateWorkout: vi.fn(async () => null) });
+    const result = await syncRecords({
+      getList: () => [client], maps: state, isCoach: true,
+      actor: { id: 'delivery-coach', clientId: null }, transport: io, requireActive: active,
+    });
+    expect(result.failures).toHaveLength(resultOnly ? 0 : 1);
+    if (resultOnly) {
+      expect(io.saveWorkoutResults).toHaveBeenCalledWith('existing', client.id, 'wv1', expect.objectContaining({ status: 'completed' }));
+      expect(state.workoutVersions.get('existing')).toBe('wv2');
+    } else {
+      expect(io.saveWorkoutResults).not.toHaveBeenCalled();
+      expect(state.workoutVersions.get('existing')).toBe('wv1');
+    }
+  });
+});

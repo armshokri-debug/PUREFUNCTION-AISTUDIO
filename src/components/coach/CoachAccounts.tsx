@@ -3,6 +3,7 @@ import { Users, UserRoundCog, Layers, MailPlus, RefreshCw } from 'lucide-react';
 import { supabase } from '../../cloud/supabase';
 import { sendCoachInvite } from '../../cloud/email';
 import { blocksCoachInvite, canCancelInvite, coachInviteState, type CoachInviteRow } from '../../lib/coachAccess';
+import { ClientCoachAccess } from './ClientCoachAccess';
 import { ActionDropdown, type ActionDropdownItem } from './ActionDropdown';
 
 type TeamClient = { id: string; name: string };
@@ -178,9 +179,10 @@ export function CoachAccounts({ onBeforeTransfer, onTransferred, onOpenTemplates
           </form>}
           {expanded === coach.email && coach.coach_id && <div className="mt-2 pt-3 border-t space-y-3">
             <div><h3 className="text-sm font-semibold">Assigned clients</h3>
-              {coach.clients.length === 0 ? <p className="text-xs text-gray-500">No assigned clients</p> : coach.clients.map(client => <div key={client.id} className="flex items-center justify-between gap-2 py-1">
+              {coach.clients.length === 0 ? <p className="text-xs text-gray-500">No assigned clients</p> : coach.clients.map(client => <div key={client.id} className="space-y-1 border-b border-gray-100 py-2"><div className="flex items-center justify-between gap-2">
                 <span className="text-sm break-words min-w-0">{client.name}</span>
                 <button type="button" disabled={busy || targets.every(t => t.coach_id === coach.coach_id)} onClick={() => setTransfer({ id: client.id, name: client.name, owner: coach.coach_id!, destination: '' })} className="text-xs border rounded-lg px-2 min-h-[44px]">Transfer</button>
+                </div><ClientCoachAccess clientId={client.id} />
               </div>)}
             </div>
             {transfer?.owner === coach.coach_id && <div className="rounded-lg bg-gray-50 p-3 space-y-2">

@@ -31,7 +31,7 @@ export interface LiveSync {
   stop: () => void;
 }
 
-const TABLES: readonly string[] = ['clients', 'workouts', 'coach_messages', 'referrals'];
+const TABLES: readonly string[] = ['clients', 'workouts', 'coach_messages', 'referrals', 'coach_notes_secure', 'client_training_context', 'coach_client_assignments'];
 const OPERATIONS: readonly string[] = ['INSERT', 'UPDATE', 'DELETE'];
 const ALLOWED_KEYS: readonly string[] = ['client_id', 'operation', 'table'];
 const MESSAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -60,11 +60,12 @@ export function readLiveChange(payload: unknown): LiveChange | null {
 }
 
 /** Which application state one signal refreshes, and never another. */
-export type LiveRefreshTarget = 'roster' | 'messages' | 'referrals';
+export type LiveRefreshTarget = 'roster' | 'messages' | 'referrals' | 'profile';
 
 export function refreshTarget(change: LiveChange): LiveRefreshTarget {
   if (change.table === 'coach_messages') return 'messages';
   if (change.table === 'referrals') return 'referrals';
+  if (change.table === 'coach_notes_secure' || change.table === 'client_training_context') return 'profile';
   return 'roster';
 }
 

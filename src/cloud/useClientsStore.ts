@@ -65,17 +65,6 @@ export interface ClientsStore {
  * ones keep the bounded retry below.
  * ------------------------------------------------------------------------- */
 
-function workoutPrescription(row: WorkoutRow) {
-  const { status, completedAt, sessionRpe, clientFeedback, blocks, ...prescription } = row.data;
-  return stableStringify({
-    id: row.id, client_id: row.client_id, date: row.date,
-    data: {
-      ...prescription,
-      blocks: blocks.map(({ loggedSets, rpe, pain, clientNote, ...block }) => block)
-    }
-  });
-}
-
 function readRoster(
   sb: NonNullable<typeof supabase>,
   cancelled: () => boolean

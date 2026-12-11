@@ -57,7 +57,8 @@ create table public.coach_notes_secure (
   client_id text not null references public.clients(id) on delete cascade,
   date date not null,
   text text not null,
-  shared boolean not null default false
+  shared boolean not null default false,
+  pinned boolean not null default false
 );
 
 create table public.coach_messages (

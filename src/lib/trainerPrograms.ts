@@ -8,7 +8,7 @@ export type TrainerProgram = ProgramTemplate & { library?: ProgramDetails };
 export type ProgramLibraryRow = { data: TrainerProgram; number: number; revision: number; ownerId: string | null; designer: string | null; editable: boolean };
 
 export type TrainingContext = {
-  goals: { label: string; patterns: string[] }[];
+  goals: { label: string; patterns: string[]; term?: 'short' | 'long' }[];
   limitations: { kind: 'movement' | 'exercise' | 'equipment'; value: string }[];
 };
 export const emptyTrainingContext: TrainingContext = { goals: [], limitations: [] };
