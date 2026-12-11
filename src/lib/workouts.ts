@@ -59,6 +59,11 @@ export function formatDate(iso: string, opts: { weekday?: boolean } = {}): strin
   return opts.weekday ? `${DOW[d.getDay()]}, ${base}` : base;
 }
 
+/** Exact server-recorded time of day, shown beside a note's date. */
+export function formatTimeOfDay(timestamp: string): string {
+  return new Date(timestamp).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+}
+
 export function formatWeekRange(weekStart: string): string {
   const end = addDays(weekStart, 6);
   const s = parseISODate(weekStart);

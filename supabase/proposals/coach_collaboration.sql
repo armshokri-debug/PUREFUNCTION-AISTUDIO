@@ -238,5 +238,9 @@ REVOKE ALL ON FUNCTION private.pf_collaboration_assignment_signal(), private.pf_
   public.pf_write_coach_note(text,text,bigint,text,boolean,boolean) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.pf_list_client_coach_access(text), public.pf_set_client_coach_access(text,uuid,text,text),
   public.pf_write_coach_note(text,text,bigint,text,boolean,boolean) TO authenticated;
+-- Every note mutation must pass through pf_write_coach_note so the revision
+-- check cannot be bypassed. Reads stay open through RLS; the SECURITY DEFINER
+-- note RPCs keep working for coaches and clients.
+REVOKE INSERT, UPDATE, DELETE ON public.coach_notes_secure FROM authenticated, anon;
 NOTIFY pgrst, 'reload schema';
 COMMIT;

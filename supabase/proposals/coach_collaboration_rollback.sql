@@ -10,6 +10,9 @@ DROP FUNCTION public.pf_list_client_coach_access(text), public.pf_set_client_coa
 DROP FUNCTION private.pf_collaboration_assignment_signal(), private.pf_collaboration_note_revision();
 ALTER POLICY "notes scoped read" ON public.coach_notes_secure
   USING (private.can_manage_client(client_id) OR (shared AND client_id=private.my_client_id()));
+-- Restore the legacy frontend's direct note writes, which the upgrade revoked
+-- in favour of the versioned RPC.
+GRANT INSERT, UPDATE, DELETE ON public.coach_notes_secure TO authenticated, anon;
 CREATE OR REPLACE FUNCTION public.pf_get_training_context(p_client text) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
 BEGIN

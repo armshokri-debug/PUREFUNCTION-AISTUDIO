@@ -47,6 +47,10 @@ BEGIN
   IF public.pf_get_training_context('client-b')->'data' IS DISTINCT FROM context THEN RAISE EXCEPTION 'Context did not persist'; END IF;
   PERFORM public.pf_write_coach_note('client-b','collab-note',0,'Private synthetic note',false,false);
   PERFORM public.pf_write_coach_note('client-b','collab-note',0,'Private synthetic note',false,false);
+  BEGIN
+    INSERT INTO public.coach_notes_secure(id,client_id,date,text) VALUES ('direct-write','client-b',current_date,'Bypass attempt');
+    RAISE EXCEPTION 'Direct note write bypassed the versioned RPC';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
   IF NOT EXISTS (SELECT FROM public.coach_notes_secure WHERE id='collab-note' AND revision=1
       AND author_id=assigned AND author_label='Trainer A' AND authored_at IS NOT NULL)
     THEN RAISE EXCEPTION 'Note attribution or retry failed'; END IF;
