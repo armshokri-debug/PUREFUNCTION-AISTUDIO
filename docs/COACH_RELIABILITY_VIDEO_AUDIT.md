@@ -107,7 +107,54 @@ is unchanged; only the write path moved.
   saves while the stale workout edit is held, the held record stays visible,
   and server data is never overwritten.
 
-`src/cloud/draftRecovery.ts` remains prepared but unwired for the next
-checkpoint (durable, account-scoped recovery of unsaved changes across
-reloads). Client-count restrictions: verified absent in application code; a
-server-side instance limit remains a hypothesis.
+`src/cloud/draftRecovery.ts` is now wired (follow-up 4 below). Client-count
+restrictions: verified absent in application code; a server-side instance limit
+remains a hypothesis.
+
+## Follow-up 4: durable unsaved-change recovery (checkpoint)
+
+Unsaved local work no longer lives only in React memory. While a session has
+records the server has not acknowledged, the store keeps a bounded, versioned
+snapshot of exactly those records in this browser, keyed by the signed-in
+account's user id (`pf.cloud.pending.v1.<user id>`, via the prepared
+`draftRecovery.ts`):
+
+- written synchronously on every local change (so a tab closed before the
+  debounced flush keeps the work), at the end of every flush round, and on
+  hide/pagehide/offline; cleared automatically once everything in memory is
+  confirmed saved;
+- account-scoped and validated on read: version, owner id, age (14 days), size
+  (about 1.5 MB) and entry shape are checked, and unavailable storage fails
+  closed — saving continues in memory and the explicit download escape hatch
+  stays available; never a token, password or session, and nothing is stored
+  for a signed-out browser;
+- never replayed automatically. On the next load for the account the store
+  offers the draft once ("Unsaved changes kept from your last session") with
+  explicit Restore and Discard actions;
+- restore is planned by `src/cloud/draftRestore.ts` against the freshly loaded
+  RLS-scoped roster and is fail-closed: a stored edit applies only when the
+  server row still carries the exact version the draft was based on; a client
+  the server never acknowledged is restored as a create (the engine's exact
+  scoped readback keeps it idempotent, so it cannot duplicate); an
+  acknowledged-but-absent row was deleted elsewhere and is never resurrected;
+  a workout insert applies only when its parent exists (or is restored in the
+  same plan) and no other workout occupies that client and date; unreadable or
+  mismatched entries are skipped, never guessed. Deletion intents are never
+  captured — a draft only preserves unsaved content, it never removes records;
+- restored entries re-enter the ordinary per-record persistence path
+  (optimistic version checks, held-on-conflict review, atomic workout batch),
+  so a server change between crash and restore fails closed into the existing
+  review banner instead of overwriting anything;
+- while a draft is awaiting the user's decision the stored file is never
+  overwritten by new edits, so new in-session work cannot silently destroy
+  recoverable work.
+
+Regression coverage: `src/cloud/__tests__/draftRecovery.test.ts` (per-account
+isolation, round trip, invalid/stale/oversized/malformed rejection, storage
+fail-closed) and `src/cloud/__tests__/draftRestore.test.ts` (version-matched
+edits, stale skips, create restore, deleted-record skip, duplicate-date and
+missing-parent guards, unreadable entries, concurrency: another device's newer
+version is never overwritten). `e2e/cloud-flow.cjs` adds an interrupted-session
+scenario: an offline edit whose page closes before any save surfaces its draft
+on the next load, persists only through the explicit restore, and a second
+draft is discarded without any server write.

@@ -132,6 +132,33 @@ export function CloudApp({ profile }: { profile: Profile }) {
           </div>
         </div>
       )}
+      {store.recoverableDraft && (
+        <div role="status" aria-live="polite" className="max-w-5xl mx-auto px-4 pt-3">
+          <div className="rounded-xl border border-sky-300 bg-sky-50 p-3 text-sm text-sky-900">
+            <h2 className="font-semibold">Unsaved changes kept from your last session</h2>
+            <p className="mb-2">
+              Work that had not finished saving was kept on this device for this account. It was not applied
+              automatically; stale or conflicting entries are left out when you restore.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="min-h-[44px] px-4 rounded-xl bg-[#111827] text-white font-semibold text-xs cursor-pointer"
+                onClick={store.restoreDrafts}
+              >
+                Restore unsaved changes
+              </button>
+              <button
+                type="button"
+                className="min-h-[44px] px-4 rounded-xl border border-sky-300 bg-white text-sky-900 font-semibold text-xs cursor-pointer"
+                onClick={store.discardDrafts}
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <Workspace store={store} profile={profile} />
     </ExerciseLibraryProvider>
   );

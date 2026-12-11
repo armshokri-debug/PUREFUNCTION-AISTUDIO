@@ -1133,6 +1133,66 @@ const today = iso(new Date());
   T.errors.forEach(e=>C.errors.push(e));
   await T.context().close();
 
+  /* ---------------- durable recovery of unsaved changes ---------------- */
+  // An edit that never reached the server (the page closed before the debounced
+  // flush) must survive as an account-scoped local draft, surface exactly once
+  // on the next load, and be applied only on an explicit restore — never
+  // automatically, never as a stale overwrite.
+  const openRecoveryBuilder = async (page) => {
+    await page.goto(`http://localhost:${PORT}/`);
+    await page.getByRole('heading', { name: 'Clients' }).waitFor({ timeout: 15000 });
+    await page.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
+    await page.getByRole('heading', { name: 'Workout Builder' }).waitFor({ timeout: 5000 });
+    return page.getByLabel('Sets', { exact: true }).first();
+  };
+  const RC = await C.context().newPage();
+  RC.errors = [];
+  RC.on('pageerror', (e) => RC.errors.push(e.message));
+  const setsRC = await openRecoveryBuilder(RC);
+  // Offline makes the interrupted session deterministic: no request can save it.
+  await RC.context().setOffline(true);
+  await setsRC.fill('13');
+  await setsRC.blur();
+  await RC.close(); // unexpected browser closure with the work unsaved
+  await C.context().setOffline(false);
+  ok(mock.db.workouts.find(x => x.id === w.id)?.data.blocks[0].sets !== 13, 'closed session never wrote the offline edit');
+  const RR = await C.context().newPage();
+  RR.errors = [];
+  RR.on('pageerror', (e) => RR.errors.push(e.message));
+  await RR.goto(`http://localhost:${PORT}/`);
+  await RR.getByText('Unsaved changes kept from your last session').waitFor({ timeout: 15000 });
+  ok(true, 'interrupted session surfaces its draft once on the next load');
+  await RR.getByRole('button', { name: 'Restore unsaved changes', exact: true }).click();
+  await RR.getByText('Unsaved changes kept from your last session').waitFor({ state: 'hidden' });
+  await RR.waitForFunction(() => !!Array.from(document.querySelectorAll('[role=status]')).find(e=>e.textContent.trim()==='Saved'), null, {timeout:15000});
+  ok(mock.db.workouts.find(x => x.id === w.id)?.data.blocks[0].sets === 13, 'explicit restore persists the recovered edit through the normal save path');
+  RC.errors.forEach(e=>C.errors.push(e));
+  await RR.close();
+  // A draft awaiting a decision must never be discarded silently, and discard
+  // must not write anything to the server.
+  const RD = await C.context().newPage();
+  RD.errors = [];
+  RD.on('pageerror', (e) => RD.errors.push(e.message));
+  const setsRD = await openRecoveryBuilder(RD);
+  await RD.context().setOffline(true);
+  await setsRD.fill('9');
+  await setsRD.blur();
+  await RD.close();
+  await C.context().setOffline(false);
+  const RE = await C.context().newPage();
+  RE.errors = [];
+  RE.on('pageerror', (e) => RE.errors.push(e.message));
+  await RE.goto(`http://localhost:${PORT}/`);
+  await RE.getByText('Unsaved changes kept from your last session').waitFor({ timeout: 15000 });
+  await RE.getByRole('button', { name: 'Discard', exact: true }).click();
+  await RE.getByText('Unsaved changes kept from your last session').waitFor({ state: 'hidden' });
+  await RE.waitForTimeout(1500);
+  ok(mock.db.workouts.find(x => x.id === w.id)?.data.blocks[0].sets === 13, 'discarding the draft writes nothing to the server');
+  RD.errors.forEach(e=>C.errors.push(e));
+  RR.errors.forEach(e=>C.errors.push(e));
+  RE.errors.forEach(e=>C.errors.push(e));
+  await RE.close();
+
   // layout
   for (const [n, p] of [['client', R], ['stranger', S], ['reset', F]]) {
     ok((await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)) === 0, `${n}: no horizontal overflow on phone`);
