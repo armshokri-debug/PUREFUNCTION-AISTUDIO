@@ -1138,16 +1138,32 @@ const today = iso(new Date());
   // flush) must survive as an account-scoped local draft, surface exactly once
   // on the next load, and be applied only on an explicit restore — never
   // automatically, never as a stale overwrite.
+  const newRecoveryPage = async () => {
+    const page = await C.context().newPage();
+    page.errors = [];
+    page.on('pageerror', (e) => page.errors.push(e.message));
+    // Start every recovery page from the default workspace view: persisted UI
+    // state (last tab, last open client, last section) must not decide where
+    // the page lands. Only UI keys are cleared — the stored account draft is
+    // never touched.
+    await page.addInitScript(() => {
+      for (const key of ['pf.coachTab', 'pf.clientOpen', 'pf.clientSection', 'pf.clientId']) {
+        try { window.localStorage.removeItem(key); } catch { /* storage optional */ }
+      }
+    });
+    return page;
+  };
   const openRecoveryBuilder = async (page) => {
     await page.goto(`http://localhost:${PORT}/`);
     await page.getByRole('heading', { name: 'Clients' }).waitFor({ timeout: 15000 });
-    await page.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
+    // A single desktop click only highlights the roster row; the documented
+    // double-click opens the client workspace at Exercises. Use it so the
+    // previously selected client can never decide where this page ends up.
+    await page.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().dblclick();
     await page.getByRole('heading', { name: 'Workout Builder' }).waitFor({ timeout: 5000 });
     return page.getByLabel('Sets', { exact: true }).first();
   };
-  const RC = await C.context().newPage();
-  RC.errors = [];
-  RC.on('pageerror', (e) => RC.errors.push(e.message));
+  const RC = await newRecoveryPage();
   const setsRC = await openRecoveryBuilder(RC);
   // Offline makes the interrupted session deterministic: no request can save it.
   await RC.context().setOffline(true);
@@ -1156,9 +1172,7 @@ const today = iso(new Date());
   await RC.close(); // unexpected browser closure with the work unsaved
   await C.context().setOffline(false);
   ok(mock.db.workouts.find(x => x.id === w.id)?.data.blocks[0].sets !== 13, 'closed session never wrote the offline edit');
-  const RR = await C.context().newPage();
-  RR.errors = [];
-  RR.on('pageerror', (e) => RR.errors.push(e.message));
+  const RR = await newRecoveryPage();
   await RR.goto(`http://localhost:${PORT}/`);
   await RR.getByText('Unsaved changes kept from your last session').waitFor({ timeout: 15000 });
   ok(true, 'interrupted session surfaces its draft once on the next load');
@@ -1170,18 +1184,14 @@ const today = iso(new Date());
   await RR.close();
   // A draft awaiting a decision must never be discarded silently, and discard
   // must not write anything to the server.
-  const RD = await C.context().newPage();
-  RD.errors = [];
-  RD.on('pageerror', (e) => RD.errors.push(e.message));
+  const RD = await newRecoveryPage();
   const setsRD = await openRecoveryBuilder(RD);
   await RD.context().setOffline(true);
   await setsRD.fill('9');
   await setsRD.blur();
   await RD.close();
   await C.context().setOffline(false);
-  const RE = await C.context().newPage();
-  RE.errors = [];
-  RE.on('pageerror', (e) => RE.errors.push(e.message));
+  const RE = await newRecoveryPage();
   await RE.goto(`http://localhost:${PORT}/`);
   await RE.getByText('Unsaved changes kept from your last session').waitFor({ timeout: 15000 });
   await RE.getByRole('button', { name: 'Discard', exact: true }).click();
