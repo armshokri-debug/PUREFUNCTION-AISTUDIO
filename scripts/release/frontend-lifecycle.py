@@ -276,7 +276,25 @@ http {{
 
     def children(self):
         need(self.proc is not None, "NGINX_NOT_STARTED")
-        return set(Path(f"/proc/{self.proc.pid}/task/{self.proc.pid}/children").read_text().split())
+        # Match the protected V5 worker inventory. Some supported kernels
+        # omit /proc/<pid>/task/<tid>/children (CONFIG_PROC_CHILDREN).
+        rows = subprocess.check_output(["/usr/bin/ps", "-eo", "pid=,ppid="], timeout=3).splitlines()
+        workers = set()
+        for row in rows:
+            child, parent = map(int, row.split())
+            if parent != self.proc.pid:
+                continue
+            proc = Path("/proc") / str(child)
+            try:
+                fields = (proc / "stat").read_text().rsplit(") ", 1)[1].split()
+                title = (proc / "cmdline").read_bytes().split(b"\0", 1)[0].strip()
+            except FileNotFoundError:
+                continue  # The retiring process exited between reads.
+            if int(fields[1]) == parent and title in (
+                b"nginx: worker process", b"nginx: worker process is shutting down"
+            ):
+                workers.add((child, int(fields[19])))
+        return workers
 
     def get(self, route):
         conn = http.client.HTTPSConnection("127.0.0.1", self.port, timeout=3, context=self.context)
