@@ -48,6 +48,9 @@ jobs:
           test "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "$REVIEWED_HEAD^{tree}")"
           node scripts/release/frontend-plan.mjs "$REVIEWED_HEAD" dist > "$RUNNER_TEMP/frontend-plan.json"
           node scripts/release/frontend-plan.mjs "$REVIEWED_HEAD" dist | cmp "$RUNNER_TEMP/frontend-plan.json" -
+          node scripts/release/frontend-stage.mjs --self-test
+          digest="$(sha256sum "$RUNNER_TEMP/frontend-plan.json" | cut -d' ' -f1)"
+          node scripts/release/frontend-stage.mjs "$RUNNER_TEMP/frontend-plan.json" "$REVIEWED_HEAD" "$digest" dist "$RUNNER_TEMP"
       - name: Publish review-only frontend inventory
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/production-consolidation'
         uses: actions/upload-artifact@v4

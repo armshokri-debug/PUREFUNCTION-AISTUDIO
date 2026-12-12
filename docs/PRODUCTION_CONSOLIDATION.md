@@ -45,3 +45,7 @@ Reviewed the SFP catalog, including project persistence, authorization, backup p
 ## Acceptance and milestone
 
 CI runs baseline application regression, PostgreSQL 17 proposal acceptance and native isolated Supabase checks. Review the exact draft head and its Actions results. Complete a candidate-specific Contabo rehearsal, verify browser behavior with synthetic coach and client accounts, and obtain owner approval before any production change.
+
+### Offline artifact staging gate
+
+`scripts/release/frontend-stage.mjs` validates the exact expected plan digest, candidate, baseline, empty migration list and retained database rollback contract. It copies only inventoried and hash-checked regular files into a unique private scratch directory, rechecks the staged tree, and removes only its own scratch on failure. The CI consolidation job runs the self-test and exercises staging against its actual review build. This is not a production build, release authorization, live cutover or Contabo rehearsal. The plan digest must come from independently reviewed evidence; computing it from an untrusted plan does not establish provenance. Real production build configuration, trusted-host operator, fresh rehearsal and explicit approval remain required. Do not execute archived V5 SQL.
