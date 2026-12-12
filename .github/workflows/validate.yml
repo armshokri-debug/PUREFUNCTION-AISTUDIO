@@ -50,6 +50,7 @@ jobs:
           node scripts/release/frontend-plan.mjs "$REVIEWED_HEAD" dist | cmp "$RUNNER_TEMP/frontend-plan.json" -
           node scripts/release/frontend-stage.mjs --self-test
           python3 scripts/release/contabo-baseline.py --self-test --reference scripts/release/verified/contabo-collaboration-v5.sh
+          python3 scripts/release/contabo-prepare.py --self-test
           digest="$(sha256sum "$RUNNER_TEMP/frontend-plan.json" | cut -d' ' -f1)"
           node scripts/release/frontend-stage.mjs "$RUNNER_TEMP/frontend-plan.json" "$REVIEWED_HEAD" "$digest" dist "$RUNNER_TEMP"
       - name: Publish review-only frontend inventory

@@ -5,6 +5,7 @@ The historical V5 reference is verified byte-for-byte before loading its worker.
 The host-specific mode deliberately exposes only fixed labels and digest evidence.
 """
 import argparse
+from contextlib import contextmanager
 import datetime as dt
 import fcntl
 import hashlib
@@ -88,7 +89,8 @@ def existing_lock(path):
         raise
 
 
-def evidence(reference):
+@contextmanager
+def locked_evidence(reference):
     # Verified historical source is loaded without its CLI entry point. Only
     # explicitly enumerated inspection routines below are used.
     worker = types.ModuleType("pf_verified_reference")
@@ -122,7 +124,7 @@ def evidence(reference):
         # db_mode is BEGIN READ ONLY, catalog predicates and ROLLBACK only.
         # The historical migration and rollback routines are never called.
         need(worker.db_mode(psql) == "applied", "DATABASE_CONTRACT")
-        _, fresh_backup = worker.backup_pick(helper)
+        backup_name, fresh_backup = worker.backup_pick(helper)
         need(digest(fresh_backup), "BACKUP_DIGEST")
         need([worker.sha_file(p) for p in paths] == hashes
              and helper.CFG.read_bytes() == config, "EVIDENCE_DRIFT")
@@ -139,10 +141,19 @@ def evidence(reference):
             "database": "retain",
             "migrations": [],
         }
-        print("RESULT: " + json.dumps(result, sort_keys=True), flush=True)
-        return baseline
+        yield worker, helper, baseline, result, backup_name
+        need([worker.sha_file(p) for p in paths] == hashes
+             and helper.CFG.read_bytes() == config, "EVIDENCE_DRIFT_AFTER_INSPECTION")
+        worker.tree(worker.NEW, expected, True)
     finally:
         os.close(fd)
+
+
+def evidence(reference):
+    with locked_evidence(reference) as (_, _, baseline, result, _):
+        pass
+    print("RESULT: " + json.dumps(result, sort_keys=True), flush=True)
+    return baseline
 
 
 def self_test(reference):
