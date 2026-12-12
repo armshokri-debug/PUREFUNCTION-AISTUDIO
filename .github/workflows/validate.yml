@@ -77,6 +77,58 @@ jobs:
           VITE_SUPABASE_ANON_KEY: anon
       - run: node e2e/cloud-flow.cjs dist-cloud
       - run: node e2e/program-template-preview.cjs dist-cloud
+      - name: Verify review-only cloud transition against pinned baseline
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/production-consolidation'
+        env:
+          REVIEWED_HEAD: ${{ github.event.pull_request.head.sha }}
+          VITE_SUPABASE_URL: https://mock.supabase.co
+          VITE_SUPABASE_ANON_KEY: anon
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "$REVIEWED_HEAD^{tree}")"
+          baseline=16ebf116a37290a68889267c1a88f8b75de00cb6
+          git diff --exit-code "$baseline" "$REVIEWED_HEAD" -- package.json package-lock.json
+          work="$RUNNER_TEMP/pf-transition-baseline"
+          git worktree add --detach "$work" "$baseline"
+          trap 'git worktree remove --force "$work"' EXIT
+          ln -s "$PWD/node_modules" "$work/node_modules"
+          (cd "$work" && npm run build -- --outDir dist-transition --base=/)
+          # The current plan tool checks the reviewed candidate commit. Build
+          # the baseline inventory from its separately pinned source tree.
+          node --input-type=module - "$work/dist-transition" > "$RUNNER_TEMP/baseline-review.json" <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { readFileSync, readdirSync } from 'node:fs';
+          import { join } from 'node:path';
+          const root = process.argv[2], files = {};
+          function walk(dir, prefix = '') {
+            for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a,b) => a.name.localeCompare(b.name, 'en'))) {
+              const name = prefix + entry.name;
+              if (name === 'backup-tool' && entry.isDirectory()) continue;
+              if (entry.isDirectory()) walk(join(dir, entry.name), name + '/');
+              else if (entry.isFile()) files[name] = createHash('sha256').update(readFileSync(join(dir, entry.name))).digest('hex');
+              else throw Error('Unsupported review artifact');
+            }
+          }
+          walk(root);
+          console.log(JSON.stringify(files));
+          NODE
+          # Backup-tool belongs to a separately maintained webroot.
+          rm -rf "$work/dist-transition/backup-tool"
+          node scripts/release/frontend-plan.mjs "$REVIEWED_HEAD" dist-cloud > "$RUNNER_TEMP/frontend-cloud-review.json"
+          plan_digest="$(sha256sum "$RUNNER_TEMP/frontend-cloud-review.json" | cut -d' ' -f1)"
+          baseline_digest="$(sha256sum "$RUNNER_TEMP/baseline-review.json" | cut -d' ' -f1)"
+          node scripts/release/frontend-stage.mjs --transition "$RUNNER_TEMP/frontend-cloud-review.json" "$REVIEWED_HEAD" "$plan_digest" dist-cloud "$RUNNER_TEMP/baseline-review.json" "$baseline_digest" "$work/dist-transition" "$RUNNER_TEMP"
+      - name: Publish cloud transition review inventories
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/production-consolidation'
+        uses: actions/upload-artifact@v4
+        with:
+          name: consolidation-cloud-transition-review
+          path: |
+            ${{ runner.temp }}/frontend-cloud-review.json
+            ${{ runner.temp }}/baseline-review.json
+            ${{ runner.temp }}/pf-transition-review-*/TRANSITION.json
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Verify legacy Programs frontend with secure sync retained
         if: github.event_name == 'pull_request' && github.head_ref == 'release/coach-program-library'

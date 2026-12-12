@@ -1,6 +1,6 @@
 // Offline, review-only frontend artifact verification. Never connects to Contabo or SQL.
 import { createHash } from 'node:crypto';
-import { constants, lstatSync, openSync, fstatSync, closeSync, readFileSync, readdirSync, mkdirSync, mkdtempSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
+import { constants, lstatSync, openSync, fstatSync, closeSync, readFileSync, readdirSync, mkdirSync, mkdtempSync, writeFileSync, rmSync, realpathSync, renameSync } from 'node:fs';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -85,7 +85,7 @@ function scan(root, plan, onFile, allowExcluded) {
   requireThat(expected.size === 0, 'MISSING_ARTIFACT');
 }
 // The unique scratch directory is never a live document root. Failure removes only our own scratch.
-export function stage(plan, source, parent) {
+export function stage(plan, source, parent, allowExcluded = true) {
   source = directory(source);
   parent = directory(parent);
   const output = mkdtempSync(join(parent, 'pf-frontend-review-'));
@@ -94,8 +94,73 @@ export function stage(plan, source, parent) {
       const target = join(output, name);
       mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
       writeFileSync(target, data, { flag: 'wx', mode: 0o600 });
-    }, true);
+    }, allowExcluded);
     scan(output, plan, () => {}, false);
+    return output;
+  } catch (error) {
+    rmSync(output, { recursive: true, force: true });
+    throw error;
+  }
+}
+// The baseline manifest must be derived separately from protected Contabo
+// activation evidence. A caller-supplied digest is not itself provenance.
+export function loadBaselineManifest(path, expectedDigest) {
+  requireThat(isSha(expectedDigest), 'BASELINE_DIGEST_REQUIRED');
+  const bytes = regular(resolve(path), 2_000_000);
+  requireThat(digest(bytes) === expectedDigest, 'BASELINE_MANIFEST_HASH_MISMATCH');
+  const files = JSON.parse(bytes.toString('utf8'));
+  requireThat(files && typeof files === 'object' && !Array.isArray(files) &&
+    Object.keys(files).length <= 4096 && required.every(name => Object.hasOwn(files, name)) &&
+    Object.entries(files).every(([name, hash]) => safeName(name) && isSha(hash)), 'BASELINE_INVENTORY');
+  return files;
+}
+function sortedFiles(files) {
+  return Object.fromEntries(Object.entries(files).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+}
+function retainedAssets(primary, other) {
+  const combined = { ...primary };
+  for (const [name, hash] of Object.entries(other)) {
+    if (!name.startsWith('assets/')) continue;
+    requireThat(!Object.hasOwn(combined, name) || combined[name] === hash, 'SHARED_ASSET_COLLISION');
+    combined[name] = hash;
+  }
+  requireThat(Object.keys(combined).length <= 8192, 'TRANSITION_FILE_LIMIT');
+  return sortedFiles(combined);
+}
+function addRetainedAssets(target, other, primary, combined) {
+  for (const [name, hash] of Object.entries(combined)) {
+    if (Object.hasOwn(primary, name)) continue;
+    const bytes = regular(join(other, name), 100 * 1024 * 1024);
+    requireThat(digest(bytes) === hash, 'RETAINED_ASSET_HASH');
+    const destination = join(target, name);
+    mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
+    writeFileSync(destination, bytes, { flag: 'wx', mode: 0o600 });
+  }
+  scan(target, { artifact: { files: combined } }, () => {}, false);
+}
+// Both roots are scratch copies. Neither the live baseline nor the original
+// candidate is edited. Old entrypoints remain paired with their own assets on
+// rollback; already-open candidate tabs can still fetch their hashed assets.
+export function stageTransition(plan, baselineFiles, source, baselineSource, parent, evidence) {
+  requireThat(isSha(evidence.planDigest) && isSha(evidence.baselineDigest), 'TRANSITION_EVIDENCE_REQUIRED');
+  const candidateFiles = plan.artifact.files;
+  const forward = retainedAssets(candidateFiles, baselineFiles);
+  const reverse = retainedAssets(baselineFiles, candidateFiles);
+  const output = mkdtempSync(join(directory(parent), 'pf-transition-review-'));
+  try {
+    const next = join(output, 'candidate');
+    const previous = join(output, 'rollback');
+    renameSync(stage(plan, source, output), next);
+    renameSync(stage({ artifact: { files: baselineFiles } }, baselineSource, output, false), previous);
+    addRetainedAssets(next, previous, candidateFiles, forward);
+    addRetainedAssets(previous, next, baselineFiles, reverse);
+    const receipt = {
+      version: 1, status: 'REVIEW_ONLY_NOT_ACTIVATED', baseline: plan.baseline, candidate: plan.candidate,
+      planSha256: evidence.planDigest, baselineManifestSha256: evidence.baselineDigest,
+      database: { mode: 'retain', migrations: [] },
+      roots: { candidate: forward, rollback: reverse }
+    };
+    writeFileSync(join(output, 'TRANSITION.json'), JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     return output;
   } catch (error) {
     rmSync(output, { recursive: true, force: true });
@@ -132,10 +197,54 @@ function selfTest() {
     rmSync(join(src, 'sw.js'));
     assert.throws(() => stage(verified, src, root), /MISSING_ARTIFACT/);
     console.log('PASS: artifact identity, no-SQL contract, traversal, tamper, extra/missing files and cleanup');
+    writeFileSync(join(src, 'sw.js'), 'sw.js');
+    const prior = join(root, 'prior'); mkdirSync(prior);
+    const oldFiles = Object.fromEntries(required.map(name => {
+      const value = 'old-' + name; writeFileSync(join(prior, name), value); return [name, digest(value)];
+    }));
+    mkdirSync(join(prior, 'assets')); mkdirSync(join(src, 'assets'));
+    writeFileSync(join(prior, 'assets/old-asset.js'), 'old');
+    writeFileSync(join(src, 'assets/new-asset.js'), 'new');
+    oldFiles['assets/old-asset.js'] = digest('old');
+    const nextPlan = { ...plan, artifact: { algorithm: 'sha256', files: { ...files, 'assets/new-asset.js': digest('new') } } };
+    const next = read(nextPlan);
+    const baselinePath = join(root, 'baseline.json');
+    const baselineBytes = JSON.stringify(oldFiles);
+    writeFileSync(baselinePath, baselineBytes);
+    const evidence = { planDigest: digest(readFileSync(planPath)), baselineDigest: digest(baselineBytes) };
+    const old = loadBaselineManifest(baselinePath, evidence.baselineDigest);
+    assert.throws(() => loadBaselineManifest(baselinePath, 'c'.repeat(64)), /BASELINE_MANIFEST_HASH_MISMATCH/);
+    const transition = stageTransition(next, old, src, prior, root, evidence);
+    const receipt = JSON.parse(readFileSync(join(transition, 'TRANSITION.json')));
+    assert.equal(receipt.status, 'REVIEW_ONLY_NOT_ACTIVATED');
+    assert.deepEqual(receipt.database, { mode: 'retain', migrations: [] });
+    assert.equal(readFileSync(join(transition, 'candidate/index.html'), 'utf8'), 'index.html');
+    assert.equal(readFileSync(join(transition, 'rollback/index.html'), 'utf8'), 'old-index.html');
+    for (const tree of ['candidate', 'rollback']) {
+      assert.equal(readFileSync(join(transition, tree, 'assets/old-asset.js'), 'utf8'), 'old');
+      assert.equal(readFileSync(join(transition, tree, 'assets/new-asset.js'), 'utf8'), 'new');
+    }
+    assert.deepEqual(readdirSync(join(prior, 'assets')), ['old-asset.js']);
+    assert.deepEqual(readdirSync(join(src, 'assets')), ['new-asset.js']);
+    const beforeCollision = readdirSync(root).sort();
+    assert.throws(() => stageTransition(next, { ...old, 'assets/new-asset.js': digest('different') }, src, prior, root, evidence), /SHARED_ASSET_COLLISION/);
+    assert.deepEqual(readdirSync(root).sort(), beforeCollision);
+    writeFileSync(join(prior, 'index.html'), 'tampered');
+    assert.throws(() => stageTransition(next, old, src, prior, root, evidence), /ARTIFACT_HASH_OR_SIZE/);
+    assert.deepEqual(readdirSync(root).sort(), beforeCollision);
+    console.log('PASS: baseline identity, bidirectional retained assets, immutable source trees, collision refusal and transition cleanup');
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv[2] === '--self-test' && process.argv.length === 3) selfTest();
+  else if (process.argv[2] === '--transition') {
+    const [, , , planPath, candidate, planDigest, source, baselinePath, baselineDigest, baselineSource, parent] = process.argv;
+    requireThat(process.argv.length === 11, 'Usage: frontend-stage.mjs --transition PLAN CANDIDATE PLAN_SHA256 BUILD_DIR BASELINE_MANIFEST BASELINE_SHA256 BASELINE_DIR SCRATCH_PARENT');
+    const plan = loadPlan(planPath, candidate, planDigest);
+    const baselineFiles = loadBaselineManifest(baselinePath, baselineDigest);
+    const output = stageTransition(plan, baselineFiles, source, baselineSource, parent, { planDigest, baselineDigest });
+    console.log('REVIEW_TRANSITION_ONLY ' + output);
+  }
   else {
     const [, , planPath, candidate, planDigest, source, parent] = process.argv;
     requireThat(process.argv.length === 7, 'Usage: frontend-stage.mjs PLAN CANDIDATE PLAN_SHA256 BUILD_DIR SCRATCH_PARENT');
