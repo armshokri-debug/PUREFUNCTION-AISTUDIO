@@ -11,7 +11,8 @@ import {
   COLLABORATION_RELEASE_INPUTS,
   collaborationReleaseSql,
   collaborationRollbackSql,
-  withStopOnError
+  withStopOnError,
+  transactionBoundaries
 } from './render-contabo-collaboration-release.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -56,8 +57,8 @@ export function buildReleasePackage({ outDir, candidate = process.env.REVIEWED_H
   const releaseSql = collaborationReleaseSql();
   // Reproducibility: the same checkout must render byte-identical SQL twice.
   assert(collaborationReleaseSql() === releaseSql, 'release SQL rendering is not deterministic');
-  const boundaries = releaseSql.match(/^(?:BEGIN|COMMIT)[^;]*;$/gm) ?? [];
-  assert(boundaries.length === 2 && boundaries[0].startsWith('BEGIN') && boundaries[1] === 'COMMIT;',
+  const boundaries = transactionBoundaries(releaseSql);
+  assert(boundaries.length === 2 && boundaries[0] === 'BEGIN ISOLATION LEVEL REPEATABLE READ;' && boundaries[1] === 'COMMIT;',
     'rendered release must contain exactly one transaction');
   for (const marker of ['contabo_collaboration_release_preflight.sql', 'contabo_collaboration_release_postflight.sql',
     'pf_write_coach_note', 'REVOKE INSERT, UPDATE, DELETE ON public.coach_notes_secure']) {

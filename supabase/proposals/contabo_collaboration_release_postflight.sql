@@ -16,9 +16,9 @@ BEGIN
           'public.pf_list_client_coach_access(text)'::regprocedure,
           'public.pf_set_client_coach_access(text,uuid,text,text)'::regprocedure,
           'public.pf_write_coach_note(text,text,bigint,text,boolean,boolean)'::regprocedure)
-        WHERE NOT p.prosecdef
+        AND (NOT p.prosecdef
            OR NOT EXISTS (SELECT FROM unnest(coalesce(p.proconfig, ARRAY[]::text[])) c
-                          WHERE c IN ('search_path=', 'search_path=""')))
+                          WHERE c IN ('search_path=', 'search_path=""'))))
      OR has_function_privilege('anon','public.pf_write_coach_note(text,text,bigint,text,boolean,boolean)','EXECUTE')
      OR has_function_privilege('anon','public.pf_set_client_coach_access(text,uuid,text,text)','EXECUTE')
      OR has_function_privilege('anon','public.pf_list_client_coach_access(text)','EXECUTE')

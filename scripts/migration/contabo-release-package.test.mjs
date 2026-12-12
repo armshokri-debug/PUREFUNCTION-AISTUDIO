@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   collaborationReleaseSql,
   collaborationRollbackSql,
-  COLLABORATION_RELEASE_INPUTS
+  COLLABORATION_RELEASE_INPUTS,
+  transactionBoundaries
 } from './render-contabo-collaboration-release.mjs';
 import { BASELINE_SOURCE, buildReleasePackage } from './package-contabo-release.mjs';
 
@@ -24,7 +25,7 @@ describe('collaboration release SQL rendering', () => {
   it('renders one deterministic transaction with preflight, migration and postflight', () => {
     const sql = collaborationReleaseSql();
     expect(collaborationReleaseSql()).toBe(sql);
-    const boundaries = sql.match(/^(?:BEGIN|COMMIT)[^;]*;$/gm) ?? [];
+    const boundaries = transactionBoundaries(sql);
     expect(boundaries).toHaveLength(2);
     expect(boundaries[0]).toMatch(/^BEGIN ISOLATION LEVEL REPEATABLE READ;$/);
     expect(boundaries[1]).toBe('COMMIT;');
@@ -36,6 +37,15 @@ describe('collaboration release SQL rendering', () => {
     expect(sql).not.toContain('proposals/coaching_intelligence_phase1.sql');
     expect(sql).not.toContain('proposals/trainer_program_library.sql');
     expect(sql).not.toContain('save_coach_workout_batch');
+  });
+
+  it('distinguishes quoted procedural blocks from additional top-level transaction commands', () => {
+    const sql = collaborationReleaseSql();
+    expect(transactionBoundaries(sql)).toEqual(['BEGIN ISOLATION LEVEL REPEATABLE READ;', 'COMMIT;']);
+    expect(transactionBoundaries(sql.replace(/COMMIT;\s*$/, 'COMMIT;\nBEGIN;\nCOMMIT;'))).toHaveLength(4);
+    expect(transactionBoundaries("BEGIN;\nDO $body$ BEGIN RAISE NOTICE 'COMMIT;'; END $body$;\n/* BEGIN; /* COMMIT; */ */ SELECT 'ROLLBACK;';\nCOMMIT;")).toEqual(['BEGIN;', 'COMMIT;']);
+    expect(transactionBoundaries('BEGIN;\nROLLBACK;\nSTART TRANSACTION;\nCOMMIT;')).toHaveLength(4);
+    expect(() => transactionBoundaries('BEGIN; DO $body$ BEGIN;')).toThrow(/Unterminated/);
   });
 
   it('ships a data-preserving rollback that only restores access and prior definitions', () => {
