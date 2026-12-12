@@ -29,7 +29,7 @@ function useLocalClientsStore(): ClientsStore {
     },
     [setClients]
   );
-  return { clients, setClients, forgetClient, loaded: true, sync: 'saved', loadError: null, flush: async () => true, refreshRoster: async () => true, heldRecords: [], retryHeldRecord: () => {} };
+  return { clients, setClients, forgetClient, loaded: true, sync: 'saved', loadError: null, flush: async () => true, refreshRoster: async () => true, heldRecords: [], retryHeldRecord: () => {}, recoverableDraft: null, reviewDraft: null, draftStorageWarning: null, exportPendingDrafts: () => ({ clients: [], workouts: [] }), restoreDrafts: () => {}, discardDrafts: () => {} };
 }
 
 export default function LocalApp() {

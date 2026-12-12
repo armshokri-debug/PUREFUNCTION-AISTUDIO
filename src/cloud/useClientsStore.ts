@@ -23,6 +23,20 @@ import {
   type WorkoutRow
 } from './rows';
 import type { ObservedClientRow } from './clientCreation';
+import {
+  clearPendingDrafts,
+  openDraftSession,
+  readDraftReview,
+  type DraftSession,
+  readPendingDrafts,
+  preserveDraftReview,
+  mergeOfferedDraft,
+  type PendingDrafts,
+  writePendingDrafts,
+  type PendingClientDraft,
+  type PendingWorkoutDraft
+} from './draftRecovery';
+import { planDraftRestore } from './draftRestore';
 
 export type SyncState = 'saved' | 'saving' | 'error' | 'offline';
 
@@ -50,6 +64,15 @@ export interface ClientsStore {
   heldRecords: HeldRecord[];
   /** Drops one held record from the review set and retries its save. */
   retryHeldRecord: (kind: 'client' | 'workout', id: string) => void;
+  /** Unsaved changes from an earlier session, kept on this device for this account. */
+  recoverableDraft: { savedAt: number; notice?: string } | null;
+  reviewDraft: PendingDrafts | null;
+  draftStorageWarning: string | null;
+  exportPendingDrafts: () => Pick<PendingDrafts, 'clients' | 'workouts'>;
+  /** Applies the stored draft's version-matched entries as local edits (explicit user action). */
+  restoreDrafts: () => void;
+  /** Deletes the stored draft without applying anything. */
+  discardDrafts: () => void;
 }
 
 /* ---------------------------------------------------------------------------
@@ -105,6 +128,32 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
   const heldWorkouts = useRef(new Set<string>());
   const [heldRecords, setHeldRecords] = useState<HeldRecord[]>([]);
   const retryAttempts = useRef(0);
+  // Stored draft of unsaved changes from an earlier session: shown once per
+  // fresh load, applied only on an explicit user restore, never auto-replayed.
+  const [recoverableDraft, setRecoverableDraft] = useState<{ savedAt: number; notice?: string } | null>(null);
+  const undecidedDraft = useRef(false);
+  const offeredDraft = useRef<PendingDrafts | null>(null);
+  const loadedFor = useRef<string | null>(null);
+  const draftSession = useRef<DraftSession | null>(null);
+  const draftReady = useRef<Promise<DraftSession | null>>(Promise.resolve(null));
+  const [draftStorageWarning, setDraftStorageWarning] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    let owned: DraftSession | null = null;
+    const userId = profile?.id;
+    draftReady.current = userId ? openDraftSession(userId).then(async value => {
+      if (cancelled) { await value?.close(); return null; }
+      owned = value;
+      draftSession.current = value;
+      setDraftStorageWarning(value?.warning ?? null);
+      return value;
+    }) : Promise.resolve(null);
+    return () => {
+      cancelled = true;
+      void owned?.close();
+      if (draftSession.current === owned) draftSession.current = null;
+    };
+  }, [profile?.id]);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; if (timer.current) window.clearTimeout(timer.current); }; }, []);
   const timer = useRef<number | null>(null);
   const flushing = useRef(false);
@@ -150,6 +199,52 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     setHeldRecords((prev) => prev.filter((r) => !(r.kind === kind && r.id === id)));
   }, []);
 
+  /* ---------------- durable draft snapshot ----------------
+   * While this session has unsaved work, keep a bounded account-scoped copy in
+   * this browser so a refresh, a network death or a closed tab does not discard
+   * it. While an earlier draft is awaiting the user's restore/discard decision
+   * non-overlapping edits are kept together and collisions are preserved for review.
+   * Deletion intents are never captured: a draft never
+   * removes records, it only preserves unsaved local content. */
+  const exportPendingDrafts = useCallback(() => {
+    const clients: PendingClientDraft[] = [];
+    const workouts: PendingWorkoutDraft[] = [];
+    for (const c of current.current) {
+      const rowJson = stableStringify(clientRow(c));
+      if (pushedClients.current.get(c.id) !== rowJson || heldClients.current.has(c.id)) {
+        clients.push({ id: c.id, row: rowJson, version: clientVersions.current.get(c.id) });
+      }
+      for (const w of c.workouts ?? []) {
+        const wJson = stableStringify(workoutRow(c.id, w));
+        if (pushedWorkouts.current.get(w.id) !== wJson || heldWorkouts.current.has(w.id)) {
+          workouts.push({ id: w.id, clientId: c.id, row: wJson, version: workoutVersions.current.get(w.id) });
+        }
+      }
+    }
+    return { clients, workouts };
+  }, []);
+
+  const writeDraftSnapshot = useCallback(() => {
+    const userId = profile?.id;
+    if (!userId || !mounted.current || loadedFor.current !== userId) return;
+    const owned = draftSession.current;
+    const pending = exportPendingDrafts();
+    const preserve = offeredDraft.current;
+    const merged = preserve?.userId === userId ? mergeOfferedDraft(preserve, pending) : null;
+    const active = merged?.active ?? pending;
+    if (!active.clients.length && !active.workouts.length) {
+      if (owned && !clearPendingDrafts(userId, owned.storage)) {
+        setDraftStorageWarning('This device could not clear the confirmed saved draft. A retained copy may appear on the next load.');
+      } else setDraftStorageWarning(owned?.warning ?? null);
+      return;
+    }
+    const review = merged?.review;
+    const preserved = owned && (!review || (!review.clients.length && !review.workouts.length) || preserveDraftReview(userId, review, owned.storage));
+    if (!preserved || !owned || !writePendingDrafts(userId, active, owned.storage)) {
+      setDraftStorageWarning('This device could not store all unsaved changes. Keep this tab open and download your pending work before leaving.');
+    } else setDraftStorageWarning(owned.warning);
+  }, [profile, exportPendingDrafts]);
+
   const applyRoster = useCallback((clientRows: ClientRow[], workoutRows: WorkoutRow[]) => {
     const byClient = new Map<string, Workout[]>();
     const nextWorkouts = new Map<string, string>();
@@ -187,7 +282,6 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
   }, []);
 
   /* ---------------- initial load ---------------- */
-  const loadedFor = useRef<string | null>(null);
   useEffect(() => {
     if (!supabase || !profile) return;
     const sb = supabase;
@@ -208,6 +302,17 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
         return;
       }
       if (cancelled) return;
+      // A draft saved by an interrupted session is offered exactly once, on the
+      // first load for this account, and only after the roster read succeeded.
+      if (loadedFor.current !== profile.id) {
+        const owned = await draftReady.current;
+        if (cancelled) return;
+        const draft = readPendingDrafts(profile.id, owned?.storage ?? null);
+        const offered = Boolean(draft && (draft.clients.length > 0 || draft.workouts.length > 0));
+        undecidedDraft.current = offered;
+        offeredDraft.current = offered ? draft : null;
+        setRecoverableDraft(offered && draft ? { savedAt: draft.savedAt } : null);
+      }
       applyRoster(clientRows, workoutRows);
       retryAttempts.current = 0;
       setLoadError(null);
@@ -364,6 +469,10 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
       }
       if (!mounted.current) return false;
       again.current = false;
+      // Keep the account's stored draft in step with what is still unsaved
+      // after this round: written while work remains, cleared once everything
+      // the user had in memory is confirmed saved.
+      writeDraftSnapshot();
       const pending = pendingRecords();
       const heldOutstanding = heldClients.current.size + heldWorkouts.current.size > 0;
       if (failed) {
@@ -383,7 +492,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     });
     inflightFlush.current = run;
     return run;
-  }, [isCoach, profile, recordMaps, pendingRecords, markHeld]);
+  }, [isCoach, profile, recordMaps, pendingRecords, markHeld, writeDraftSnapshot]);
 
   useEffect(() => {
     flushRef.current = flush;
@@ -396,12 +505,16 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
       setState(next);
       retryAttempts.current = 0;
       if (timer.current) { window.clearTimeout(timer.current); timer.current = null; }
+      // Persist the unsaved work to the account's local draft immediately, so
+      // even a tab closed before the debounced flush — or an interrupted
+      // network — keeps it recoverable. Runs before the offline short-circuit.
+      writeDraftSnapshot();
       if (navigator.onLine === false) { setSync('offline'); return; }
       setSync('saving');
       if (inflightFlush.current) again.current = true;
       timer.current = window.setTimeout(() => void flushRef.current(), 600);
     },
-    []
+    [writeDraftSnapshot]
   );
 
   const forgetClient = useCallback((id: string) => {
@@ -417,7 +530,8 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     const next = current.current.filter((c) => c.id !== id);
     current.current = next;
     setState(next);
-  }, [clearHeld]);
+    writeDraftSnapshot();
+  }, [clearHeld, writeDraftSnapshot]);
 
   /** Drops one held record from the review set and retries just that record. */
   const retryHeldRecord = useCallback((kind: 'client' | 'workout', id: string) => {
@@ -429,13 +543,105 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     timer.current = window.setTimeout(() => void flushRef.current(), 0);
   }, [clearHeld]);
 
+  /* ---------------- explicit draft recovery ----------------
+   * A stored draft is never replayed automatically. Restore runs only on the
+   * user's action, excludes each record with another pending edit, and only
+   * applies entries the planner deems safe: version-matched local edits,
+   * unacknowledged creates and conflict-free workout inserts. Everything stale
+   * is skipped and left out of the draft, so a restore can never overwrite a
+   * newer server row or duplicate a session. Restored entries then flow through
+   * the ordinary per-record write path, with all of its existing checks. */
+  const restoreDrafts = useCallback(() => {
+    const userId = profile?.id;
+    const owned = draftSession.current;
+    if (!userId || !owned || !mounted.current || loadedFor.current !== userId || !undecidedDraft.current) return;
+    const draft = readPendingDrafts(userId, owned.storage);
+    if (!draft) {
+      undecidedDraft.current = false;
+      offeredDraft.current = null;
+      setRecoverableDraft(null);
+      return;
+    }
+    const pendingClientIds = new Set(current.current.filter(client =>
+      pushedClients.current.get(client.id) !== stableStringify(clientRow(client))).map(client => client.id));
+    const pendingWorkoutIds = new Set(current.current.flatMap(client => (client.workouts ?? []).filter(workout =>
+      pushedWorkouts.current.get(workout.id) !== stableStringify(workoutRow(client.id, workout))).map(workout => workout.id)));
+    // A pending deletion is also an edit. Restore must not recreate it.
+    const activeClients = new Set(current.current.map(client => client.id));
+    const activeWorkouts = new Set(current.current.flatMap(client => (client.workouts ?? []).map(workout => workout.id)));
+    for (const id of pushedClients.current.keys()) if (!activeClients.has(id)) pendingClientIds.add(id);
+    for (const id of pushedWorkouts.current.keys()) if (!activeWorkouts.has(id)) pendingWorkoutIds.add(id);
+    const plan = planDraftRestore(draft, current.current, {
+      clientVersions: clientVersions.current,
+      workoutVersions: workoutVersions.current, pendingClientIds, pendingWorkoutIds
+    });
+    if (plan.skipped && !preserveDraftReview(userId, draft, owned.storage)) {
+      setRecoverableDraft({ savedAt: draft.savedAt, notice: 'Draft review storage is unavailable or full. The original draft is still saved.' });
+      return;
+    }
+    undecidedDraft.current = false;
+    offeredDraft.current = null;
+    setRecoverableDraft(plan.skipped ? { savedAt: draft.savedAt, notice: 'Some entries require manual review. A copy remains on this device for this account.' } : null);
+    if (!plan.clients.length && !plan.creates.length && !plan.workoutEdits.length && !plan.workoutInserts.length) {
+      if (!clearPendingDrafts(userId, owned.storage)) setDraftStorageWarning('The previous draft could not be cleared. A retained copy may appear on the next load.');
+      return;
+    }
+    const byId = new Map(current.current.map((c) => [c.id, c]));
+    for (const row of plan.clients) {
+      const existing = byId.get(row.id);
+      byId.set(row.id, {
+        ...row.data, id: row.id, email: row.email,
+        workouts: existing?.workouts, weeklyWorkouts: existing?.weeklyWorkouts, coachNotes: existing?.coachNotes
+      } as ClientProfile);
+    }
+    for (const row of plan.creates) {
+      byId.set(row.id, { ...row.data, id: row.id, email: row.email, workouts: [] } as ClientProfile);
+    }
+    for (const row of plan.workoutEdits) {
+      const client = byId.get(row.client_id);
+      if (!client) continue;
+      const wo: Workout = { ...row.data, id: row.id, date: row.date };
+      byId.set(client.id, {
+        ...client, workouts: sortWorkouts([...(client.workouts ?? []).filter((x) => x.id !== wo.id), wo])
+      });
+    }
+    for (const row of plan.workoutInserts) {
+      const client = byId.get(row.client_id);
+      if (!client) continue;
+      const wo: Workout = { ...row.data, id: row.id, date: row.date };
+      byId.set(client.id, {
+        ...client, workouts: sortWorkouts([...(client.workouts ?? []).filter((x) => x.id !== wo.id), wo])
+      });
+    }
+    const next = [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+    setClients(() => next);
+  }, [profile, setClients]);
+
+  const discardDrafts = useCallback(() => {
+    const userId = profile?.id;
+    const owned = draftSession.current;
+    if (!userId || !owned || !mounted.current || loadedFor.current !== userId || !undecidedDraft.current) return;
+    if (!clearPendingDrafts(userId, owned.storage)) {
+      setDraftStorageWarning('This device could not discard the saved draft. The original copy was retained.');
+      return;
+    }
+    undecidedDraft.current = false;
+    offeredDraft.current = null;
+    setRecoverableDraft(null);
+    writeDraftSnapshot();
+  }, [profile, writeDraftSnapshot]);
+
   // save before the tab closes, and warn if unsaved edits haven't synced yet
   useEffect(() => {
     const shouldAutoFlush = () => retryAttempts.current < 4 && pendingRecords();
     const onHide = () => {
-      if (document.visibilityState === 'hidden' && shouldAutoFlush()) void flush();
+      if (document.visibilityState === 'hidden') {
+        writeDraftSnapshot();
+        if (shouldAutoFlush()) void flush();
+      }
     };
     const onPageHide = () => {
+      writeDraftSnapshot();
       if (shouldAutoFlush()) void flush();
     };
     const onOnline = () => {
@@ -444,6 +650,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     };
     const onOffline = () => {
       if (timer.current) { window.clearTimeout(timer.current); timer.current = null; }
+      writeDraftSnapshot();
       if (pendingRecords()) setSync('offline');
     };
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -467,7 +674,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('beforeunload', onBeforeUnload);
     };
-  }, [flush, pendingRecords, pendingStrict, profile?.id]);
+  }, [flush, pendingRecords, pendingStrict, profile?.id, writeDraftSnapshot]);
 
   /* Ownership transfer may not emit an UPDATE to the former owner under RLS.
    * Reconcile scoped IDs on focus and periodically, and reload complete workouts
@@ -654,5 +861,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     };
   }, [profile, loaded, isCoach, reconcileRosterIds, markHeld]);
 
-  return { clients, setClients, forgetClient, loaded, sync, loadError, flush, refreshRoster, heldRecords, retryHeldRecord };
+  const reviewDraft = loaded && profile && loadedFor.current === profile.id
+    ? readDraftReview(profile.id, draftSession.current?.storage ?? null) : null;
+  return { clients, setClients, forgetClient, loaded, sync, loadError, flush, refreshRoster, heldRecords, retryHeldRecord, recoverableDraft, reviewDraft, draftStorageWarning, exportPendingDrafts, restoreDrafts, discardDrafts };
 }

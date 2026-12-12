@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -39,6 +39,30 @@ jobs:
       - run: node e2e/pwa.cjs dist-base /PUREFUNCTION-AISTUDIO/
       - run: docker build -t pf-monitor-ci server/monitor
       - run: npm run build
+      - name: Verify the consolidation release plan
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/production-consolidation'
+        env:
+          REVIEWED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "$REVIEWED_HEAD^{tree}")"
+          node scripts/release/frontend-plan.mjs "$REVIEWED_HEAD" dist > "$RUNNER_TEMP/frontend-plan.json"
+          node scripts/release/frontend-plan.mjs "$REVIEWED_HEAD" dist | cmp "$RUNNER_TEMP/frontend-plan.json" -
+          node scripts/release/frontend-stage.mjs --self-test
+          python3 scripts/release/contabo-baseline.py --self-test --reference scripts/release/verified/contabo-collaboration-v5.sh
+          python3 scripts/release/contabo-prepare.py --self-test
+          python3 scripts/release/contabo-cutover.py --self-test
+          python3 scripts/release/operator-package.py --self-test
+          sudo /usr/bin/python3 -I scripts/release/operator-package.py --installation-test
+          digest="$(sha256sum "$RUNNER_TEMP/frontend-plan.json" | cut -d' ' -f1)"
+          node scripts/release/frontend-stage.mjs "$RUNNER_TEMP/frontend-plan.json" "$REVIEWED_HEAD" "$digest" dist "$RUNNER_TEMP"
+      - name: Publish review-only frontend inventory
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/production-consolidation'
+        uses: actions/upload-artifact@v4
+        with:
+          name: consolidation-frontend-plan
+          path: ${{ runner.temp }}/frontend-plan.json
+          if-no-files-found: error
       - run: node e2e/responsive-check.cjs dist
       - run: node e2e/library.cjs dist visual-review
       - name: Save synthetic workspace screenshots
@@ -58,6 +82,92 @@ jobs:
           VITE_SUPABASE_ANON_KEY: anon
       - run: node e2e/cloud-flow.cjs dist-cloud
       - run: node e2e/program-template-preview.cjs dist-cloud
+      - name: Verify review-only cloud transition against pinned baseline
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/production-consolidation'
+        env:
+          REVIEWED_HEAD: ${{ github.event.pull_request.head.sha }}
+          VITE_SUPABASE_URL: https://mock.supabase.co
+          VITE_SUPABASE_ANON_KEY: anon
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "$REVIEWED_HEAD^{tree}")"
+          baseline=16ebf116a37290a68889267c1a88f8b75de00cb6
+          git diff --exit-code "$baseline" "$REVIEWED_HEAD" -- package.json package-lock.json
+          work="$RUNNER_TEMP/pf-transition-baseline"
+          git worktree add --detach "$work" "$baseline"
+          trap 'git worktree remove --force "$work"' EXIT
+          ln -s "$PWD/node_modules" "$work/node_modules"
+          (cd "$work" && npm run build -- --outDir dist-transition --base=/)
+          # The current plan tool checks the reviewed candidate commit. Build
+          # the baseline inventory from its separately pinned source tree.
+          node --input-type=module - "$work/dist-transition" > "$RUNNER_TEMP/baseline-review.json" <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { readFileSync, readdirSync } from 'node:fs';
+          import { join } from 'node:path';
+          const root = process.argv[2], files = {};
+          function walk(dir, prefix = '') {
+            for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a,b) => a.name.localeCompare(b.name, 'en'))) {
+              const name = prefix + entry.name;
+              if (name === 'backup-tool' && entry.isDirectory()) continue;
+              if (entry.isDirectory()) walk(join(dir, entry.name), name + '/');
+              else if (entry.isFile()) files[name] = createHash('sha256').update(readFileSync(join(dir, entry.name))).digest('hex');
+              else throw Error('Unsupported review artifact');
+            }
+          }
+          walk(root);
+          console.log(JSON.stringify(files));
+          NODE
+          # Backup-tool belongs to a separately maintained webroot.
+          rm -rf "$work/dist-transition/backup-tool"
+          node scripts/release/frontend-plan.mjs "$REVIEWED_HEAD" dist-cloud > "$RUNNER_TEMP/frontend-cloud-review.json"
+          plan_digest="$(sha256sum "$RUNNER_TEMP/frontend-cloud-review.json" | cut -d' ' -f1)"
+          baseline_digest="$(sha256sum "$RUNNER_TEMP/baseline-review.json" | cut -d' ' -f1)"
+          node scripts/release/frontend-stage.mjs --transition "$RUNNER_TEMP/frontend-cloud-review.json" "$REVIEWED_HEAD" "$plan_digest" dist-cloud "$RUNNER_TEMP/baseline-review.json" "$baseline_digest" "$work/dist-transition" "$RUNNER_TEMP"
+      - name: Rehearse frontend-only lifecycle on isolated real Nginx
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/production-consolidation'
+        run: |
+          set -euo pipefail
+          if ! command -v nginx >/dev/null && ! test -x /usr/sbin/nginx; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends nginx
+          fi
+          shopt -s nullglob
+          bundles=("$RUNNER_TEMP"/pf-transition-review-*)
+          test "${#bundles[@]}" -eq 1
+          receipt_digest="$(sha256sum "${bundles[0]}/TRANSITION.json" | cut -d' ' -f1)"
+          sudo /usr/bin/python3 scripts/release/frontend-lifecycle.py --rehearse "${bundles[0]}" --receipt-sha256 "$receipt_digest" --drop-privileges
+      - name: Assemble reviewed Contabo operator package
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/production-consolidation'
+        env:
+          REVIEWED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/pf-operator-package"
+          archive="$RUNNER_TEMP/pf-operator-package/operator.tar.gz"
+          python3 scripts/release/operator-package.py --build --repo "$PWD" --candidate "$REVIEWED_HEAD" --archive "$archive"
+          digest="$(sha256sum "$archive" | cut -d' ' -f1)"
+          python3 scripts/release/operator-package.py --verify --candidate "$REVIEWED_HEAD" --archive "$archive" --sha256 "$digest"
+          cp scripts/release/operator-package.py "$RUNNER_TEMP/pf-operator-package/operator-package.py"
+          (cd "$RUNNER_TEMP/pf-operator-package" && sha256sum operator.tar.gz operator-package.py > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - name: Publish reviewed Contabo operator package
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/production-consolidation'
+        uses: actions/upload-artifact@v4
+        with:
+          name: consolidation-contabo-operator-review
+          path: ${{ runner.temp }}/pf-operator-package
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish cloud transition review inventories
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/production-consolidation'
+        uses: actions/upload-artifact@v4
+        with:
+          name: consolidation-cloud-transition-review
+          path: |
+            ${{ runner.temp }}/frontend-cloud-review.json
+            ${{ runner.temp }}/baseline-review.json
+            ${{ runner.temp }}/pf-transition-review-*/TRANSITION.json
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Verify legacy Programs frontend with secure sync retained
         if: github.event_name == 'pull_request' && github.head_ref == 'release/coach-program-library'

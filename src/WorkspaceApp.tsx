@@ -92,6 +92,7 @@ const COACH_NAV_ITEMS: {
 export function CloudApp({ profile }: { profile: Profile }) {
   const { signOut } = useSession();
   const store = useCloudClientsStore(profile);
+  const reviewDraft = store.reviewDraft;
   if (!store.loaded) return <LoadingScreen label="Loading your data…" />;
   if (store.loadError) return <div className="max-w-md mx-auto p-6 break-words" role="alert">
     <h1 className="text-xl font-bold mb-3">Data needs a fresh load</h1>
@@ -132,6 +133,58 @@ export function CloudApp({ profile }: { profile: Profile }) {
           </div>
         </div>
       )}
+      {store.draftStorageWarning && (
+        <div role="alert" className="max-w-5xl mx-auto px-4 pt-3">
+          <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            <p>{store.draftStorageWarning}</p>
+            <button type="button" className="min-h-[44px] underline" onClick={() => {
+              const data = store.exportPendingDrafts();
+              const url = URL.createObjectURL(new Blob([JSON.stringify({ saved: false, ...data }, null, 2)], { type: 'application/json' }));
+              const link = document.createElement('a'); link.href = url; link.download = 'pure-function-unsaved-changes.json'; link.click(); URL.revokeObjectURL(url);
+            }}>Download unsaved changes</button>
+          </div>
+        </div>
+      )}
+      {store.recoverableDraft && (
+        <div role="status" aria-live="polite" className="max-w-5xl mx-auto px-4 pt-3">
+          <div className="rounded-xl border border-sky-300 bg-sky-50 p-3 text-sm text-sky-900">
+            <h2 className="font-semibold">Unsaved changes kept from your last session</h2>
+            <p className="mb-2">
+              {store.recoverableDraft.notice ?? <>Work that had not finished saving was kept on this device for this account. It was not applied
+              automatically; stale or conflicting entries are set aside for review when you restore.</>}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="min-h-[44px] px-4 rounded-xl bg-[#111827] text-white font-semibold text-xs cursor-pointer"
+                onClick={store.restoreDrafts}
+              >
+                Restore unsaved changes
+              </button>
+              <button
+                type="button"
+                className="min-h-[44px] px-4 rounded-xl border border-sky-300 bg-white text-sky-900 font-semibold text-xs cursor-pointer"
+                onClick={store.discardDrafts}
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {reviewDraft && <div className="max-w-5xl mx-auto px-4 pt-3">
+        <button type="button" className="min-h-[44px] text-sm underline" onClick={() => {
+          const scopedClients = new Set(store.clients.map(client => client.id));
+          const visible = {
+            clients: reviewDraft.clients.filter(entry => scopedClients.has(entry.id)),
+            workouts: reviewDraft.workouts.filter(entry => scopedClients.has(entry.clientId)),
+          };
+          const url = URL.createObjectURL(new Blob([JSON.stringify(visible, null, 2)], { type: 'application/json' }));
+          const link = document.createElement('a');
+          link.href = url; link.download = 'pure-function-draft-review.json'; link.click();
+          URL.revokeObjectURL(url);
+        }}>Download draft entries for manual review</button>
+      </div>}
       <Workspace store={store} profile={profile} />
     </ExerciseLibraryProvider>
   );
