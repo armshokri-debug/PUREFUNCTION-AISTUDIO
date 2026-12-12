@@ -245,16 +245,26 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
   const liveUserId = profile?.id;
   useEffect(() => {
     if (!liveUserId || !supabase) return;
+    const sb = supabase;
+    let active = true;
     const live = startLiveSync({
-      client: supabase,
+      client: sb,
       userId: liveUserId,
       onChange: change => {
         // The store holds roster refreshes until local changes are saved.
-        if (refreshTarget(change) === 'roster') void liveStore.current.refreshRoster();
+        if (change.table === 'coach_client_assignments') {
+          publishWorkspaceChange(liveUserId, change);
+          // Revoke a cached profile even when unrelated unsaved work defers the roster refresh.
+          void sb.from('clients').select('id').eq('id', change.clientId).maybeSingle().then(({ data, error }) => {
+            if (!active || error) return;
+            if (!data) liveStore.current.forgetClient(change.clientId);
+            void liveStore.current.refreshRoster();
+          });
+        } else if (refreshTarget(change) === 'roster') void liveStore.current.refreshRoster();
         else publishWorkspaceChange(liveUserId, change);
       }
     });
-    return () => live.stop();
+    return () => { active = false; live.stop(); };
   }, [liveUserId]);
 
 

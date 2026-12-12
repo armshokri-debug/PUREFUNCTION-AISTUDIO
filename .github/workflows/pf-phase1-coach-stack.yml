@@ -8,13 +8,16 @@ on:
       - 'src/cloud/useClientsStore.ts'
       - 'supabase/proposals/phase1_coach_acceptance.sql'
       - 'supabase/proposals/contabo_coach_release_*.sql'
+      - 'supabase/proposals/contabo_collaboration_release_*.sql'
+      - 'supabase/proposals/coach_collaboration*.sql'
       - 'supabase/proposals/coaching_intelligence_phase1_realtime.sql'
       - 'scripts/migration/render-contabo-coach-release.mjs'
+      - 'scripts/migration/render-contabo-collaboration-release.mjs'
 permissions:
   contents: read
 jobs:
   isolated:
-    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'feat/phase1-coach-acceptance' || github.head_ref == 'release/coach-program-library' || github.head_ref == 'fix/coach-reliability-video-audit')
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'feat/phase1-coach-acceptance' || github.head_ref == 'release/coach-program-library' || github.head_ref == 'fix/coach-reliability-video-audit' || github.head_ref == 'feat/coach-collaboration')
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:

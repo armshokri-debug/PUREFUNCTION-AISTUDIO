@@ -293,11 +293,40 @@ const today = iso(new Date());
 
   // Private notes use the secure table and never enter clients.data.
   await C.getByRole('button', { name: 'Notes', exact: true }).click();
-  await C.getByRole('textbox', { name: 'Coach note', exact: true }).fill('Private recovery note');
-  await C.getByRole('button', { name: 'Save note', exact: true }).click();
+  const noteDraft = C.getByRole('textbox', { name: 'Coach note', exact: true });
+  const saveNote = C.getByRole('button', { name: 'Save note', exact: true });
+  await noteDraft.fill('Private recovery note');
+  mock.db.failNextCoachNoteWrite = true;
+  await saveNote.click();
+  await C.getByText('Could not confirm the note change. Try again.', {exact:false}).waitFor();
+  ok(await noteDraft.inputValue() === 'Private recovery note', 'failed note save retains draft and can retry');
+  await saveNote.click();
   await C.getByText('Private recovery note', { exact: true }).waitFor();
   ok(mock.db.coach_notes_secure.length === 1, 'coach note persists in secure table');
   ok(!mock.db.clients.find(c => c.id === ryanRow.id).data.coachNotes, 'private note is absent from client JSON');
+  mock.db.trainingContexts = {};
+  const goalsTab = C.getByRole('button', {name:'Goals & Limitations', exact:true});
+  await goalsTab.click();
+  await C.getByRole('button', {name:'Add goal', exact:true}).click();
+  await C.getByRole('textbox', {name:'Training goal 1', exact:true}).fill('Return to training');
+  await C.getByRole('combobox', {name:'Time frame for goal 1'}).selectOption('long');
+  mock.db.trainingContexts[ryanRow.id] = {
+    version:1, data:{goals:[], limitations:[{kind:'equipment',value:'No jump rope'}]},
+  };
+  const saveContext = C.getByRole('button', {name:'Save goals & limitations',exact:true});
+  await saveContext.click();
+  await C.getByText('Another coach saved this profile.',{exact:false}).waitFor();
+  ok(await C.getByRole('textbox',{name:'Training goal 1',exact:true}).inputValue()==='Return to training', 'concurrent goal save retains typed draft');
+  await C.getByRole('button',{name:'Combine independent changes'}).click();
+  await saveContext.click();
+  await C.getByText('Goals and limitations saved.',{exact:true}).waitFor();
+  await C.getByRole('button', {name:'Notes',exact:true}).click();
+  await goalsTab.click();
+  await C.getByRole('textbox',{name:'Limitation 1',exact:true}).waitFor();
+  ok(await C.getByRole('combobox',{name:'Time frame for goal 1'}).inputValue()==='long' &&
+     await C.getByRole('textbox',{name:'Limitation 1',exact:true}).inputValue()==='No jump rope',
+     'both coaches’ independent edits persist on reopening an initially empty profile');
+
   await C.getByRole('button', { name: 'Exercises', exact: true }).click();
 
   /* ---------------- client ---------------- */

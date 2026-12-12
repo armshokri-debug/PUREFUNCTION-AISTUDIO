@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useSecureNotes } from '../../cloud/secureNotes';
 import { MessageSquareQuote } from 'lucide-react';
 import { ClientProfile } from '../../types';
-import { formatDate, newId } from '../../lib/workouts';
+import { formatDate, formatTimeOfDay, newId } from '../../lib/workouts';
 import { useSession } from '../../cloud/Session';
 import { supabase } from '../../cloud/supabase';
 
@@ -36,7 +36,7 @@ export const CoachNotesCard: React.FC<{ client: ClientProfile; workspace?: boole
         {notes.map((n) => (
           <li key={n.id} className="py-2">
             <p className="text-sm text-[#111827] whitespace-pre-wrap">{n.text}</p>
-            <span className="text-[11px] text-gray-500">{n.author_id === profile?.id && n.author_id ? 'You · ' : ''}{formatDate(n.authored_at?.slice(0,10) ?? n.date)}</span>
+            <span className="text-[11px] text-gray-500">{n.author_id === profile?.id && n.author_id ? 'You · ' : ''}{formatDate(n.authored_at?.slice(0,10) ?? n.date)}{n.authored_at ? ` · ${formatTimeOfDay(n.authored_at)}` : ''}</span>
           </li>
         ))}
       </ul>

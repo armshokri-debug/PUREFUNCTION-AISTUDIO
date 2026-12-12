@@ -28,6 +28,7 @@ async function snapshot(db) {
 }
 async function main(){
   const { coachReleaseSql } = await import('../../../scripts/migration/render-contabo-coach-release.mjs');
+  const { collaborationReleaseSql } = await import('../../../scripts/migration/render-contabo-collaboration-release.mjs');
   const admin=connect('postgres'); await admin.connect();
   const clients=[]; const names=[];
   async function fresh(tag){
@@ -75,6 +76,35 @@ async function main(){
     assert.deepEqual(await snapshot(db),before);
     assert.ok((await db.query("SELECT to_regprocedure('public.pf_list_trainer_programs()') AS rpc")).rows[0].rpc);
     console.log('PASS populated uninstall rejected; programs, workouts, notes, context, receipts and revisions unchanged');
+    // The packaged release (preflight + migration + postflight) is what ships;
+    // exercise exactly that, and prove a replay is refused before any change.
+    await db.query(collaborationReleaseSql());
+    const replay = collaborationReleaseSql().replace(/COMMIT;\s*$/, () => '');
+    await assert.rejects(db.query(replay), e => e.code === '55000');
+    await db.query('ROLLBACK');
+    assert.ok((await db.query("SELECT to_regprocedure('public.pf_write_coach_note(text,text,bigint,text,boolean,boolean)') AS rpc")).rows[0].rpc);
+    console.log('PASS packaged collaboration release applies once and refuses a replay before any change');
+    await db.query(read('supabase/qa/phase1/coach-collaboration.sql'));
+    // Race two verified coaches using identical versions, over separate connections.
+    for (const [actor, connection] of [[1,db],[3,copy]]) {
+      await connection.query("SELECT set_config('request.jwt.claim.sub',$1,false)",['00000000-0000-4000-8000-00000000000'+actor]);
+      await connection.query('SET ROLE authenticated');
+    }
+    for (const [query, values] of [
+      ["SELECT public.pf_save_training_context('client-b',1,$1)", i=>[{goals:[{label:'Concurrent '+i,patterns:[],term:'long'}],limitations:[]}]],
+      ["SELECT public.pf_write_coach_note('client-b','collab-note',3,$1,false,false)", i=>['Concurrent note '+i]]
+    ]) {
+      const race = await Promise.allSettled([db,copy].map((c,i)=>c.query(query,values(i))));
+      assert.equal(race.filter(x=>x.status==='fulfilled').length,1);
+      assert.equal(race.find(x=>x.status==='rejected').reason.code,'40001');
+    }
+    await db.query('RESET ROLE'); await copy.query('RESET ROLE');
+    const after = await snapshot(db);
+    const assignments = (await db.query('SELECT * FROM public.coach_client_assignments ORDER BY client_id,coach_id')).rows;
+    await db.query(read('supabase/proposals/coach_collaboration_rollback.sql'));
+    assert.deepEqual(await snapshot(db),after,'operational rollback preserves all saved notes, contexts and workouts');
+    assert.deepEqual((await db.query('SELECT * FROM public.coach_client_assignments ORDER BY client_id,coach_id')).rows,assignments);
+    console.log('PASS shared access, head/primary/client/foreign authorization, private signal boundaries, concurrent context and note CAS, and data-preserving rollback');
     const cold=await fresh('cold');
     await assert.rejects(cold.query(rollback),e=>e.code==='55000');
     await cold.query('ROLLBACK');

@@ -137,7 +137,7 @@ export const ClientDetail: React.FC<{
           </>
         )}
 
-        {section === 'notes' && <NotesPanel client={client} onUpdateClient={onUpdateClient} />}
+        {section === 'notes' && <NotesPanel key={client.id} client={client} onUpdateClient={onUpdateClient} />}
 
         {section === 'goals' && (
           <><GoalsPanel
@@ -145,7 +145,7 @@ export const ClientDetail: React.FC<{
             assessments={assessments}
             onDelete={(id) => onUpdateClient({ ...client, goals: (client.goals ?? []).filter((g) => g.id !== id) })}
             emptyText="No goals yet. Open Assessment › Overview and tap the note icon next to any measure to set a goal."
-          /><ClientTrainingContext clientId={client.id} /></>
+          /><ClientTrainingContext key={client.id} clientId={client.id} /></>
         )}
 
         {section === 'progression' && <ProgressView clients={one} client={client} onSelectClientId={noop} onUpdateClient={onUpdateClient} />}

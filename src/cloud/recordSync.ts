@@ -400,6 +400,17 @@ export async function syncRecords(input: RecordSyncInput): Promise<RecordSyncRes
   return { failures, profileMerges };
 }
 
+function workoutPrescription(row: WorkoutRow) {
+  const { status, completedAt, sessionRpe, clientFeedback, blocks, ...prescription } = row.data;
+  return stableStringify({
+    id: row.id, client_id: row.client_id, date: row.date,
+    data: {
+      ...prescription,
+      blocks: blocks.map(({ loggedSets, rpe, pain, clientNote, ...block }) => block)
+    }
+  });
+}
+
 async function persistOneWorkout(
   row: WorkoutRow,
   maps: SyncMaps,
@@ -431,8 +442,13 @@ async function persistOneWorkout(
           'Missing workout version. Reload before saving.', row.client_id));
         return false;
       }
-      const confirmed = await transport.updateWorkout(row, version);
+      let confirmed = await transport.updateWorkout(row, version);
       guard();
+      const previous = maps.pushedWorkouts.get(row.id);
+      if (!confirmed && previous && workoutPrescription(JSON.parse(previous) as WorkoutRow) === workoutPrescription(row)) {
+        confirmed = await transport.saveWorkoutResults(row.id, row.client_id, version, workoutResults(row.data));
+        guard();
+      }
       if (!confirmed) {
         failures.push(heldFailure('workout', row.id, 'update', '40001',
           'This workout changed on another device. Your unsaved work has not been confirmed. Reload the latest data before editing again.',

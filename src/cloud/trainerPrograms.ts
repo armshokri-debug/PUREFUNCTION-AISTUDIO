@@ -2,6 +2,7 @@ import { legacyCoachPrograms } from './coachRelease';
 import { useCallback, useEffect, useState } from 'react';
 import { emptyTrainingContext, type AssignmentSelection, type ProgramLibraryRow, type TrainerProgram, type TrainingContext } from '../lib/trainerPrograms';
 import { supabase } from './supabase';
+import { subscribeWorkspaceChanges } from './liveSync';
 import { useSession } from './Session';
 
 export function useTrainerPrograms() {
@@ -52,7 +53,14 @@ export function useTrainingContext(clientId: string) {
   const { profile } = useSession();
   const actor = profile?.id;
   const key = 'pf.training-context.'+clientId;
-  const [result, setResult] = useState<{ key: string; data: TrainingContext; version: number; available: boolean; error?: string }>();
+  const [reload, setReload] = useState(0);
+  const refresh = useCallback(() => setReload(value => value+1), []);
+  useEffect(() => {
+    if (actor && clientId) return subscribeWorkspaceChanges(actor, change => {
+      if ((change.table === 'client_training_context' || change.table === 'coach_client_assignments') && change.clientId === clientId) refresh();
+    });
+  }, [actor, clientId, refresh]);
+  const [result, setResult] = useState<{ key: string; data: TrainingContext; version: number; available: boolean; canEdit?: boolean; error?: string }>();
   const scope = (actor ?? '') + ':' + clientId;
   useEffect(() => {
     if (!clientId || (supabase && legacyCoachPrograms)) return;
@@ -75,21 +83,26 @@ export function useTrainingContext(clientId: string) {
         }
         return;
       }
-      setResult({ key: scope, data: data?.data ?? emptyTrainingContext, version: data?.version ?? 0, available: true });
+      setResult({ key: scope, data: data?.data ?? emptyTrainingContext, version: data?.version ?? 0, available: true, canEdit: data?.canEdit });
     })().catch(() => { if (active) setResult({ key: scope, data: emptyTrainingContext, version: 0, available: true, error: 'Goals and limitations could not be loaded.' }); });
     return () => { active = false; };
-  }, [clientId, key, scope]);
+  }, [clientId, key, scope, reload]);
   const current = result?.key === scope ? result : undefined;
-  const save = async (data: TrainingContext) => {
-    if (!current || current.error || !current.available) throw Error('Client context is unavailable.');
+  const save = async (data: TrainingContext, expected?: number) => {
+    if (!current || current.error || !current.available || current.canEdit === false) throw Error('Client context is unavailable.');
     if (!supabase) {
       localStorage.setItem(key, JSON.stringify(data));
       setResult({ key: scope, data, version: 0, available: true });
       return;
     }
-    const reply = await supabase.rpc('pf_save_training_context', { p_client: clientId, p_version: current.version, p_data: data });
-    if (reply.error || !Number.isInteger(reply.data)) throw Error('Client context could not be saved. Reopen the client before retrying.');
-    setResult({ key: scope, data, version: reply.data, available: true });
+    const reply = await supabase.rpc('pf_save_training_context', { p_client: clientId, p_version: expected ?? current.version, p_data: data });
+    if (reply.error?.code === '40001') {
+      refresh();
+      throw Error('Another coach saved changes. Review the latest version below before retrying.');
+    }
+    if (reply.error?.code === '42501') throw Error('Your account can no longer edit this profile. Your draft is still here.');
+    if (reply.error || !Number.isInteger(reply.data)) throw Error('Could not save goals and limitations. Your draft is still here. Try again.');
+    setResult({ key: scope, data, version: reply.data, available: true, canEdit: current.canEdit });
   };
-  return { data: current?.data, version: current?.version, error: current?.error, available: !(supabase && legacyCoachPrograms) && current?.available !== false, save };
+  return { data: current?.data, version: current?.version, error: current?.error, available: !(supabase && legacyCoachPrograms) && current?.available !== false, canEdit: current?.canEdit, refresh, save };
 }

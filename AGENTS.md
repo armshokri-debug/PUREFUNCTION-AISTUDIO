@@ -77,3 +77,11 @@ The Phase 1 coach candidate is scoped to the four coach reports. Preserve the or
 Pinned from the published coach baseline with PR #97 feature changes and necessary Phase 1 SQL only. See [trainer library acceptance]( docs/TRAINER_PROGRAM_LIBRARY.md). CI and actual Contabo schema acceptance remain pending at creation. Do not uninstall populated trainer schema, merge, or deploy without the owner's explicit approval.
 
 The [Contabo coach schema compatibility record](docs/CONTABO_COACH_SCHEMA_COMPATIBILITY.md) pins the observed batch-present inventory and the secure frontend rollback.
+
+## Coach collaboration review — 2026-12-12
+
+The candidate starts at the verified Contabo checkpoint `1caac7b`. See [the coach collaboration audit](docs/COACH_COLLABORATION.md) for access rules, review gates and the data-preserving rollback.
+
+## Contabo collaboration release package — 2026-12-12
+
+One reproducible, review-only package: `scripts/migration/render-contabo-collaboration-release.mjs` renders the single additive migration (preflight, `coach_collaboration.sql`, postflight, one transaction), `scripts/migration/package-contabo-release.mjs` assembles it with the runbook and `SHA256SUMS`, and CI publishes it as the `coach-collaboration-release` artifact. Read [the release package runbook](docs/CONTABO_COLLABORATION_RELEASE.md). The package applies no previously deployed migration and deletes no rows. Deployment, merge and production changes still require explicit owner approval.
