@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import stat
 import sys
+sys.dont_write_bytecode = True  # Never mutate a sealed operator installation.
 import types
 
 BASE = "16ebf116a37290a68889267c1a88f8b75de00cb6"

@@ -113,7 +113,13 @@ def build(root, candidate, output):
     git(root, "merge-base", "--is-ancestor", BASE, candidate)
     need(not git(root, "diff", "--name-only", BASE, candidate, "--", "supabase/proposals", "supabase/migrations"),
          "DATABASE_DIFF_REFUSED")
-    payload = {name: git(root, "show", candidate + ":scripts/release/" + name) for name in FILES}
+    payload = {}
+    for name in FILES:
+        path = "scripts/release/" + name
+        listing = git(root, "ls-tree", candidate, "--", path).decode()
+        need(re.fullmatch(r"100(?:644|755) blob [0-9a-f]{40}\t" + re.escape(path) + "\n", listing),
+             "SOURCE_MODE_REFUSED")
+        payload[name] = git(root, "show", candidate + ":" + path)
     raw = encode(candidate, tree, payload)
     decode(raw, candidate, sha(raw))
     need(encode(candidate, tree, payload) == raw, "NONDETERMINISTIC_PACKAGE")
@@ -148,10 +154,40 @@ def verify_installed(root, files):
             continue
         name = path.relative_to(root).as_posix()
         need(stat.S_ISREG(item.st_mode) and item.st_uid == 0 and item.st_nlink == 1
-             and not item.st_mode & 0o022 and name in files and path.read_bytes() == files[name],
+             and not item.st_mode & 0o222 and name in files
+             and item.st_size == len(files[name]) and path.read_bytes() == files[name],
              "INSTALLED_FILE_MISMATCH")
         found.add(name)
     need(found == set(files), "INSTALLED_INCOMPLETE")
+
+
+def install_into(root, candidate, files):
+    need(os.geteuid() == 0 and sys.flags.isolated, "ROOT_ISOLATED_PYTHON_REQUIRED")
+    protected_directory(root)
+    need(hex_value(candidate, 40) and set(files) == {*FILES, MANIFEST}, "INSTALL_INPUTS")
+    destination = root / candidate
+    if not os.path.lexists(destination):
+        scratch = Path(tempfile.mkdtemp(prefix=".operator-", dir=root))
+        try:
+            for name, data in files.items():
+                target = scratch / name
+                target.parent.mkdir(mode=0o755, exist_ok=True)
+                with target.open("xb") as stream:
+                    stream.write(data)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                target.chmod(0o444)
+            sync_dir(scratch / "verified")
+            sync_dir(scratch)
+            verify_installed(scratch, files)
+            need(not os.path.lexists(destination), "OPERATOR_DESTINATION_EXISTS")
+            scratch.rename(destination)
+            sync_dir(root)
+        finally:
+            if scratch.exists():
+                shutil.rmtree(scratch)
+    verify_installed(destination, files)
+    return destination
 
 
 def install(candidate, files):
@@ -164,33 +200,12 @@ def install(candidate, files):
             folder.mkdir(mode=0o755)
             sync_dir(folder.parent)
         protected_directory(folder)
-    destination = root / candidate
-    if not os.path.lexists(destination):
-        scratch = Path(tempfile.mkdtemp(prefix=".operator-", dir=root))
-        try:
-            for name, data in files.items():
-                target = scratch / name
-                target.parent.mkdir(mode=0o755, exist_ok=True)
-                with target.open("xb") as stream:
-                    stream.write(data)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                target.chmod(0o644)
-            sync_dir(scratch / "verified")
-            sync_dir(scratch)
-            verify_installed(scratch, files)
-            need(not os.path.lexists(destination), "OPERATOR_DESTINATION_EXISTS")
-            scratch.rename(destination)
-            sync_dir(root)
-        finally:
-            if scratch.exists():
-                shutil.rmtree(scratch)
-    verify_installed(destination, files)
+    install_into(root, candidate, files)
     print("RESULT: OPERATOR_INSTALLED_NOT_ACTIVATED " + candidate)
 
 
 def read_archive(path):
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
         need(stat.S_ISREG(info.st_mode) and info.st_size <= LIMIT, "ARCHIVE_FILE")
@@ -227,11 +242,47 @@ def self_test(reference):
     print("PASS: deterministic operator archive, exact candidate binding, tamper and traversal refusal")
 
 
+def installation_test(reference):
+    # Exercise the actual root installer in a disposable directory, not /opt.
+    need(os.geteuid() == 0 and sys.flags.isolated, "ROOT_ISOLATED_PYTHON_REQUIRED")
+    payload = {name: name.encode() for name in FILES}
+    payload["verified/contabo-collaboration-v5.sh"] = reference.read_bytes()
+    candidate = "a" * 40
+    raw = encode(candidate, "b" * 40, payload)
+    _, files = decode(raw, candidate, sha(raw))
+    with tempfile.TemporaryDirectory(prefix="pf-operator-install-test-") as tmp:
+        parent = Path(tmp)
+        dest = install_into(parent, candidate, files)
+        need(install_into(parent, candidate, files) == dest, "REPEAT_INSTALL")
+        sample = dest / "contabo-cutover.py"
+        sample.chmod(0o644)
+        sample.write_bytes(b"tampered")
+        sample.chmod(0o444)
+        try:
+            install_into(parent, candidate, files)
+        except ValueError as exc:
+            need(str(exc) == "INSTALLED_FILE_MISMATCH", "WRONG_TAMPER_REFUSAL")
+        else:
+            raise AssertionError("tampered install accepted")
+        need(sample.read_bytes() == b"tampered", "TAMPER_OVERWRITTEN")
+        sample.unlink()
+        sample.symlink_to(dest / "frontend-lifecycle.py")
+        try:
+            install_into(parent, candidate, files)
+        except ValueError as exc:
+            need(str(exc) == "INSTALLED_FILE_MISMATCH", "WRONG_LINK_REFUSAL")
+        else:
+            raise AssertionError("symlink accepted")
+        need(sample.is_symlink(), "SYMLINK_OVERWRITTEN")
+        need(set(p.name for p in parent.iterdir()) == {candidate}, "SCRATCH_LEAK")
+    print("PASS: actual root installer on disposable path; immutable files, repeat, tamper and symlink refusal")
+
+
 if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
-    for name in ("self-test", "build", "verify", "install"):
+    for name in ("self-test", "installation-test", "build", "verify", "install"):
         modes.add_argument("--" + name, action="store_true")
     parser.add_argument("--candidate")
     parser.add_argument("--archive", type=Path)
@@ -241,6 +292,8 @@ if __name__ == "__main__":
     try:
         if args.self_test:
             self_test(Path(__file__).resolve().parent / "verified" / "contabo-collaboration-v5.sh")
+        elif args.installation_test:
+            installation_test(Path(__file__).resolve().parent / "verified" / "contabo-collaboration-v5.sh")
         elif args.build:
             need(args.repo and args.archive, "BUILD_INPUTS")
             build(args.repo, args.candidate, args.archive)

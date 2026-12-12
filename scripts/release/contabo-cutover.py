@@ -17,6 +17,7 @@ import shutil
 import stat
 import subprocess
 import sys
+sys.dont_write_bytecode = True  # Never mutate a sealed operator installation.
 import tempfile
 import types
 

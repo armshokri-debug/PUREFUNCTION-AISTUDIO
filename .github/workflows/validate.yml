@@ -53,6 +53,7 @@ jobs:
           python3 scripts/release/contabo-prepare.py --self-test
           python3 scripts/release/contabo-cutover.py --self-test
           python3 scripts/release/operator-package.py --self-test
+          sudo /usr/bin/python3 -I scripts/release/operator-package.py --installation-test
           digest="$(sha256sum "$RUNNER_TEMP/frontend-plan.json" | cut -d' ' -f1)"
           node scripts/release/frontend-stage.mjs "$RUNNER_TEMP/frontend-plan.json" "$REVIEWED_HEAD" "$digest" dist "$RUNNER_TEMP"
       - name: Publish review-only frontend inventory
@@ -146,8 +147,8 @@ jobs:
           python3 scripts/release/operator-package.py --build --repo "$PWD" --candidate "$REVIEWED_HEAD" --archive "$archive"
           digest="$(sha256sum "$archive" | cut -d' ' -f1)"
           python3 scripts/release/operator-package.py --verify --candidate "$REVIEWED_HEAD" --archive "$archive" --sha256 "$digest"
-          printf '%s  operator.tar.gz\n' "$digest" > "$RUNNER_TEMP/pf-operator-package/SHA256SUMS"
           cp scripts/release/operator-package.py "$RUNNER_TEMP/pf-operator-package/operator-package.py"
+          (cd "$RUNNER_TEMP/pf-operator-package" && sha256sum operator.tar.gz operator-package.py > SHA256SUMS && sha256sum -c SHA256SUMS)
       - name: Publish reviewed Contabo operator package
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/production-consolidation'
         uses: actions/upload-artifact@v4
