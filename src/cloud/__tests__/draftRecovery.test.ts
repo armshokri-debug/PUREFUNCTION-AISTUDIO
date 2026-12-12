@@ -4,6 +4,9 @@ import {
   DRAFT_MAX_AGE_MS,
   DRAFT_MAX_BYTES,
   clearPendingDrafts,
+  openDraftSession,
+  readDraftReview,
+  type DraftLockRequest,
   pendingDraftKey,
   readPendingDrafts,
   writePendingDrafts,
@@ -118,4 +121,90 @@ it('preserves independent edits and quarantines an overwritten draft version for
   expect(readDraftReview('a', storage)?.clients).toEqual(old.clients);
   expect(readDraftReview('b', storage)).toBeNull();
   expect(writePendingDrafts('a', next, null)).toBe(false);
+});
+
+function directoryStorage() {
+  const values = new Map<string, string>();
+  let denyWrites = false;
+  return {
+    get length() { return values.size; },
+    key: (i: number) => [...values.keys()][i] ?? null,
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { if (denyWrites) throw Error('quota'); values.set(key, value); },
+    removeItem: (key: string) => { values.delete(key); },
+    deny: (value: boolean) => { denyWrites = value; }
+  };
+}
+function fakeLocks(): DraftLockRequest {
+  const held = new Set<string>();
+  return async (name, use) => {
+    if (held.has(name)) { await use(false); return; }
+    held.add(name);
+    try { await use(true); } finally { held.delete(name); }
+  };
+}
+const writer = (i: number) => String(i).padStart(36, '0');
+describe('independent document journals', () => {
+  it('does not let another active tab clear a pending snapshot; adopts it after close', async () => {
+    const storage = directoryStorage(), locks = fakeLocks();
+    const a = (await openDraftSession('a', storage, locks, writer(1)))!;
+    expect(writePendingDrafts('a', draftBody(), a.storage)).toBe(true);
+    const b = (await openDraftSession('a', storage, locks, writer(2)))!;
+    expect(readPendingDrafts('a', b.storage)).toBeNull();
+    expect(clearPendingDrafts('a', b.storage)).toBe(true);
+    expect(readPendingDrafts('a', a.storage)?.clients).toEqual(draftBody().clients);
+    a.close();
+    expect(writePendingDrafts('a', draftBody(), a.storage)).toBe(false);
+    const c = (await openDraftSession('a', storage, locks, writer(3)))!;
+    expect(readPendingDrafts('a', c.storage)?.clients).toEqual(draftBody().clients);
+    expect(clearPendingDrafts('b', c.storage)).toBe(false);
+    expect(clearPendingDrafts('a', c.storage)).toBe(true);
+    b.close(); c.close();
+    const d = (await openDraftSession('a', storage, locks, writer(4)))!;
+    expect(readPendingDrafts('a', d.storage)).toBeNull();
+    d.close();
+  });
+  it('quarantines both divergent entries and preserves independent records', async () => {
+    const storage = directoryStorage(), locks = fakeLocks();
+    const a = (await openDraftSession('a', storage, locks, writer(1)))!;
+    const b = (await openDraftSession('a', storage, locks, writer(2)))!;
+    const original = draftBody();
+    const other = { clients: [{ ...original.clients[0], row: '{"other":true}' }], workouts: [] };
+    expect(writePendingDrafts('a', original, a.storage)).toBe(true);
+    expect(writePendingDrafts('a', other, b.storage)).toBe(true);
+    a.close(); b.close();
+    const c = (await openDraftSession('a', storage, locks, writer(3)))!;
+    expect(readPendingDrafts('a', c.storage)?.clients).toEqual([]);
+    expect(readPendingDrafts('a', c.storage)?.workouts).toEqual(original.workouts);
+    expect(readDraftReview('a', c.storage)?.clients).toEqual([original.clients[0], other.clients[0]]);
+    c.close();
+  });
+  it('retains the original when adoption exceeds quota; does not touch another account', async () => {
+    const storage = directoryStorage(), locks = fakeLocks();
+    expect(writePendingDrafts('a', draftBody(), storage)).toBe(true);
+    expect(writePendingDrafts('b', draftBody(), storage)).toBe(true);
+    storage.deny(true);
+    const a = (await openDraftSession('a', storage, locks, writer(1)))!;
+    expect(a.warning).not.toBeNull();
+    expect(readPendingDrafts('a', storage)).not.toBeNull();
+    expect(readPendingDrafts('b', storage)).not.toBeNull();
+    expect(readPendingDrafts('a', a.storage)).toBeNull();
+    a.close(); storage.deny(false);
+    const b = (await openDraftSession('a', storage, locks, writer(2)))!;
+    expect(readPendingDrafts('a', b.storage)).not.toBeNull();
+    expect(readPendingDrafts('a', storage)).toBeNull();
+    expect(readPendingDrafts('b', storage)).not.toBeNull();
+    b.close();
+  });
+  it('refuses recovery without locks and does not overwrite an existing writer identity', async () => {
+    const storage = directoryStorage(), locks = fakeLocks();
+    expect(await openDraftSession('a', storage, null, writer(1))).toBeNull();
+    const a = (await openDraftSession('a', storage, locks, writer(1)))!;
+    writePendingDrafts('a', draftBody(), a.storage);
+    a.close();
+    expect(await openDraftSession('a', storage, locks, writer(1))).toBeNull();
+    const b = (await openDraftSession('a', storage, locks, writer(2)))!;
+    expect(readPendingDrafts('a', b.storage)).not.toBeNull();
+    b.close();
+  });
 });

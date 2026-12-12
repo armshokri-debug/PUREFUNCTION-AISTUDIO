@@ -1198,6 +1198,12 @@ const today = iso(new Date());
   await RC.context().setOffline(true);
   await setsRC.fill('13');
   await setsRC.blur();
+  const rcJournal = await RC.evaluate(() => Object.keys(localStorage).filter(key => key.includes('pf.cloud.pending.v1.') && key.includes('.tab.') && !key.endsWith('.review')).find(key => {
+    try { return JSON.parse(localStorage.getItem(key)).workouts.some(entry => JSON.parse(entry.row).data.blocks[0].sets === 13); } catch { return false; }
+  }));
+  ok(Boolean(rcJournal), 'offline edit has its own document journal');
+  await C.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  ok(await RC.evaluate(key => localStorage.getItem(key) !== null, rcJournal), 'another active tab cannot clear the offline document journal');
   await RC.close(); // unexpected browser closure with the work unsaved
   await C.context().setOffline(false);
   ok(mock.db.workouts.find(x => x.id === w.id)?.data.blocks[0].sets !== 13, 'closed session never wrote the offline edit');

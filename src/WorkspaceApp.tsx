@@ -70,7 +70,6 @@ import { ClientTodayView } from './components/client/ClientTodayView';
 import { ClientProgressView } from './components/client/ClientProgressView';
 import { ClientWorkspaceNavigation } from './components/coach/ClientWorkspaceNavigation';
 import { ClientTrainingContext } from './components/coach/ClientTrainingContext';
-import { readDraftReview } from './cloud/draftRecovery';
 import { GoalsPanel } from './components/coach/GoalsPanel';
 
 const COACH_NAV_ITEMS: {
@@ -93,7 +92,7 @@ const COACH_NAV_ITEMS: {
 export function CloudApp({ profile }: { profile: Profile }) {
   const { signOut } = useSession();
   const store = useCloudClientsStore(profile);
-  const reviewDraft = store.loaded ? readDraftReview(profile.id) : null;
+  const reviewDraft = store.reviewDraft;
   if (!store.loaded) return <LoadingScreen label="Loading your data…" />;
   if (store.loadError) return <div className="max-w-md mx-auto p-6 break-words" role="alert">
     <h1 className="text-xl font-bold mb-3">Data needs a fresh load</h1>
@@ -131,6 +130,18 @@ export function CloudApp({ profile }: { profile: Profile }) {
             <button className="mt-2 min-h-[32px] underline" onClick={() => window.location.reload()}>
               Reload latest data
             </button>
+          </div>
+        </div>
+      )}
+      {store.draftStorageWarning && (
+        <div role="alert" className="max-w-5xl mx-auto px-4 pt-3">
+          <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            <p>{store.draftStorageWarning}</p>
+            <button type="button" className="min-h-[44px] underline" onClick={() => {
+              const data = store.exportPendingDrafts();
+              const url = URL.createObjectURL(new Blob([JSON.stringify({ saved: false, ...data }, null, 2)], { type: 'application/json' }));
+              const link = document.createElement('a'); link.href = url; link.download = 'pure-function-unsaved-changes.json'; link.click(); URL.revokeObjectURL(url);
+            }}>Download unsaved changes</button>
           </div>
         </div>
       )}
