@@ -410,7 +410,24 @@ try {
   await verifyProfileRebase('migrated',coach,cid,head,password);
 
   stage = 'coach collaboration on native Auth, PostgREST and private Realtime';
-  adminSql(readFileSync(new URL('../../supabase/proposals/coach_collaboration.sql', import.meta.url), 'utf8'));
+  // Apply the packaged release (preflight + migration + postflight), exactly as
+  // the approved operator would, so its guards are exercised on a real stack.
+  const { collaborationReleaseSql } = await import('../migration/render-contabo-collaboration-release.mjs');
+  adminSql(collaborationReleaseSql());
+  // A replay must be refused before any change, while the stack stays healthy.
+  // The rendered statement opens and aborts its own transaction, so psql exits
+  // on the raise and the next command only confirms the backend is usable.
+  const collabReplay = collaborationReleaseSql().replace(/COMMIT;\s*$/, () => '');
+  let replayRefused = false;
+  try { adminSql(collabReplay); } catch (error) {
+    // execFileSync failures carry the captured stderr, not stdout.
+    replayRefused = /55000|already applied/i.test(
+      [error?.stderr, error?.stdout, error?.message].map(v => String(v ?? '')).join(' '));
+  }
+  assert(replayRefused, 'packaged collaboration release must refuse a second application');
+  // psql runs each docker exec in its own session, so the aborted transaction is
+  // gone; confirm the release objects are still in place and writable.
+  assert.equal(adminSql("SELECT count(*) FROM pg_proc WHERE proname='pf_write_coach_note' AND pronamespace='public'::regnamespace"), '1');
   const memberId = (await ok('assigned coach identity', otherCoach.auth.getUser())).user.id;
   const thirdCoach = await account(third);
   const thirdId = (await ok('unassigned coach identity', thirdCoach.auth.getUser())).user.id;

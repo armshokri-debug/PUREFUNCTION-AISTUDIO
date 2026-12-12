@@ -28,6 +28,7 @@ async function snapshot(db) {
 }
 async function main(){
   const { coachReleaseSql } = await import('../../../scripts/migration/render-contabo-coach-release.mjs');
+  const { collaborationReleaseSql } = await import('../../../scripts/migration/render-contabo-collaboration-release.mjs');
   const admin=connect('postgres'); await admin.connect();
   const clients=[]; const names=[];
   async function fresh(tag){
@@ -75,7 +76,14 @@ async function main(){
     assert.deepEqual(await snapshot(db),before);
     assert.ok((await db.query("SELECT to_regprocedure('public.pf_list_trainer_programs()') AS rpc")).rows[0].rpc);
     console.log('PASS populated uninstall rejected; programs, workouts, notes, context, receipts and revisions unchanged');
-    await db.query(read('supabase/proposals/coach_collaboration.sql'));
+    // The packaged release (preflight + migration + postflight) is what ships;
+    // exercise exactly that, and prove a replay is refused before any change.
+    await db.query(collaborationReleaseSql());
+    const replay = collaborationReleaseSql().replace(/COMMIT;\s*$/, () => '');
+    await assert.rejects(db.query(replay), e => e.code === '55000');
+    await db.query('ROLLBACK');
+    assert.ok((await db.query("SELECT to_regprocedure('public.pf_write_coach_note(text,text,bigint,text,boolean,boolean)') AS rpc")).rows[0].rpc);
+    console.log('PASS packaged collaboration release applies once and refuses a replay before any change');
     await db.query(read('supabase/qa/phase1/coach-collaboration.sql'));
     // Race two verified coaches using identical versions, over separate connections.
     for (const [actor, connection] of [[1,db],[3,copy]]) {

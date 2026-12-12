@@ -71,6 +71,36 @@ jobs:
           node e2e/program-template-preview.cjs dist-coach-rollback
 
       # Private review only; never build with live keys or deploy from this workflow.
+      - name: Assemble coach-collaboration release package
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/coach-collaboration'
+        env:
+          REVIEWED_HEAD: ${{ github.event.pull_request.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$REVIEWED_HEAD" =~ ^[0-9a-f]{40}$ ]]
+          # The tested PR merge must have exactly the candidate's source tree.
+          test "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "$REVIEWED_HEAD^{tree}")"
+          node --check scripts/migration/render-contabo-collaboration-release.mjs
+          node --check scripts/migration/package-contabo-release.mjs
+          bundle="$RUNNER_TEMP/coach-collaboration-release"
+          node scripts/migration/package-contabo-release.mjs --out "$bundle"
+          (cd "$bundle" && sha256sum -c SHA256SUMS)
+          test -s "$bundle/sql/contabo-collaboration-release.sql"
+          test -s "$bundle/sql/coach_collaboration_rollback.sql"
+          # One application only: the package must never carry the already
+          # deployed coach release SQL.
+          if grep -rq 'coaching_intelligence_phase1\|trainer_program_library' "$bundle/sql"; then
+            echo 'BLOCKED: package must not replay previously applied migrations'; exit 1
+          fi
+      - name: Publish review-only coach-collaboration package
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/coach-collaboration'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coach-collaboration-release
+          path: ${{ runner.temp }}/coach-collaboration-release/
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Assemble independent coach release handoff
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'release/coach-program-library'
         env:
