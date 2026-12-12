@@ -52,6 +52,7 @@ jobs:
           python3 scripts/release/contabo-baseline.py --self-test --reference scripts/release/verified/contabo-collaboration-v5.sh
           python3 scripts/release/contabo-prepare.py --self-test
           python3 scripts/release/contabo-cutover.py --self-test
+          python3 scripts/release/operator-package.py --self-test
           digest="$(sha256sum "$RUNNER_TEMP/frontend-plan.json" | cut -d' ' -f1)"
           node scripts/release/frontend-stage.mjs "$RUNNER_TEMP/frontend-plan.json" "$REVIEWED_HEAD" "$digest" dist "$RUNNER_TEMP"
       - name: Publish review-only frontend inventory
@@ -134,6 +135,27 @@ jobs:
           test "${#bundles[@]}" -eq 1
           receipt_digest="$(sha256sum "${bundles[0]}/TRANSITION.json" | cut -d' ' -f1)"
           sudo /usr/bin/python3 scripts/release/frontend-lifecycle.py --rehearse "${bundles[0]}" --receipt-sha256 "$receipt_digest" --drop-privileges
+      - name: Assemble reviewed Contabo operator package
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/production-consolidation'
+        env:
+          REVIEWED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/pf-operator-package"
+          archive="$RUNNER_TEMP/pf-operator-package/operator.tar.gz"
+          python3 scripts/release/operator-package.py --build --repo "$PWD" --candidate "$REVIEWED_HEAD" --archive "$archive"
+          digest="$(sha256sum "$archive" | cut -d' ' -f1)"
+          python3 scripts/release/operator-package.py --verify --candidate "$REVIEWED_HEAD" --archive "$archive" --sha256 "$digest"
+          printf '%s  operator.tar.gz\n' "$digest" > "$RUNNER_TEMP/pf-operator-package/SHA256SUMS"
+          cp scripts/release/operator-package.py "$RUNNER_TEMP/pf-operator-package/operator-package.py"
+      - name: Publish reviewed Contabo operator package
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/production-consolidation'
+        uses: actions/upload-artifact@v4
+        with:
+          name: consolidation-contabo-operator-review
+          path: ${{ runner.temp }}/pf-operator-package
+          if-no-files-found: error
+          retention-days: 7
       - name: Publish cloud transition review inventories
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/production-consolidation'
         uses: actions/upload-artifact@v4
