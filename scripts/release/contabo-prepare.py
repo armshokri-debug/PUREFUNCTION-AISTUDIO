@@ -139,7 +139,7 @@ def prepare(args):
     need(re.fullmatch(r"[a-f0-9]{40}", args.candidate) and args.candidate != BASE
          and baseline.digest(args.plan_sha256), "CANDIDATE_IDENTITY")
     reference = HERE / "verified" / "contabo-collaboration-v5.sh"
-    with baseline.locked_evidence(reference) as (worker, helper, manifest, attestation, backup_name):
+    with baseline.locked_evidence(reference) as (worker, helper, manifest, attestation, backup_name, assert_current):
         parent = worker.STATE / "frontend-prepared"
         private_directory(parent)
         destination = parent / args.candidate
@@ -171,6 +171,8 @@ def prepare(args):
                  and all(k in expected or k.startswith("assets/") for k in rollback), "ROLLBACK_BASELINE")
             print("PASS: actual baseline and reviewed candidate staged; no SQL", flush=True)
             worker.sandbox_nginx(helper)
+            print("CHECK: exact staged candidate and rollback on unprivileged isolated Nginx", flush=True)
+            lifecycle.rehearse_unprivileged(transition, receipt_digest)
             print("CHECK: authenticated fresh backup restore in disposable resources", flush=True)
             # Restore data is destroyed before publication of the stage.
             with tempfile.TemporaryDirectory(prefix="pf-frontend-restore-", dir="/var/tmp") as tmp:
@@ -184,11 +186,14 @@ def prepare(args):
                       "planSha256": args.plan_sha256, "transitionSha256": receipt_digest,
                       "baselineEvidence": attestation, "restore": restored,
                       "nginxRendererSandbox": "PASS",
-                      "actualCandidateLifecycle": "REQUIRES_SEPARATE_HOST_REHEARSAL",
+                      "actualCandidateLifecycle": "PASS_ISOLATED_UNPRIVILEGED",
                       "database": {"mode": "retain", "migrations": []}}
             frozen_file(transition / "BASELINE.json", manifest)
             frozen_file(transition / "PREPARATION.json", (json.dumps(record, sort_keys=True) + "\n").encode())
             sync_tree(transition)
+            # Check protected live receipts while still holding the shared lock,
+            # before publishing any successful preparation receipt.
+            assert_current()
             need(not os.path.lexists(destination), "STAGE_DESTINATION_CHANGED")
             transition.rename(destination)
             fsync_dir(parent)

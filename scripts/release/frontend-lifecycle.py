@@ -11,6 +11,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import shutil
 import signal
@@ -293,6 +294,7 @@ http {{
 
 
 def rehearse(bundle, expected_digest):
+    need(os.geteuid() != 0, "UNPRIVILEGED_REHEARSAL_REQUIRED")
     receipt = load_review(bundle, expected_digest)
     nginx = shutil.which("nginx") or "/usr/sbin/nginx"
     need(Path(nginx).is_file() and shutil.which("openssl"), "NGINX_OR_OPENSSL_REQUIRED")
@@ -369,9 +371,94 @@ def rehearse(bundle, expected_digest):
     print("RESULT: ISOLATED_FRONTEND_LIFECYCLE_PASS (review artifacts; no production access)", flush=True)
 
 
+def rehearse_unprivileged(bundle, expected_digest):
+    """Run the exact candidate lifecycle with no privileged Nginx process.
+
+    Only public frontend files and a reviewed manifest enter this scratch
+    area. The root-owned source and copy are never writable by the child.
+    No backup, operator key, environment secret, or live config is copied.
+    """
+    need(os.geteuid() == 0, "ROOT_WRAPPER_REQUIRED")
+    receipt = load_review(bundle, expected_digest)
+    account = pwd.getpwnam("nobody")
+    need(account.pw_uid != 0 and account.pw_gid != 0, "UNPRIVILEGED_ACCOUNT")
+    with tempfile.TemporaryDirectory(prefix="pf-public-rehearsal-", dir="/var/tmp") as tmp:
+        outer = Path(tmp)
+        copy = outer / "bundle"
+        copy.mkdir()
+        for label, files in receipt["roots"].items():
+            (copy / label).mkdir()
+            for name, digest in files.items():
+                target = copy / label / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                data = (bundle / label / name).read_bytes()
+                need(sha(data) == digest, "COPY_HASH_MISMATCH")
+                with target.open("xb") as stream:
+                    stream.write(data)
+                target.chmod(0o444)
+        raw = (bundle / "TRANSITION.json").read_bytes()
+        need(sha(raw) == expected_digest, "COPY_RECEIPT_HASH")
+        (copy / "TRANSITION.json").write_bytes(raw)
+        (copy / "TRANSITION.json").chmod(0o444)
+        for directory in [copy, *[p for p in copy.rglob("*") if p.is_dir()]]:
+            directory.chmod(0o555)
+        script = outer / "lifecycle.py"
+        script.write_bytes(Path(__file__).read_bytes())
+        script.chmod(0o444)
+        work = outer / "work"
+        work.mkdir()
+        os.chown(work, account.pw_uid, account.pw_gid)
+        work.chmod(0o700)
+        outer.chmod(0o711)
+        load_review(copy, expected_digest)
+        proc = subprocess.Popen(
+            ["/usr/bin/python3", "-I", str(script), "--rehearse", str(copy),
+             "--receipt-sha256", expected_digest],
+            user=account.pw_uid, group=account.pw_gid, extra_groups=[],
+            cwd=work, env={"PATH": "/usr/sbin:/usr/bin:/bin", "LC_ALL": "C",
+                           "HOME": str(work), "TMPDIR": str(work)},
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+        )
+        try:
+            stdout, stderr = proc.communicate(timeout=900)
+        except BaseException:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.communicate()
+            raise
+        # The child emits fixed test labels, not raw server data or credentials.
+        lines = stdout.decode(errors="replace").splitlines()
+        for line in lines:
+            if re.fullmatch(r"(?:PASS|RESULT): [A-Za-z0-9 ,;()_-]+", line):
+                print(line, flush=True)
+        if proc.returncode != 0:
+            reason = stderr.decode(errors="replace").strip()
+            if re.fullmatch(r"HOLD: [A-Z0-9_]+", reason):
+                raise Hold(reason.removeprefix("HOLD: "))
+            raise Hold("UNPRIVILEGED_LIFECYCLE_FAILED")
+        need("RESULT: ISOLATED_FRONTEND_LIFECYCLE_PASS (review artifacts; no production access)" in lines,
+             "LIFECYCLE_RECEIPT_MISSING")
+        load_review(copy, expected_digest)
+        load_review(bundle, expected_digest)
+    print("PASS: non-root Nginx rehearsal, immutable artifact copies and isolated process cleanup", flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rehearse", required=True, type=Path)
     parser.add_argument("--receipt-sha256", required=True)
+    parser.add_argument("--drop-privileges", action="store_true")
     args = parser.parse_args()
-    rehearse(args.rehearse.absolute(), args.receipt_sha256)
+    try:
+        if args.drop_privileges:
+            rehearse_unprivileged(args.rehearse.absolute(), args.receipt_sha256)
+        else:
+            rehearse(args.rehearse.absolute(), args.receipt_sha256)
+    except Hold as exc:
+        print("HOLD: " + str(exc), file=__import__("sys").stderr)
+        raise SystemExit(1)
+    except Exception as exc:
+        print("HOLD: " + type(exc).__name__ + "; private details withheld", file=__import__("sys").stderr)
+        raise SystemExit(1)

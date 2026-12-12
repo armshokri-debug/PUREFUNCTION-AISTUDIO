@@ -141,17 +141,19 @@ def locked_evidence(reference):
             "database": "retain",
             "migrations": [],
         }
-        yield worker, helper, baseline, result, backup_name
-        need([worker.sha_file(p) for p in paths] == hashes
-             and helper.CFG.read_bytes() == config, "EVIDENCE_DRIFT_AFTER_INSPECTION")
-        worker.tree(worker.NEW, expected, True)
+        def assert_current():
+            need([worker.sha_file(p) for p in paths] == hashes
+                 and helper.CFG.read_bytes() == config, "EVIDENCE_DRIFT_AFTER_INSPECTION")
+            worker.tree(worker.NEW, expected, True)
+            need(worker.db_mode(psql) == "applied", "DATABASE_CONTRACT_DRIFT")
+        yield worker, helper, baseline, result, backup_name, assert_current
     finally:
         os.close(fd)
 
 
 def evidence(reference):
-    with locked_evidence(reference) as (_, _, baseline, result, _):
-        pass
+    with locked_evidence(reference) as (_, _, baseline, result, _, assert_current):
+        assert_current()
     print("RESULT: " + json.dumps(result, sort_keys=True), flush=True)
     return baseline
 
