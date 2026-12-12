@@ -1,0 +1,47 @@
+# Production consolidation
+
+The integration target is `16ebf116a37290a68889267c1a88f8b75de00cb6`, the reported and pinned Contabo checkpoint. This branch is a review candidate. The integration uses only the five application commits unique to PR #99. No schema proposal, auth provisioner, product redesign, or production workflow was replayed.
+
+## All open pull requests
+
+The comparison uses each PR's declared GitHub base and head. An ancestor is already present in the pinned checkpoint. A separate review item has not been closed or merged.
+
+| PR | Base and head | Integration decision |
+| --- | --- | --- |
+| #100 | `baseline/contabo-1caac7b` → `feat/coach-collaboration` | Exact production head |
+| #99 | `release/coach-program-library` → `fix/coach-reliability-video-audit` | Port five persistence commits; superseded by this branch |
+| #98 | `feat/phase1-coach-acceptance` → `release/coach-program-library` | Ancestor of production; no replay |
+| #97 | `release/phase4-integration` → `feat/trainer-program-library` | Stacked on #96; trainer work overlaps #98 and production |
+| #96 | `main` → `release/phase4-integration` | Commercial and operational changes; separately review remaining tenant surfaces |
+| #95 | `main` → `feat/phase1-coach-acceptance` | Ancestor of production; no replay |
+| #94 | `feat/premium-anatomy` → `feat/photo-anatomy` | Depends on #93; conflicts with approved schematic design |
+| #93 | `main` → `feat/premium-anatomy` | Experimental assessment design; exclude |
+| #92 | `main` → `security/credential-boundary-2026-12` | Separate production credential/export controls; requires owner review |
+| #91 | `main` → `release/2026-12` | Commercial release overlaps #89 and #96; do not replay SQL |
+| #90 | `main` → `feat/crm-lead-management` | Independent CRM feature; outside this release |
+| #89 | `main` → `feat/coaching-intelligence-20261205` | Phase 1 overlaps #95/#98; review schema coverage before any consolidation |
+| #85 | `main` → `feat/white-label-foundation` | Older independent deployment foundation; conflicts with current Contabo lifecycle |
+| #84 | `main` → `feat/custom-exercise-form` | Older exercise work overlaps deployed library; separate coach acceptance |
+| #52 | `main` → `qa/hosted-api-budget-smoke-20261128` | Hosted QA-specific smoke; keep off production release |
+| #50 | `main` → `safety/cloud-sync-retry-20261128` | Overlaps record sync and bounded retries; retain current per-record path |
+| #49 | `main` → `safety/api-budget-hardening-20261128` | Service budget change; requires independent service acceptance |
+| #48 | `main` → `safety/rls-performance-20261128` | Potentially competing RLS version; isolate and verify against current schema |
+| #47 | `main` → `safety/deletion-recovery-hardening-20261128` | Overlaps client deletion and metadata; independent acceptance required |
+| #29 | `main` → `qa/referral-rpc-parity-20261122` | QA referral permissions only; do not promote to production wholesale |
+| #5 | `main` → `qa/first-verified-drive-backup` | Operational backup evidence; newer releases already have separate recovery gates |
+
+## Recovery contract
+
+The production record-sync engine remains the only writer. Restoring a draft requires explicit action after an RLS-scoped load, uses the acknowledged version for edits and rejects duplicate occupied workout slots. Unsaved writes continue to use per-record isolation and the existing atomic batch for grouped workouts. New edits can be stored while a previous draft awaits review. Overlapping and skipped drafts are quarantined in bounded account-keyed storage. An explicit export includes review entries for clients present in the active roster. Browser storage limits, concurrent tabs editing the same local draft, and eviction are remaining constraints. Database CAS still blocks stale writes.
+
+## Release and monitoring
+
+`scripts/release/frontend-plan.mjs` makes a versioned, deterministic file inventory and rejects schema-changing candidates. The reviewed V5 tool is archived by byte identity as an operational and rollback reference, tied to the older collaboration rollout. Its SQL must not be replayed against the pinned checkpoint. A candidate-specific Contabo activation wrapper and isolated restore rehearsal with its final frontend artifacts are release gates. Production activation and rollback require owner approval. The existing monitor uses a bounded machine-code allowlist, session generations and explicit endpoint configuration. Keep it dark until the operator approves and validates the endpoint. Drafts, identifiers, credentials and workout contents do not belong in monitoring.
+
+## SFP
+
+Reviewed the SFP catalog, including project persistence, authorization, backup primitives and release workflow. The SFP separation of review evidence, versioned artifacts and promotion is reused in the frontend plan. Pure Function retains its existing server-scoped roster, Supabase compare-and-set, atomic batch and deployment journals. No generic persistence adapter was installed because it does not replace these application-specific contracts.
+
+## Acceptance and milestone
+
+CI runs baseline application regression, PostgreSQL 17 proposal acceptance and native isolated Supabase checks. Review the exact draft head and its Actions results. Complete a candidate-specific Contabo rehearsal, verify browser behavior with synthetic coach and client accounts, and obtain owner approval before any production change.

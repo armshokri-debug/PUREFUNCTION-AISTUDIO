@@ -39,6 +39,22 @@ jobs:
       - run: node e2e/pwa.cjs dist-base /PUREFUNCTION-AISTUDIO/
       - run: docker build -t pf-monitor-ci server/monitor
       - run: npm run build
+      - name: Verify the consolidation release plan
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/production-consolidation'
+        env:
+          REVIEWED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "$REVIEWED_HEAD^{tree}")"
+          node scripts/release/frontend-plan.mjs "$REVIEWED_HEAD" dist > "$RUNNER_TEMP/frontend-plan.json"
+          node scripts/release/frontend-plan.mjs "$REVIEWED_HEAD" dist | cmp "$RUNNER_TEMP/frontend-plan.json" -
+      - name: Publish review-only frontend inventory
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/production-consolidation'
+        uses: actions/upload-artifact@v4
+        with:
+          name: consolidation-frontend-plan
+          path: ${{ runner.temp }}/frontend-plan.json
+          if-no-files-found: error
       - run: node e2e/responsive-check.cjs dist
       - run: node e2e/library.cjs dist visual-review
       - name: Save synthetic workspace screenshots
