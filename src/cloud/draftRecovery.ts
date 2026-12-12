@@ -199,11 +199,11 @@ export function readDraftReview(userId: string, storage: DraftStorage = localSto
  * Lock is held for its lifetime. Only abandoned journals can be adopted; two
  * active tabs never clear or replace each other's local drafts. No database
  * write is controlled by this lease. */
-export type DraftLockRequest = (name: string, use: (granted: boolean) => Promise<void>) => Promise<void>;
+export type DraftLockRequest = (name: string, use: (granted: boolean) => Promise<void>, wait?: boolean) => Promise<void>;
 export interface DraftSession {
   storage: NonNullable<DraftStorage>;
   warning: string | null;
-  close: () => void;
+  close: () => Promise<void>;
 }
 type DraftBody = Pick<PendingDrafts, 'clients' | 'workouts'>;
 const hasEntries = (body: DraftBody) => body.clients.length > 0 || body.workouts.length > 0;
@@ -211,23 +211,28 @@ const distinct = <T>(entries: T[]) => [...new Map(entries.map(entry => [JSON.str
 function browserLockRequest(): DraftLockRequest | null {
   try {
     if (typeof navigator === 'undefined' || !navigator.locks) return null;
-    return (name, use) => navigator.locks.request(name, { mode: 'exclusive', ifAvailable: true }, lock => use(Boolean(lock)));
+    return (name, use, wait) => navigator.locks.request(name, { mode: 'exclusive', ifAvailable: !wait }, lock => use(Boolean(lock)));
   } catch { return null; }
 }
 function writerId(): string {
   try { return globalThis.crypto.randomUUID(); } catch { return ''; }
 }
-function holdDraftLock(request: DraftLockRequest, key: string): Promise<(() => void) | null> {
+type ReleaseDraftLock = () => Promise<void>;
+function holdDraftLock(request: DraftLockRequest, key: string, wait = false): Promise<ReleaseDraftLock | null> {
   return new Promise(resolve => {
+    let finish!: () => void;
+    const finished = new Promise<void>(done => { finish = done; });
     try {
       void request('pf-draft-lock:' + key, async granted => {
         if (!granted) { resolve(null); return; }
         let release!: () => void;
         const held = new Promise<void>(done => { release = done; });
-        resolve(release);
+        // Releasing the callback is only the first step. Wait for the lock
+        // manager's request to settle before reporting that ownership ended.
+        resolve(() => { release(); return finished; });
         await held;
-      }).catch(() => resolve(null));
-    } catch { resolve(null); }
+      }, wait).then(finish, () => { resolve(null); finish(); });
+    } catch { resolve(null); finish(); }
   });
 }
 function partitionDrafts(bodies: DraftBody[]) {
@@ -267,14 +272,23 @@ export async function openDraftSession(userId: string, storage: DirectoryStorage
     setItem: (key, value) => storage.setItem(mapKey(key), value),
     removeItem: key => storage.removeItem(mapKey(key))
   };
+  let closing: Promise<void> | null = null;
   const session: DraftSession = { storage: adapter, warning: null,
-    close: () => { if (!closed) { closed = true; release(); } } };
-  const claims: (() => void)[] = [];
+    close: () => {
+      closed = true;
+      return closing ??= release();
+    } };
+  const claims: ReleaseDraftLock[] = [];
+  let releaseAdoption: ReleaseDraftLock | null = null;
   try {
+    // Serialize discovery and transfer for the account so two new tabs cannot
+    // partition abandoned journals and miss their same-record conflicts.
+    releaseAdoption = await holdDraftLock(request, base + '.adoption', true);
+    if (!releaseAdoption) { session.warning = adoptionWarning; return session; }
     // A collision must never overwrite an existing journal, even if the
     // random generator repeats or an injected test deliberately reuses an ID.
     if (storage.getItem(own) !== null || storage.getItem(own + '.review') !== null) {
-      session.close(); return null;
+      await session.close(); return null;
     }
     const slots = new Set<string>();
     for (let i = 0; i < storage.length; i++) {
@@ -334,5 +348,8 @@ export async function openDraftSession(userId: string, storage: DirectoryStorage
   } catch {
     session.warning = adoptionWarning;
     return session;
-  } finally { claims.forEach(unlock => unlock()); }
+  } finally {
+    await Promise.all(claims.map(unlock => unlock()));
+    if (releaseAdoption) await releaseAdoption();
+  }
 }

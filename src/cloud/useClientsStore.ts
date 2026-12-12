@@ -141,8 +141,8 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     let cancelled = false;
     let owned: DraftSession | null = null;
     const userId = profile?.id;
-    draftReady.current = userId ? openDraftSession(userId).then(value => {
-      if (cancelled) { value?.close(); return null; }
+    draftReady.current = userId ? openDraftSession(userId).then(async value => {
+      if (cancelled) { await value?.close(); return null; }
       owned = value;
       draftSession.current = value;
       setDraftStorageWarning(value?.warning ?? null);
@@ -150,7 +150,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     }) : Promise.resolve(null);
     return () => {
       cancelled = true;
-      owned?.close();
+      void owned?.close();
       if (draftSession.current === owned) draftSession.current = null;
     };
   }, [profile?.id]);
