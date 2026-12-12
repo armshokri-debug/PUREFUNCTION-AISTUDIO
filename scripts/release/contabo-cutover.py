@@ -12,6 +12,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import shutil
 import stat
@@ -51,7 +52,8 @@ def trusted_installation():
     need(os.geteuid() == 0 and sys.flags.isolated, "ROOT_ISOLATED_PYTHON_REQUIRED")
     for path in [HERE, *HERE.parents]:
         protected(path, True)
-    for name in ("contabo-cutover.py", "contabo-baseline.py", "frontend-lifecycle.py"):
+    for name in ("contabo-cutover.py", "contabo-baseline.py", "contabo-prepare.py",
+                 "frontend-lifecycle.py", "frontend-stage.mjs"):
         protected(HERE / name)
     protected(REFERENCE.parent, True)
     protected(REFERENCE)
@@ -144,7 +146,32 @@ def public_transition_root(path):
     need(stat.S_IMODE(path.stat().st_mode) == 0o755, "WEBROOT_TRAVERSAL_MODE")
 
 
-def publish_roots(worker, stage, output, transition):
+def verify_public_access(output, transition):
+    account = pwd.getpwnam("nobody")
+    need(account.pw_uid != 0 and account.pw_gid != 0, "UNPRIVILEGED_ACCOUNT")
+    # Open the real published paths, without a staging copy or a privileged
+    # reader. HTTPS/worker checks during preparation separately run Nginx.
+    paths = {str(output / label / name): digest
+             for label, files in transition["roots"].items() for name, digest in files.items()}
+    probe = ("import hashlib,json,sys; from pathlib import Path; "
+             "sys.exit(not all(hashlib.sha256(Path(p).read_bytes()).hexdigest()==h "
+             "for p,h in json.load(sys.stdin).items()))")
+    result = subprocess.run(["/usr/bin/python3", "-I", "-c", probe],
+                            input=json.dumps(paths).encode(), stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, cwd="/", env={"LC_ALL": "C"}, timeout=60,
+                            user=account.pw_uid, group=account.pw_gid, extra_groups=[])
+    need(result.returncode == 0, "UNPRIVILEGED_WEBROOT_READ_FAILED")
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def publish_roots(worker, stage, output, transition, assert_baseline):
     protected(output.parent, True)
     if not os.path.lexists(output):
         with tempfile.TemporaryDirectory(prefix=".pf-cutover-", dir=output.parent) as tmp:
@@ -165,40 +192,62 @@ def publish_roots(worker, stage, output, transition):
                     with dest.open("xb") as stream:
                         stream.write(data)
                         stream.flush()
+                        os.fchmod(stream.fileno(), 0o644)
                         os.fsync(stream.fileno())
-                    dest.chmod(0o644)
                 for directory in [target, *[p for p in target.rglob("*") if p.is_dir()]]:
                     directory.chmod(0o755)
                 worker.tree(target, files, True)
             for directory in sorted([artifact, *[p for p in artifact.rglob("*") if p.is_dir()]],
                                     key=lambda p: len(p.parts), reverse=True):
-                fd = os.open(directory, os.O_DIRECTORY)
-                try:
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
+                sync_directory(directory)
             need(not os.path.lexists(output), "WEBROOT_ALREADY_EXISTS")
             artifact.rename(output)
-            fd = os.open(output.parent, os.O_DIRECTORY)
-            try:
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-    public_transition_root(output)
+            sync_directory(output.parent)
+    protected(output, True)
+    mode = stat.S_IMODE(output.stat().st_mode)
+    need(mode in (0o700, 0o755), "WEBROOT_TRAVERSAL_MODE")
     need(set(p.name for p in output.iterdir()) == {"candidate", "rollback"}, "OUTPUT_INVENTORY")
     for label, files in transition["roots"].items():
         worker.tree(output / label, files, True)
+    if mode == 0o700:
+        # Repair only the known historical umask failure, with exact verified
+        # content and the original baseline still active under the shared lock.
+        assert_baseline()
+        output.chmod(0o755)
+        sync_directory(output)
+    public_transition_root(output)
+    verify_public_access(output, transition)
 
 
-def seal(candidate, preparation_digest):
+def check_other_transactions(parent, candidate):
+    for stage in parent.iterdir():
+        if stage.name == candidate or not re.fullmatch(r"[a-f0-9]{40}", stage.name):
+            continue
+        protected(stage, True)
+        journal = stage / "ACTIVATION.json"
+        if os.path.lexists(journal):
+            record = json.loads(read_protected(journal))
+            need(record.get("version") == 1 and base.digest(record.get("identity"))
+                 and record.get("state") in life.ALL_STATES, "HISTORICAL_JOURNAL_UNRECOGNIZED")
+            need(record["state"] not in life.PENDING, "PRIOR_TRANSACTION_REQUIRES_RECOVERY")
+
+
+def seal(candidate, preparation_digest, reviewed_plan=None):
     with base.locked_evidence(REFERENCE) as (worker, helper, _, attestation, _, assert_current):
-        stage, _, transition, evidence, _ = read_preparation(worker, candidate, preparation_digest, True)
+        if reviewed_plan is not None:
+            stage = worker.STATE / "frontend-prepared" / candidate
+            need(worker.secure_dir(stage.parent) and worker.secure_dir(stage), "PRIVATE_PREPARATION_REQUIRED")
+            preparation_digest = sha(read_protected(stage / "PREPARATION.json"))
+        stage, receipt, transition, evidence, _ = read_preparation(worker, candidate, preparation_digest, True)
+        if reviewed_plan is not None:
+            need(receipt["planSha256"] == reviewed_plan, "PREPARATION_PLAN_DRIFT")
         for key in ("baselineManifestSha256", "activationReceiptSha256", "configSha256",
                     "freshBackupManifestSha256"):
             need(attestation[key] == evidence[key], "PREPARATION_EVIDENCE_DRIFT")
         need(not os.path.lexists(stage / "ACTIVATION.json"), "ACTIVATION_JOURNAL_EXISTS")
+        check_other_transactions(stage.parent, candidate)
         output, configs = config_set(worker, candidate, evidence)
-        publish_roots(worker, stage, output, transition)
+        publish_roots(worker, stage, output, transition, assert_current)
         assert_current()
         record = {"version": 1, "status": "SEALED_NOT_ACTIVATED", "candidate": candidate,
                   "baseline": BASE, "preparationSha256": preparation_digest,
@@ -211,6 +260,18 @@ def seal(candidate, preparation_digest):
         else:
             life.atomic(path, data)
         print("RESULT: SEALED_NOT_ACTIVATED " + candidate + " " + sha(data), flush=True)
+
+
+def prepare_and_seal(args):
+    need(args.plan and args.build_dir and base.digest(args.plan_sha256), "REVIEWED_INPUTS_REQUIRED")
+    worker = types.ModuleType("pf_v5_prepare_reference")
+    worker.__file__ = str(REFERENCE)
+    exec(base.worker_reference(REFERENCE), worker.__dict__)
+    worker.path_guard()
+    stage = worker.STATE / "frontend-prepared" / args.candidate
+    if not os.path.lexists(stage):
+        module("pf_prepare", "contabo-prepare.py").prepare(args)
+    seal(args.candidate, None, args.plan_sha256)
 
 
 class HostDriver:
@@ -233,34 +294,40 @@ class HostDriver:
 
     def database(self):
         _, psql = self.worker.live_psql(self.helper)
-        need(self.worker.db_mode(psql) == "applied", "DATABASE_CONTRACT_DRIFT")
+        life.need(self.worker.db_mode(psql) == "applied", "DATABASE_CONTRACT_DRIFT")
 
     def verify(self, label):
         variant = self.current_variant()
-        need(self.current() == label and variant in self.configs, "ACTIVE_CONFIG_MISMATCH")
+        life.need(self.current() == label and variant in self.configs, "ACTIVE_CONFIG_MISMATCH")
         root, files = self.target(variant)
-        self.worker.tree(root, files, True)
+        try:
+            self.worker.tree(root, files, True)
+        except self.worker.Hold:
+            raise life.Hold("ROOT_INVENTORY_DRIFT_" + variant.upper()) from None
         try:
             self.worker.ready(self.helper, root, self.configs[variant])
         except (self.worker.Hold, self.helper.Hold):
-            raise base.Hold("LIVE_READINESS_FAILED_" + variant.upper()) from None
+            raise life.Hold("LIVE_READINESS_FAILED_" + variant.upper()) from None
         self.database()
 
     def apply(self, label):
-        need(self.current_variant() in self.configs, "UNKNOWN_CONFIG_NO_WRITE")
+        life.need(self.current_variant() in self.configs, "UNKNOWN_CONFIG_NO_WRITE")
         variant = "candidate" if label == "candidate" else "rollback"
         root, files = self.target(variant)
-        self.worker.tree(root, files, True)
+        try:
+            self.worker.tree(root, files, True)
+        except self.worker.Hold:
+            raise life.Hold("ROOT_INVENTORY_DRIFT_" + variant.upper()) from None
         self.database()
         master = self.helper.master_identity()
         previous = set(self.helper.worker_generation(master))
-        need(bool(previous), "NO_NGINX_WORKERS")
+        life.need(bool(previous), "NO_NGINX_WORKERS")
         # No migration means no write freeze is needed. Retained hashed assets
         # keep both browser generations compatible. Never force-kill old workers.
         try:
             self.helper.change_config(self.configs[variant])
         except self.helper.Hold:
-            raise base.Hold("NGINX_CONFIG_CHANGE_FAILED_" + variant.upper()) from None
+            raise life.Hold("NGINX_CONFIG_CHANGE_FAILED_" + variant.upper()) from None
         def drained():
             current = self.helper.worker_generation(master)
             return bool(set(current) - previous) and not (set(current) & previous)
@@ -279,6 +346,8 @@ def cutover_context(candidate, seal_digest, require_fresh):
         worker.check_idle()
         stage = worker.STATE / "frontend-prepared" / candidate
         protected(stage, True)
+        if require_fresh:
+            check_other_transactions(stage.parent, candidate)
         raw = read_protected(stage / "CUTOVER.json")
         need(base.digest(seal_digest) and sha(raw) == seal_digest, "SEAL_DIGEST")
         sealed = json.loads(raw)
@@ -318,6 +387,14 @@ def worker_mode(mode, candidate, seal_digest, approval):
                 tx.recover()
         else:
             need(mode == "status", "UNKNOWN_MODE")
+            for path in sorted(tx.path.parent.glob("ACTIVATION.json.failure-*.json"))[-8:]:
+                record = json.loads(read_protected(path))
+                operation, code = record.get("operation", ""), record.get("code", "")
+                need(record.get("identity") == seal_digest
+                     and operation in ("activation", "automatic_rollback", "explicit_rollback", "recovery")
+                     and isinstance(code, str) and re.fullmatch(r"[A-Z0-9_]{1,96}", code),
+                     "FAILURE_RECEIPT_CONTRACT")
+                print("DIAGNOSTIC: " + operation.upper() + "_" + code, flush=True)
         print("RESULT: " + (tx.state() or "SEALED_NOT_ACTIVATED") + " " + candidate, flush=True)
 
 
@@ -328,13 +405,14 @@ def launch(mode, candidate, seal_digest, approval):
     # and never replays activation, only an already-pending journal.
     script = str(HERE / "contabo-cutover.py")
     recover = "/usr/bin/python3 -I -u " + script + " --recover --candidate " + candidate + " --seal-sha256 " + seal_digest
-    cmd = ["/usr/bin/systemd-run", "--unit=pf-frontend-" + candidate, "--wait",
+    cmd = ["/usr/bin/systemd-run", "--unit=pf-frontend-" + candidate, "--wait", "--collect",
            "--property=Type=exec", "--property=RuntimeMaxSec=480", "--property=TimeoutStopSec=150",
            "--property=UMask=0077", "--property=ExecStopPost=" + recover,
            "/usr/bin/python3", "-I", "-u", script, "--worker-" + mode,
            "--candidate", candidate, "--seal-sha256", seal_digest, "--approval", approval]
-    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    result = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     worker_mode("status", candidate, seal_digest, "")
+    need(result.returncode == 0, "SYSTEMD_OPERATION_FAILED")
 
 
 def self_test():
@@ -378,25 +456,91 @@ def self_test():
     print("PASS: exact one-root renderer, ambiguous-config refusal, preparation and no-SQL contracts")
 
 
+def publish_test():
+    need(os.geteuid() == 0, "ROOT_TEST_REQUIRED")
+    worker = types.ModuleType("pf_v5_publication_test")
+    worker.__file__ = str(REFERENCE)
+    exec(base.worker_reference(REFERENCE), worker.__dict__)
+    with tempfile.TemporaryDirectory(prefix="pf-webroot-test-", dir="/var/tmp") as tmp:
+        root = Path(tmp)
+        root.chmod(0o755)
+        stage, output = root / "stage", root / "transition"
+        files = {"index.html": sha(b"entry"), "assets/entry.js": sha(b"entry")}
+        transition = {"roots": {"candidate": files, "rollback": files}}
+        for label in transition["roots"]:
+            for name in files:
+                path = stage / label / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"entry")
+        publish_roots(worker, stage, output, transition, lambda: None)
+        identity = output.stat().st_ino
+        output.chmod(0o700)
+        try:
+            verify_public_access(output, transition)
+            raise AssertionError("historical mode was readable")
+        except base.Hold as exc:
+            need(str(exc) == "UNPRIVILEGED_WEBROOT_READ_FAILED", "WRONG_PROBE_FAILURE")
+        def deny_repair():
+            raise base.Hold("BASELINE_CHANGED")
+        try:
+            publish_roots(worker, stage, output, transition, deny_repair)
+            raise AssertionError("repair accepted changed baseline")
+        except base.Hold as exc:
+            need(str(exc) == "BASELINE_CHANGED" and stat.S_IMODE(output.stat().st_mode) == 0o700,
+                 "REPAIR_CHANGED_DENIED_ROOT")
+        publish_roots(worker, stage, output, transition, lambda: None)
+        publish_roots(worker, stage, output, transition, deny_repair)
+        need(output.stat().st_ino == identity, "REPAIR_REPLACED_EXISTING_ARTIFACT")
+        output.chmod(0o700)
+        (output / "candidate" / "index.html").write_bytes(b"altered")
+        try:
+            publish_roots(worker, stage, output, transition, lambda: None)
+            raise AssertionError("altered artifact was made public")
+        except worker.Hold:
+            need(stat.S_IMODE(output.stat().st_mode) == 0o700, "DIRTY_WEBROOT_EXPOSED")
+        history = root / ("a" * 40)
+        history.mkdir()
+        journal = history / "ACTIVATION.json"
+        journal.write_text(json.dumps({"version": 1, "identity": "c" * 64, "state": "ROLLING_BACK"}))
+        before = journal.read_bytes()
+        try:
+            check_other_transactions(root, "b" * 40)
+            raise AssertionError("pending prior transaction accepted")
+        except base.Hold as exc:
+            need(str(exc) == "PRIOR_TRANSACTION_REQUIRES_RECOVERY" and journal.read_bytes() == before,
+                 "PRIOR_JOURNAL_CHANGED")
+        journal.write_text(json.dumps({"version": 1, "identity": "c" * 64, "state": "RECOVERED_BASELINE"}))
+        check_other_transactions(root, "b" * 40)
+    print("PASS: production publisher under umask 0077, non-root read, guarded repair and drift refusal")
+
+
 if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
-    for name in ("self-test", "seal", "activate", "rollback", "recover", "status", "worker-activate", "worker-rollback"):
+    for name in ("self-test", "publish-test", "prepare-and-seal", "seal", "activate",
+                 "rollback", "recover", "status", "worker-activate", "worker-rollback"):
         modes.add_argument("--" + name, action="store_true")
     parser.add_argument("--candidate")
     parser.add_argument("--preparation-sha256")
+    parser.add_argument("--plan", type=Path)
+    parser.add_argument("--plan-sha256")
+    parser.add_argument("--build-dir", type=Path)
     parser.add_argument("--seal-sha256")
     parser.add_argument("--approval", default="")
     args = parser.parse_args()
     try:
         if args.self_test:
             self_test()
+        elif args.publish_test:
+            publish_test()
         else:
             trusted_installation()
             need(isinstance(args.candidate, str) and re.fullmatch(r"[a-f0-9]{40}", args.candidate)
                  and args.candidate != BASE, "CANDIDATE_REQUIRED")
-            if args.seal:
+            if args.prepare_and_seal:
+                prepare_and_seal(args)
+            elif args.seal:
                 need(base.digest(args.preparation_sha256), "PREPARATION_DIGEST_REQUIRED")
                 seal(args.candidate, args.preparation_sha256)
             else:

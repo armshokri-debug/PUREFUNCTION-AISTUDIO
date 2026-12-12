@@ -85,3 +85,7 @@ The candidate starts at the verified Contabo checkpoint `1caac7b`. See [the coac
 ## Contabo collaboration release package — 2026-12-12
 
 One reproducible, review-only package: `scripts/migration/render-contabo-collaboration-release.mjs` renders the single additive migration (preflight, `coach_collaboration.sql`, postflight, one transaction), `scripts/migration/package-contabo-release.mjs` assembles it with the runbook and `SHA256SUMS`, and CI publishes it as the `coach-collaboration-release` artifact. Read [the release package runbook](docs/CONTABO_COLLABORATION_RELEASE.md). The package applies no previously deployed migration and deletes no rows. Deployment, merge and production changes still require explicit owner approval.
+
+## Production consolidation candidate
+
+Use [the consolidation audit](docs/PRODUCTION_CONSOLIDATION.md) for the frontend-only operator and its acceptance gates. Live Contabo preparation and journal reconciliation require the exact installed operator, approved inputs and the trusted host. Any live activation or rollback requires separate owner approval.

@@ -21,6 +21,7 @@ import stat
 import subprocess
 import tempfile
 import time
+import uuid
 
 BASE = "16ebf116a37290a68889267c1a88f8b75de00cb6"
 PENDING = {"PREPARED", "SWITCHING", "VERIFYING", "ROLLING_BACK"}
@@ -132,21 +133,45 @@ class Transaction:
         atomic(self.path, (json.dumps({"version": 1, "identity": self.identity, "state": state},
                                      sort_keys=True) + "\n").encode())
 
-    def recover(self):
-        need(self.state() in PENDING, "RECOVERY_NOT_PENDING")
-        need(self.driver.current() in ("baseline", "candidate"), "UNKNOWN_CONFIG_NO_WRITE")
-        self.write("ROLLING_BACK")
-        # Reload even if the config file is already baseline: an interruption
-        # may have happened after a file replacement but before worker reload.
-        self.driver.apply("baseline")
-        self.driver.verify("baseline")
-        self.write("RECOVERED_BASELINE")
+    def failure(self, operation, exc):
+        # Only codes from this module can be exported. In particular, do not
+        # serialize command failures, response bodies or arbitrary tracebacks.
+        code = str(exc) if isinstance(exc, Hold) else ""
+        if not re.fullmatch(r"[A-Z0-9_]{1,96}", code):
+            code = "UNEXPECTED_FAILURE"
+        try:
+            data = {"version": 1, "identity": self.identity, "operation": operation,
+                    "state": self.state(), "code": code}
+            name = f"{self.path.name}.failure-{time.time_ns()}-{uuid.uuid4().hex}.json"
+            atomic(self.path.with_name(name), (json.dumps(data, sort_keys=True) + "\n").encode())
+        except Exception:
+            # A broken diagnostic sink must not prevent safety recovery.
+            print("HOLD: FAILURE_RECEIPT_UNAVAILABLE", flush=True)
+        print("HOLD: " + operation.upper() + "_" + code, flush=True)
+
+    def recover(self, operation="recovery"):
+        try:
+            need(self.state() in PENDING, "RECOVERY_NOT_PENDING")
+            need(self.driver.current() in ("baseline", "candidate"), "UNKNOWN_CONFIG_NO_WRITE")
+            self.write("ROLLING_BACK")
+            # Reload even if the config file is already baseline: an interruption
+            # may have happened after a file replacement but before worker reload.
+            self.driver.apply("baseline")
+            self.driver.verify("baseline")
+            self.write("RECOVERED_BASELINE")
+        except Exception as exc:
+            self.failure(operation, exc)
+            raise
 
     def activate(self, fault=lambda _: None):
-        need(self.state() is None, "EXISTING_JOURNAL_NO_REPLAY")
-        need(self.driver.current() == "baseline", "BASELINE_CONFIG_REQUIRED")
-        self.driver.verify("baseline")
-        self.write("PREPARED")
+        try:
+            need(self.state() is None, "EXISTING_JOURNAL_NO_REPLAY")
+            need(self.driver.current() == "baseline", "BASELINE_CONFIG_REQUIRED")
+            self.driver.verify("baseline")
+            self.write("PREPARED")
+        except Exception as exc:
+            self.failure("activation", exc)
+            raise
         try:
             fault("before-switch")
             self.write("SWITCHING")
@@ -156,15 +181,25 @@ class Transaction:
             self.driver.verify("candidate")
             fault("after-verification")
             self.write("ACTIVATED")
-        except Exception:
-            self.recover()
+        except Exception as exc:
+            self.failure("activation", exc)
+            try:
+                self.recover("automatic_rollback")
+            except Exception:
+                # Preserve the original activation exception. The journal
+                # remains pending, and recovery recorded its own failure.
+                pass
             raise
 
     def rollback(self):
-        need(self.state() == "ACTIVATED", "ACTIVATION_REQUIRED")
-        need(self.driver.current() == "candidate", "CANDIDATE_CONFIG_REQUIRED")
-        self.write("ROLLING_BACK")
-        self.recover()
+        try:
+            need(self.state() == "ACTIVATED", "ACTIVATION_REQUIRED")
+            need(self.driver.current() == "candidate", "CANDIDATE_CONFIG_REQUIRED")
+            self.write("ROLLING_BACK")
+        except Exception as exc:
+            self.failure("explicit_rollback", exc)
+            raise
+        self.recover("explicit_rollback")
 
 
 def poll(callback, code, timeout=20):
@@ -325,6 +360,37 @@ def rehearse(bundle, expected_digest):
                 need(tx.state() == "RECOVERED_BASELINE", "AUTOMATIC_ROLLBACK_STATE")
                 driver.verify("baseline")
             print("PASS: automatic rollback at three activation fault boundaries", flush=True)
+
+            double = transaction("double-failure")
+            apply = driver.apply
+            def blocked_rollback(label):
+                if label == "baseline":
+                    raise Hold("INJECTED_ROLLBACK_FAILURE")
+                apply(label)
+            def fail_activation(phase):
+                if phase == "after-switch":
+                    raise Hold("INJECTED_ACTIVATION_FAILURE")
+            driver.apply = blocked_rollback
+            try:
+                double.activate(fail_activation)
+                raise AssertionError("activation fault not raised")
+            except Hold as exc:
+                need(str(exc) == "INJECTED_ACTIVATION_FAILURE", "ORIGINAL_FAILURE_MASKED")
+            finally:
+                driver.apply = apply
+            need(double.state() == "ROLLING_BACK", "FAILED_ROLLBACK_NOT_PENDING")
+            receipts = {p: p.read_bytes() for p in scratch.glob("double-failure.json.failure-*.json")}
+            need(len(receipts) == 2 and {
+                (record["operation"], record["code"], record["state"], record["identity"])
+                for record in map(json.loads, receipts.values())
+            } == {("activation", "INJECTED_ACTIVATION_FAILURE", "SWITCHING", expected_digest),
+                  ("automatic_rollback", "INJECTED_ROLLBACK_FAILURE", "ROLLING_BACK", expected_digest)},
+                 "FAILURE_RECEIPTS")
+            double.recover()
+            driver.verify("baseline")
+            need(double.state() == "RECOVERED_BASELINE" and all(
+                path.read_bytes() == raw for path, raw in receipts.items()), "FAILURE_HISTORY_MUTATED")
+            print("PASS: independent durable activation and rollback diagnostics", flush=True)
 
             interrupted = transaction("interrupted")
             pid = os.fork()

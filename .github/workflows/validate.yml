@@ -52,6 +52,7 @@ jobs:
           python3 scripts/release/contabo-baseline.py --self-test --reference scripts/release/verified/contabo-collaboration-v5.sh
           python3 scripts/release/contabo-prepare.py --self-test
           python3 scripts/release/contabo-cutover.py --self-test
+          sudo /usr/bin/python3 -I scripts/release/contabo-cutover.py --publish-test
           python3 scripts/release/operator-package.py --self-test
           sudo /usr/bin/python3 -I scripts/release/operator-package.py --installation-test
           digest="$(sha256sum "$RUNNER_TEMP/frontend-plan.json" | cut -d' ' -f1)"

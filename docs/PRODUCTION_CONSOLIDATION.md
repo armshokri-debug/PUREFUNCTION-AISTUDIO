@@ -87,3 +87,15 @@ The operator packager reads only an exact reviewed Git commit, confirms the chec
 ### Operator installation acceptance
 
 The operator packager now rejects non-regular Git source modes, refuses writable installed files, checks exact installed bytes and tests the actual root installer in a disposable directory. CI verifies repeat installation, tampered-file refusal without overwrite, and symlink refusal. It also hashes the separately delivered verifier. Preparation, baseline inspection and cutover suppress bytecode generation to avoid mutating the sealed operator installation. Verify both delivered hashes against independently reviewed CI evidence before root execution; never infer trust solely from the included checksum file. This is installation acceptance, not live deployment or actual host acceptance.
+
+### Resumable operator preparation and failure evidence
+
+After independently verifying and installing the exact candidate operator and reviewing the production-configured build and plan, run one preparation command on the trusted host.
+
+```sh
+sudo /usr/bin/python3 -I -u "/opt/purefunction/operators/$CANDIDATE/contabo-cutover.py" --prepare-and-seal --candidate "$CANDIDATE" --plan "$REVIEWED_PLAN" --plan-sha256 "$REVIEWED_PLAN_SHA256" --build-dir "$REVIEWED_BUILD"
+```
+
+The command stops at `SEALED_NOT_ACTIVATED`. It reuses a fresh protected preparation for the exact plan and verifies the current baseline evidence and backup under the shared lock. At publication it opens and hashes both actual Nginx trees as an unprivileged account with no supplementary groups. A retained mode-0700 transition becomes traversable only after both trees match the reviewed bytes and the original baseline is still live. A pending journal for another candidate blocks sealing and activation. Reconcile it with the operator and seal that originally created it, under separate authorization for any live recovery. Keep its journal and webroot as evidence.
+
+A failed switch, failed automatic rollback, explicit rollback failure and later recovery each have their own durable sanitized failure record bound to the candidate seal. Status reports recent codes, and the original switch error survives a failed rollback. Pending recovery still follows the existing journal. CI exercises the actual filesystem publisher under mode 0077, denies repair for an unverified baseline or changed assets, and tests a failed switch plus failed rollback and eventual recovery on isolated Nginx. The protected Contabo run, old journal reconciliation if required, and authenticated production compatibility remain acceptance gates. Never reuse operator bytes or plans across different candidate SHAs.
