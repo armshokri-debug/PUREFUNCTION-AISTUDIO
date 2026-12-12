@@ -1,0 +1,377 @@
+#!/usr/bin/env python3
+"""Frontend-only transaction core and loopback Nginx rehearsal.
+
+No production adapter, SSH, SQL, external endpoint, or live configuration is
+included. The CLI accepts review transition artifacts and rehearses only inside
+a newly created temporary directory with its own Nginx master.
+"""
+import argparse
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import socket
+import ssl
+import stat
+import subprocess
+import tempfile
+import time
+
+BASE = "16ebf116a37290a68889267c1a88f8b75de00cb6"
+PENDING = {"PREPARED", "SWITCHING", "VERIFYING", "ROLLING_BACK"}
+ALL_STATES = PENDING | {"ACTIVATED", "RECOVERED_BASELINE"}
+REQUIRED = {"index.html", "sw.js", "manifest.webmanifest"}
+
+
+class Hold(RuntimeError):
+    pass
+
+
+def need(ok, code):
+    if not ok:
+        raise Hold(code)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def atomic(path, data):
+    fd, temp = tempfile.mkstemp(prefix=".pf-journal-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+        fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
+def valid_name(name):
+    return isinstance(name, str) and bool(re.fullmatch(r"[A-Za-z0-9_./-]+", name)) and all(
+        part not in ("", ".", "..") for part in name.split("/")
+    ) and (name in REQUIRED or name.startswith(("assets/", "icons/")))
+
+
+def digest_string(value):
+    return isinstance(value, str) and bool(re.fullmatch(r"[0-9a-f]{64}", value))
+
+
+def tree(root, expected):
+    need(root.is_dir() and not root.is_symlink(), "TREE_MISSING")
+    found = {}
+    total = 0
+    for path in root.rglob("*"):
+        info = path.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            continue
+        need(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "UNSAFE_ARTIFACT")
+        name = path.relative_to(root).as_posix()
+        need(valid_name(name) and name in expected and info.st_size <= 100 * 1024**2, "UNKNOWN_ARTIFACT")
+        total += info.st_size
+        need(total <= 512 * 1024**2, "ARTIFACT_SIZE")
+        found[name] = sha(path.read_bytes())
+    need(found == expected, "ARTIFACT_HASH_MISMATCH")
+
+
+def load_review(bundle, expected_digest):
+    need(bundle.is_dir() and not bundle.is_symlink(), "BUNDLE_ROOT")
+    receipt = bundle / "TRANSITION.json"
+    need(receipt.is_file() and not receipt.is_symlink() and receipt.stat().st_size <= 2_000_000, "RECEIPT_FILE")
+    raw = receipt.read_bytes()
+    need(digest_string(expected_digest) and sha(raw) == expected_digest, "RECEIPT_HASH")
+    data = json.loads(raw)
+    need(data.get("version") == 1 and data.get("status") == "REVIEW_ONLY_NOT_ACTIVATED"
+         and data.get("baseline") == BASE and isinstance(data.get("candidate"), str)
+         and re.fullmatch(r"[0-9a-f]{40}", data["candidate"]) and data["candidate"] != BASE
+         and digest_string(data.get("planSha256")) and digest_string(data.get("baselineManifestSha256"))
+         and data.get("database") == {"mode": "retain", "migrations": []}, "REVIEW_CONTRACT")
+    roots = data.get("roots")
+    need(isinstance(roots, dict) and set(roots) == {"candidate", "rollback"}, "REVIEW_ROOTS")
+    for name, inventory in roots.items():
+        need(isinstance(inventory, dict) and len(inventory) <= 8192
+             and REQUIRED <= set(inventory)
+             and all(valid_name(key) and digest_string(value) for key, value in inventory.items()), "REVIEW_INVENTORY")
+        tree(bundle / name, inventory)
+    assets = lambda inventory: {k: v for k, v in inventory.items() if k.startswith("assets/")}
+    need(assets(roots["candidate"]) == assets(roots["rollback"]), "ASSET_RETENTION")
+    return data
+
+
+class Transaction:
+    """Single-writer core. A future host adapter must supply an exclusive
+    operator lock, independently trusted receipts, and real health checks.
+    It must not infer ownership of an unknown effective config.
+    """
+    def __init__(self, path, identity, driver):
+        self.path, self.identity, self.driver = path, identity, driver
+
+    def state(self):
+        if not self.path.exists():
+            return None
+        need(self.path.is_file() and not self.path.is_symlink(), "JOURNAL_FILE")
+        data = json.loads(self.path.read_bytes())
+        need(set(data) == {"version", "identity", "state"} and data["version"] == 1
+             and data["identity"] == self.identity and data["state"] in ALL_STATES, "JOURNAL_IDENTITY")
+        return data["state"]
+
+    def write(self, state):
+        need(state in ALL_STATES, "INVALID_STATE")
+        atomic(self.path, (json.dumps({"version": 1, "identity": self.identity, "state": state},
+                                     sort_keys=True) + "\n").encode())
+
+    def recover(self):
+        need(self.state() in PENDING, "RECOVERY_NOT_PENDING")
+        need(self.driver.current() in ("baseline", "candidate"), "UNKNOWN_CONFIG_NO_WRITE")
+        self.write("ROLLING_BACK")
+        # Reload even if the config file is already baseline: an interruption
+        # may have happened after a file replacement but before worker reload.
+        self.driver.apply("baseline")
+        self.driver.verify("baseline")
+        self.write("RECOVERED_BASELINE")
+
+    def activate(self, fault=lambda _: None):
+        need(self.state() is None, "EXISTING_JOURNAL_NO_REPLAY")
+        need(self.driver.current() == "baseline", "BASELINE_CONFIG_REQUIRED")
+        self.driver.verify("baseline")
+        self.write("PREPARED")
+        try:
+            fault("before-switch")
+            self.write("SWITCHING")
+            self.driver.apply("candidate")
+            fault("after-switch")
+            self.write("VERIFYING")
+            self.driver.verify("candidate")
+            fault("after-verification")
+            self.write("ACTIVATED")
+        except Exception:
+            self.recover()
+            raise
+
+    def rollback(self):
+        need(self.state() == "ACTIVATED", "ACTIVATION_REQUIRED")
+        need(self.driver.current() == "candidate", "CANDIDATE_CONFIG_REQUIRED")
+        self.write("ROLLING_BACK")
+        self.recover()
+
+
+def poll(callback, code, timeout=20):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        try:
+            if callback():
+                return
+        except (OSError, http.client.HTTPException):
+            pass
+        time.sleep(0.1)
+    raise Hold(code)
+
+
+def run(*args):
+    subprocess.run(args, check=True, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, timeout=30)
+
+
+class IsolatedNginx:
+    """Test adapter only; no external config or process IDs are accepted."""
+    def __init__(self, scratch, bundle, receipt, nginx):
+        self.scratch, self.bundle, self.receipt, self.nginx = scratch, bundle, receipt, nginx
+        self.config = scratch / "nginx.conf"
+        self.proc = None
+        self.context = None
+        for sub in ("body", "proxy", "fastcgi", "uwsgi", "scgi"):
+            (scratch / sub).mkdir()
+        self.cert, self.key = scratch / "test-cert.pem", scratch / "test-key.pem"
+        run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+            "-keyout", str(self.key), "-out", str(self.cert), "-subj", "/CN=127.0.0.1",
+            "-addext", "subjectAltName=IP:127.0.0.1")
+        self.context = ssl.create_default_context(cafile=str(self.cert))
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            self.port = sock.getsockname()[1]
+        self.configs = {label: self.render(label) for label in ("baseline", "candidate")}
+
+    def render(self, label):
+        webroot = self.bundle / ("rollback" if label == "baseline" else "candidate")
+        for path in (self.scratch, webroot):
+            need(bool(re.fullmatch(r"[A-Za-z0-9_./-]+", str(path))), "UNSAFE_NGINX_TEST_PATH")
+        p = self.scratch
+        return f"""pid {p}/nginx.pid;
+error_log {p}/error.log notice;
+worker_processes 1;
+worker_shutdown_timeout 3s;
+events {{ worker_connections 64; }}
+http {{
+  access_log off;
+  client_body_temp_path {p}/body;
+  proxy_temp_path {p}/proxy;
+  fastcgi_temp_path {p}/fastcgi;
+  uwsgi_temp_path {p}/uwsgi;
+  scgi_temp_path {p}/scgi;
+  server {{
+    listen 127.0.0.1:{self.port} ssl;
+    server_name localhost;
+    ssl_certificate {self.cert};
+    ssl_certificate_key {self.key};
+    root {webroot};
+    location / {{ try_files $uri $uri/ /index.html; }}
+    location = /__pf_test_generation {{ return 200 '{label}'; }}
+  }}
+}}
+""".encode()
+
+    def command(self, *args):
+        return [self.nginx, "-p", str(self.scratch) + "/", "-c", str(self.config), *args]
+
+    def current(self):
+        raw = self.config.read_bytes()
+        return next((label for label, config in self.configs.items() if raw == config), "unknown")
+
+    def children(self):
+        need(self.proc is not None, "NGINX_NOT_STARTED")
+        return set(Path(f"/proc/{self.proc.pid}/task/{self.proc.pid}/children").read_text().split())
+
+    def get(self, route):
+        conn = http.client.HTTPSConnection("127.0.0.1", self.port, timeout=3, context=self.context)
+        try:
+            conn.request("GET", route, headers={"Connection": "close"})
+            response = conn.getresponse()
+            body = response.read()
+            return response.status, body
+        finally:
+            conn.close()
+
+    def verify(self, label):
+        need(self.current() == label, "CONFIG_BYTES")
+        root = self.bundle / ("rollback" if label == "baseline" else "candidate")
+        inventory = self.receipt["roots"]["rollback" if label == "baseline" else "candidate"]
+        poll(lambda: self.get("/__pf_test_generation") == (200, label.encode()), "TLS_GENERATION")
+        # Check all entrypoints and retained assets from the exact review roots.
+        for name, digest in inventory.items():
+            status, body = self.get("/" + name)
+            need(status == 200 and sha(body) == digest, "SERVED_ARTIFACT")
+        need(self.get("/") == (200, (root / "index.html").read_bytes()), "ENTRYPOINT")
+
+    def apply(self, label):
+        need(self.current() in self.configs, "UNKNOWN_CONFIG_NO_WRITE")
+        previous = self.children()
+        need(previous, "NO_WORKER_GENERATION")
+        atomic(self.config, self.configs[label])
+        run(*self.command("-t"))
+        os.kill(self.proc.pid, signal.SIGHUP)
+        poll(lambda: bool(self.children() - previous) and not (self.children() & previous),
+             "OLD_WORKERS_NOT_DRAINED")
+        poll(lambda: self.get("/__pf_test_generation") == (200, label.encode()), "RELOAD_TLS_GENERATION")
+
+    def start(self):
+        atomic(self.config, self.configs["baseline"])
+        run(*self.command("-t"))
+        self.proc = subprocess.Popen(self.command("-g", "daemon off;"), stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL)
+        poll(lambda: self.proc.poll() is None and bool(self.children()), "NGINX_START")
+        self.verify("baseline")
+
+    def close(self):
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait(timeout=10)
+
+
+def rehearse(bundle, expected_digest):
+    receipt = load_review(bundle, expected_digest)
+    nginx = shutil.which("nginx") or "/usr/sbin/nginx"
+    need(Path(nginx).is_file() and shutil.which("openssl"), "NGINX_OR_OPENSSL_REQUIRED")
+    with tempfile.TemporaryDirectory(prefix="pf-nginx-review-") as tmp:
+        scratch = Path(tmp)
+        driver = IsolatedNginx(scratch, bundle, receipt, nginx)
+        def transaction(name):
+            return Transaction(scratch / (name + ".json"), expected_digest, driver)
+        try:
+            driver.start()
+            success = transaction("success")
+            success.activate()
+            need(success.state() == "ACTIVATED", "ACTIVATION_STATE")
+            success.rollback()
+            need(success.state() == "RECOVERED_BASELINE", "ROLLBACK_STATE")
+            print("PASS: real Nginx TLS switch, worker drain, exact assets and explicit rollback", flush=True)
+
+            for phase in ("before-switch", "after-switch", "after-verification"):
+                tx = transaction(phase)
+                def fail(current):
+                    if current == phase:
+                        raise Hold("INJECTED_FAILURE")
+                try:
+                    tx.activate(fail)
+                    raise AssertionError("fault not raised")
+                except Hold as exc:
+                    need(str(exc) == "INJECTED_FAILURE", "UNEXPECTED_FAILURE")
+                need(tx.state() == "RECOVERED_BASELINE", "AUTOMATIC_ROLLBACK_STATE")
+                driver.verify("baseline")
+            print("PASS: automatic rollback at three activation fault boundaries", flush=True)
+
+            interrupted = transaction("interrupted")
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    interrupted.activate(lambda phase: os._exit(79) if phase == "after-switch" else None)
+                    os._exit(80)
+                except BaseException:
+                    os._exit(81)
+            _, status = os.waitpid(pid, 0)
+            need(os.waitstatus_to_exitcode(status) == 79 and interrupted.state() == "SWITCHING",
+                 "INTERRUPTION_NOT_REPRODUCED")
+            driver.verify("candidate")
+            interrupted.recover()
+            need(interrupted.state() == "RECOVERED_BASELINE", "INTERRUPTION_RECOVERY")
+            driver.verify("baseline")
+            try:
+                interrupted.activate()
+                raise AssertionError("replay accepted")
+            except Hold as exc:
+                need(str(exc) == "EXISTING_JOURNAL_NO_REPLAY", "REPLAY_NOT_REFUSED")
+            print("PASS: abrupt process exit, persistent journal recovery and replay refusal", flush=True)
+
+            unknown = transaction("unknown")
+            unknown.write("SWITCHING")
+            original = driver.config.read_bytes()
+            unexpected = original + b"\n# unrelated configuration\n"
+            atomic(driver.config, unexpected)
+            try:
+                unknown.recover()
+                raise AssertionError("unknown config recovery accepted")
+            except Hold as exc:
+                need(str(exc) == "UNKNOWN_CONFIG_NO_WRITE", "UNKNOWN_CONFIG_NOT_REFUSED")
+            need(driver.config.read_bytes() == unexpected and unknown.state() == "SWITCHING",
+                 "UNKNOWN_CONFIG_MUTATED")
+            atomic(driver.config, original)  # Only the test fixture may restore this.
+            unknown.recover()
+            driver.verify("baseline")
+            print("PASS: unrelated config held without mutation", flush=True)
+        finally:
+            driver.close()
+    # Sources were never edited and still match the reviewed manifest.
+    load_review(bundle, expected_digest)
+    print("RESULT: ISOLATED_FRONTEND_LIFECYCLE_PASS (review artifacts; no production access)", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rehearse", required=True, type=Path)
+    parser.add_argument("--receipt-sha256", required=True)
+    args = parser.parse_args()
+    rehearse(args.rehearse.absolute(), args.receipt_sha256)
