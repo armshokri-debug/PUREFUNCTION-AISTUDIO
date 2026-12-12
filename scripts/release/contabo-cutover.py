@@ -139,12 +139,19 @@ def config_set(worker, candidate, evidence):
                     "rollback": render_root(before, worker.NEW, output / "rollback")}
 
 
+def public_transition_root(path):
+    protected(path, True)
+    need(stat.S_IMODE(path.stat().st_mode) == 0o755, "WEBROOT_TRAVERSAL_MODE")
+
+
 def publish_roots(worker, stage, output, transition):
     protected(output.parent, True)
     if not os.path.lexists(output):
         with tempfile.TemporaryDirectory(prefix=".pf-cutover-", dir=output.parent) as tmp:
             artifact = Path(tmp) / "transition"
             artifact.mkdir(mode=0o755)
+            artifact.chmod(0o755)  # Explicitly override the private operator umask.
+            public_transition_root(artifact)
             for label, files in transition["roots"].items():
                 target = artifact / label
                 target.mkdir(mode=0o755)
@@ -177,7 +184,7 @@ def publish_roots(worker, stage, output, transition):
                 os.fsync(fd)
             finally:
                 os.close(fd)
-    protected(output, True)
+    public_transition_root(output)
     need(set(p.name for p in output.iterdir()) == {"candidate", "rollback"}, "OUTPUT_INVENTORY")
     for label, files in transition["roots"].items():
         worker.tree(output / label, files, True)
@@ -233,7 +240,10 @@ class HostDriver:
         need(self.current() == label and variant in self.configs, "ACTIVE_CONFIG_MISMATCH")
         root, files = self.target(variant)
         self.worker.tree(root, files, True)
-        self.worker.ready(self.helper, root, self.configs[variant])
+        try:
+            self.worker.ready(self.helper, root, self.configs[variant])
+        except (self.worker.Hold, self.helper.Hold):
+            raise base.Hold("LIVE_READINESS_FAILED_" + variant.upper()) from None
         self.database()
 
     def apply(self, label):
@@ -247,7 +257,10 @@ class HostDriver:
         need(bool(previous), "NO_NGINX_WORKERS")
         # No migration means no write freeze is needed. Retained hashed assets
         # keep both browser generations compatible. Never force-kill old workers.
-        self.helper.change_config(self.configs[variant])
+        try:
+            self.helper.change_config(self.configs[variant])
+        except self.helper.Hold:
+            raise base.Hold("NGINX_CONFIG_CHANGE_FAILED_" + variant.upper()) from None
         def drained():
             current = self.helper.worker_generation(master)
             return bool(set(current) - previous) and not (set(current) & previous)
@@ -276,7 +289,7 @@ def cutover_context(candidate, seal_digest, require_fresh):
             worker, candidate, sealed["preparationSha256"], require_fresh)
         output, configs = config_set(worker, candidate, evidence)
         need(sealed["configHashes"] == {k: sha(v) for k, v in configs.items()}, "CONFIG_SEAL_DRIFT")
-        protected(output, True)
+        public_transition_root(output)
         for label, files in transition["roots"].items():
             worker.tree(output / label, files, True)
         helper = worker.get_tool()
@@ -325,6 +338,16 @@ def launch(mode, candidate, seal_digest, approval):
 
 
 def self_test():
+    with tempfile.TemporaryDirectory(prefix="pf-webroot-mode-") as tmp:
+        root = Path(tmp) / "transition"
+        old_umask = os.umask(0o077)
+        try:
+            root.mkdir(mode=0o755)
+            need(stat.S_IMODE(root.stat().st_mode) == 0o700, "UMASK_REGRESSION_FIXTURE")
+            root.chmod(0o755)
+            need(stat.S_IMODE(root.stat().st_mode) == 0o755, "WEBROOT_MODE_REGRESSION")
+        finally:
+            os.umask(old_umask)
     old = Path("/var/www/pf-frontend-16ebf11")
     target = Path("/var/www/pf-frontend-candidate/candidate")
     config = b"server {\n  root /var/www/pf-frontend-16ebf11; # preserved\n  location / { try_files $uri /index.html; }\n}\n"
