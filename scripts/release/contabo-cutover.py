@@ -171,6 +171,13 @@ def sync_directory(path):
         os.close(fd)
 
 
+def verify_webroot_tree(worker, path, files, label):
+    try:
+        worker.tree(path, files, True)
+    except (worker.Stop, worker.Hold):
+        raise life.Hold("ROOT_INVENTORY_DRIFT_" + label.upper()) from None
+
+
 def publish_roots(worker, stage, output, transition, assert_baseline):
     protected(output.parent, True)
     if not os.path.lexists(output):
@@ -196,7 +203,7 @@ def publish_roots(worker, stage, output, transition, assert_baseline):
                         os.fsync(stream.fileno())
                 for directory in [target, *[p for p in target.rglob("*") if p.is_dir()]]:
                     directory.chmod(0o755)
-                worker.tree(target, files, True)
+                verify_webroot_tree(worker, target, files, label)
             for directory in sorted([artifact, *[p for p in artifact.rglob("*") if p.is_dir()]],
                                     key=lambda p: len(p.parts), reverse=True):
                 sync_directory(directory)
@@ -208,7 +215,7 @@ def publish_roots(worker, stage, output, transition, assert_baseline):
     need(mode in (0o700, 0o755), "WEBROOT_TRAVERSAL_MODE")
     need(set(p.name for p in output.iterdir()) == {"candidate", "rollback"}, "OUTPUT_INVENTORY")
     for label, files in transition["roots"].items():
-        worker.tree(output / label, files, True)
+        verify_webroot_tree(worker, output / label, files, label)
     if mode == 0o700:
         # Repair only the known historical umask failure, with exact verified
         # content and the original baseline still active under the shared lock.
@@ -300,13 +307,10 @@ class HostDriver:
         variant = self.current_variant()
         life.need(self.current() == label and variant in self.configs, "ACTIVE_CONFIG_MISMATCH")
         root, files = self.target(variant)
-        try:
-            self.worker.tree(root, files, True)
-        except self.worker.Hold:
-            raise life.Hold("ROOT_INVENTORY_DRIFT_" + variant.upper()) from None
+        verify_webroot_tree(self.worker, root, files, variant)
         try:
             self.worker.ready(self.helper, root, self.configs[variant])
-        except (self.worker.Hold, self.helper.Hold):
+        except (self.worker.Stop, self.worker.Hold, self.helper.Hold):
             raise life.Hold("LIVE_READINESS_FAILED_" + variant.upper()) from None
         self.database()
 
@@ -314,10 +318,7 @@ class HostDriver:
         life.need(self.current_variant() in self.configs, "UNKNOWN_CONFIG_NO_WRITE")
         variant = "candidate" if label == "candidate" else "rollback"
         root, files = self.target(variant)
-        try:
-            self.worker.tree(root, files, True)
-        except self.worker.Hold:
-            raise life.Hold("ROOT_INVENTORY_DRIFT_" + variant.upper()) from None
+        verify_webroot_tree(self.worker, root, files, variant)
         self.database()
         master = self.helper.master_identity()
         previous = set(self.helper.worker_generation(master))
@@ -360,7 +361,7 @@ def cutover_context(candidate, seal_digest, require_fresh):
         need(sealed["configHashes"] == {k: sha(v) for k, v in configs.items()}, "CONFIG_SEAL_DRIFT")
         public_transition_root(output)
         for label, files in transition["roots"].items():
-            worker.tree(output / label, files, True)
+            verify_webroot_tree(worker, output / label, files, label)
         helper = worker.get_tool()
         if require_fresh:
             _, backup = worker.backup_pick(helper)
@@ -496,8 +497,9 @@ def publish_test():
         try:
             publish_roots(worker, stage, output, transition, lambda: None)
             raise AssertionError("altered artifact was made public")
-        except worker.Hold:
-            need(stat.S_IMODE(output.stat().st_mode) == 0o700, "DIRTY_WEBROOT_EXPOSED")
+        except life.Hold as exc:
+            need(str(exc) == "ROOT_INVENTORY_DRIFT_CANDIDATE"
+                 and stat.S_IMODE(output.stat().st_mode) == 0o700, "DIRTY_WEBROOT_EXPOSED")
         history = root / ("a" * 40)
         history.mkdir()
         journal = history / "ACTIVATION.json"
