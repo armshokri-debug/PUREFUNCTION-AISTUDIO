@@ -208,6 +208,7 @@ def action(operation, fields=(), *, capture=False):
 
 
 def setup(directory, bundle, digest):
+    binary = openssl()
     path = intake("setup")
     (directory / "bundle.zip").write_bytes(bundle)
     transfer(directory, path, ["bundle.zip"])
@@ -221,7 +222,6 @@ def setup(directory, bundle, digest):
     manifest = json.loads(raw)
     need(manifest["commit"] == "60aa9dd373ac07b32d214f6f7477c5917a94b477" and manifest["parent"] is None,
          "GENESIS_IDENTITY")
-    binary = openssl()
     secret = open_key(binary, create=True)
     public = directory / "signing.pub"
     openssl_private(binary, secret, ["pkey", "-in", str(KEY), "-pubout", "-out", str(public), "-passin"])
@@ -230,7 +230,10 @@ def setup(directory, bundle, digest):
     sign(binary, secret, message, directory / "manifest.sig")
     approve(binary, secret, directory, "BOOTSTRAP " + hashlib.sha256(raw).hexdigest())
     transfer(directory, path, ["signing.pub", "manifest.json", "manifest.sig", "approval.sig"])
-    action("setup", [path])
+    der = run([binary, "pkey", "-pubin", "-in", str(public), "-outform", "DER"],
+              capture_output=True).stdout
+    fingerprint = hashlib.sha256(der).hexdigest()
+    action("setup", [path, fingerprint])
 
 
 def packet(directory, dist, commit, parent):

@@ -36,6 +36,11 @@ jobs:
           VITE_SUPABASE_ANON_KEY: anon
         run: npm run build
       - run: git diff --exit-code -- package.json package-lock.json
+      - name: Check the packaged launcher on native macOS
+        if: runner.os == 'macOS'
+        run: |
+          python3 -I scripts/release/package-contabo-chain.py "$RUNNER_TEMP/pf.command"
+          /bin/bash "$RUNNER_TEMP/pf.command" --help
 
   release-chain-rehearsal:
     runs-on: ubuntu-24.04
@@ -58,6 +63,7 @@ jobs:
           python3 -I scripts/release/nginx-frontend-rehearsal.py
           python3 -I scripts/release/contabo-chain-operator.test.py
           python3 -I scripts/release/contabo-chain-install.test.py
+          python3 -I scripts/release/contabo-mac-release.test.py
       - name: Build and verify the standalone Mac installer
         run: |
           dest="$RUNNER_TEMP/PF-Contabo-Release-Setup.command"

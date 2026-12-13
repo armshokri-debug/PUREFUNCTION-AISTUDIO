@@ -260,10 +260,10 @@ def monitor(store):
     print("RELEASE_HEALTH_PASS " + active["commit"], flush=True)
 
 
-def setup(packet):
+def setup(packet, fingerprint):
     install()
-    raw = chain.bounded(packet / "signing.pub", 4096)
-    operator.enroll(chain, ROOT, packet / "signing.pub", "ENROLL " + operator.public_fingerprint(raw))
+    need(chain.life.digest_string(fingerprint), "MAC_PUBLIC_KEY_FINGERPRINT")
+    operator.enroll(chain, ROOT, packet / "signing.pub", "ENROLL " + fingerprint)
     store = chain.Store(ROOT)
     with store.locked(legacy=False):
         if (ROOT / "adopted.json").exists():
@@ -323,14 +323,20 @@ def main():
                 print("PF_INVENTORY " + base64.b64encode(raw).decode(), flush=True)
         return
     if args.mode == "setup":
-        setup(args.packet)
+        setup(args.packet, args.identity)
         return
     store = chain.Store(ROOT)
     if args.mode in ("activate", "rollback"):
-        raw = (store.load(args.identity)[0] / "seal.json").read_bytes()
+        path, target = store.load(args.identity)
+        raw = chain.bounded(path / "seal.json", 4096)
         approval = args.mode.upper() + " " + args.identity + " " + chain.life.sha(raw)
         run([PYTHON, "-I", str(HERE / "contabo-chain-operator.py"), "--store", str(ROOT), args.mode,
              args.identity, "--approve", approval, "--approval-signature", str(args.packet)], timeout=675)
+        with store.locked():
+            expected = args.identity if args.mode == "activate" else target["parent"]
+            need(store.current() == expected, "SIGNED_POINTER_DRIFT")
+            _, live = store.verify_web(expected)
+            print("RELEASE_ACTIVE " + live["commit"], flush=True)
         return
     with store.locked():
         if args.mode == "adopt":
