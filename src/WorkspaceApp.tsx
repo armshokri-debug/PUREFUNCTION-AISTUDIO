@@ -763,7 +763,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
           MAIN VIEWPORT CANVAS
          ===================================================================== */}
       {role === 'coach' ? (
-        <main ref={entrance} data-pf-page-panel={coachDestination} className="pf-coach-main flex-1 min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-12">
+        <main ref={entrance} data-pf-page-panel={coachTab} className="pf-coach-main flex-1 min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-12">
           <div className="px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
             {signOutWarning && (
               <div role="alert" className="mb-4 rounded-2xl border border-red-200 bg-red-50 p-4 flex flex-wrap items-center justify-between gap-3 text-sm text-red-800">
