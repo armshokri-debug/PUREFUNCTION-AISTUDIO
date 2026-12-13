@@ -103,3 +103,21 @@ Recovery only restores an independently signed predecessor. A deliberate
 rollback uses `rollback RELEASE_MANIFEST_SHA SEAL_SHA` and passes a distinct
 signed authorization. Backups, current config, release manifests, original
 webroot and all transaction journals remain available.
+
+## Coach feedback increment
+
+The Goals and Limitations editor keeps the existing versioned training-context
+RPC. Text fields are additive to its JSON payload. Legacy goal time frames,
+movement tags, and limitation types are retained for unchanged entries.
+The original database byte budget still applies. Offline drafts are stored per
+signed-in account, client and editor and can be reviewed after reopening.
+
+The client chat reads its trainer label through `pf_my_trainer_first_name()`.
+The proposal `supabase/proposals/client_trainer_first_name.sql` returns only the
+first name of the verified trainer assigned to the signed-in client. A missing
+name, old email handle, or missing RPC leaves the generic Coach label. The
+SQL is additive, writes no existing records and needs owner approval before
+application. The frontend is compatible with the current database, so the
+installed signed chain can prepare and seal its frontend-only increment.
+Owner approval for the database proposal and for production activation is
+tracked separately.

@@ -333,6 +333,16 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       return json(route, 200, []);
     }
 
+    if (path === '/rest/v1/rpc/pf_my_trainer_first_name') {
+      const profile = profileOf(uidFrom(req));
+      const assigned = profile?.role === 'client' && db.clients.find(row => row.id === profile.client_id);
+      const coach = assigned && profileOf(assigned.coach_id);
+      const verified = coach?.role === 'coach' && db.users.find(u => u.id === coach.id && u.confirmed);
+      const name = verified && coach.display_name?.trim();
+      return json(route, 200, name && !name.includes('@') && name.toLowerCase() !== verified.email.split('@')[0].toLowerCase()
+        ? name.split(/\s+/, 1)[0] : null);
+    }
+
     if (db.trainingContexts && path === '/rest/v1/rpc/pf_get_training_context') {
       const id = url.searchParams.get('p_client');
       const profile = profileOf(uidFrom(req));

@@ -897,8 +897,8 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 {ownSection === 'assessment' && <PostureReports clientId={selectedClient.id} />}
                 {ownSection === 'progression' && <ClientProgressView client={selectedClient} onUpdateClient={handleUpdateClient} wide={!clientPreviewFrame} />}
                 {ownSection === 'goals' && <>
-                  <GoalsPanel goals={selectedClient.goals ?? []} assessments={selectedClient.assessments ?? []} />
                   <ClientTrainingContext key={selectedClient.id} clientId={selectedClient.id} readOnly />
+                  <GoalsPanel goals={selectedClient.goals ?? []} assessments={selectedClient.assessments ?? []} />
                 </>}
                 {ownSection === 'notes' && <CoachNotesCard key={selectedClient.id} client={selectedClient} workspace />}
                 {ownSection === 'nutrition' && <>

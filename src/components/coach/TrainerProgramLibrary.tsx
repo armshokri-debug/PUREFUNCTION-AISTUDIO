@@ -1,3 +1,4 @@
+import { trainingContextText } from '../../lib/trainingContextText';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Plus } from 'lucide-react';
 import { assignTrainerProgram, saveTrainerProgram, useTrainerPrograms, useTrainingContext } from '../../cloud/trainerPrograms';
@@ -118,8 +119,9 @@ function ClientAssignment({ row, clients, initialClient, intent, onFlush, onAssi
       </label>}
       {clientId && <div className="rounded-xl bg-[#F7F8FA] p-3 text-sm">
         <strong>Client goals &amp; limitations</strong>
-        {contextError ? <p role="alert">{contextError}</p> : context ? <><p>{[...(client?.goals?.map(g => g.label) ?? []), ...context.goals.map(g => g.label)].join(' · ') || 'No recorded goals'}</p>
-          <p>{context.limitations.map(l => `${l.kind}: ${l.value}`).join(' · ') || 'No recorded limitations'}</p></> : <p>Loading client context…</p>}
+        {contextError ? <p role="alert">{contextError}</p> : context ? <><p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{[...(client?.goals?.map(g => g.label) ?? []),
+            trainingContextText(context, 'goals')].filter(Boolean).join('\n\n') || 'No recorded goals'}</p>
+          <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{trainingContextText(context, 'limitations') || 'No recorded limitations'}</p></> : <p>Loading client context…</p>}
       </div>}
       <button type="button" className={action} disabled={!client || !context || !!contextError || !selection.weekdays.length || (frequencyMismatch && !acceptFrequency)} onClick={showPreview}>Preview assignment</button>
       {preview && <>
