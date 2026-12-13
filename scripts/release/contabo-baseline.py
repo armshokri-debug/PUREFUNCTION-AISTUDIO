@@ -92,7 +92,7 @@ def existing_lock(path):
         raise
 
 
-def predecessor(worker):
+def predecessor(worker, *, webroot=Path('/var/www'), seal_digest=BASE_SEAL):
     """Validate the pinned, previously activated frontend without live writes.
 
     Derive its config from the immutable historical configuration, not the
@@ -109,8 +109,8 @@ def predecessor(worker):
              and path.stat().st_size <= 2_000_000, "PREDECESSOR_PROTECTION")
     raw = [p.read_bytes() for p in paths]
     journal, sealed, prepared, transition, original = map(json.loads, raw[:5])
-    need(sha(raw[1]) == BASE_SEAL and journal == {
-        "version": 1, "identity": BASE_SEAL, "state": "ACTIVATED"}, "PREDECESSOR_ACTIVATION")
+    need(sha(raw[1]) == seal_digest and journal == {
+        "version": 1, "identity": seal_digest, "state": "ACTIVATED"}, "PREDECESSOR_ACTIVATION")
     need(sealed.get("version") == 1 and sealed.get("status") == "SEALED_NOT_ACTIVATED"
          and sealed.get("candidate") == BASE and sealed.get("baseline") == HISTORICAL_BASE
          and sealed.get("preparationSha256") == sha(raw[2])
@@ -136,7 +136,7 @@ def predecessor(worker):
          and {k:v for k,v in selected.items() if k.startswith("assets/")} ==
              {k:v for k,v in rollback.items() if k.startswith("assets/")}, "PREDECESSOR_RETENTION")
     old = b"/var/www/pf-frontend-16ebf11"
-    root = Path("/var/www") / ("pf-frontend-" + BASE + "-transition") / "candidate"
+    root = webroot / ("pf-frontend-" + BASE + "-transition") / "candidate"
     target = str(root).encode()
     before = raw[5]
     pattern = rb"(?m)^([ \t]*root[ \t]+)" + re.escape(old) + rb"([ \t]*;[ \t]*(?:#[^\r\n]*)?)$"
@@ -144,7 +144,7 @@ def predecessor(worker):
     config, count = re.subn(pattern, lambda m: m[1] + target + m[2], before)
     need(count == 1 and config.replace(target, old) == before
          and sha(config) == sealed["configHashes"]["candidate"], "PREDECESSOR_CONFIG_HASH")
-    need(not root.parent.is_symlink() and root.parent.stat().st_uid == 0
+    need(not root.parent.is_symlink() and root.parent.stat().st_uid == os.geteuid()
          and stat.S_IMODE(root.parent.stat().st_mode) == 0o755, "PREDECESSOR_WEBROOT")
     worker.tree(root, selected, True)
     return root, selected, config, paths, [sha(x) for x in raw]
@@ -205,7 +205,61 @@ def evidence(reference):
     return baseline
 
 
+def predecessor_self_test():
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        state = Path(tmp)
+        stage = state / "frontend-prepared" / BASE
+        stage.mkdir(parents=True)
+        root = state / ("pf-frontend-" + BASE + "-transition") / "candidate"
+        root.mkdir(parents=True)
+        root.parent.chmod(0o755)
+        encode = lambda x: (json.dumps(x, sort_keys=True) + "\n").encode()
+        original = {n: sha(n.encode()) for n in REQUIRED}
+        chosen = {n: sha(("new-" + n).encode()) for n in REQUIRED}
+        raw = encode(original)
+        config = b"server {\n root /var/www/pf-frontend-16ebf11;\n}\n"
+        db = {"mode": "retain", "migrations": []}
+        transition = encode({"version": 1, "status": "REVIEW_ONLY_NOT_ACTIVATED",
+            "candidate": BASE, "baseline": HISTORICAL_BASE, "planSha256": "a"*64,
+            "baselineManifestSha256": sha(raw), "database": db,
+            "roots": {"candidate": chosen, "rollback": original}})
+        prepared = encode({"candidate": BASE, "baseline": HISTORICAL_BASE,
+            "status": "HOST_PREPARATION_PASS_NOT_ACTIVATED", "database": db,
+            "planSha256": "a"*64, "transitionSha256": sha(transition),
+            "baselineEvidence": {"baselineManifestSha256": sha(raw), "configSha256": sha(config)}})
+        expected_config = config.replace(b"/var/www/pf-frontend-16ebf11", str(root).encode())
+        sealed = encode({"version": 1, "status": "SEALED_NOT_ACTIVATED",
+            "candidate": BASE, "baseline": HISTORICAL_BASE, "database": db,
+            "preparationSha256": sha(prepared), "configHashes": {"candidate": sha(expected_config)}})
+        journal = encode({"version": 1, "identity": sha(sealed), "state": "ACTIVATED"})
+        files = {"ACTIVATION.json": journal, "CUTOVER.json": sealed,
+                 "PREPARATION.json": prepared, "TRANSITION.json": transition, "BASELINE.json": raw}
+        for name, data in files.items():
+            (stage / name).write_bytes(data)
+        (state / "nginx.candidate.v5").write_bytes(config)
+        def check_tree(path, expected, protected):
+            need(path == root and expected == chosen and protected, "SELFTEST_TREE")
+        worker = types.SimpleNamespace(STATE=state, secure_dir=lambda p: p.is_dir(),
+            protected=lambda p: p.is_file() and not p.is_symlink(), tree=check_tree)
+        args = {"webroot": state, "seal_digest": sha(sealed)}
+        need(predecessor(worker, **args)[:3] == (root, chosen, expected_config), "SELFTEST_PREDECESSOR")
+        for name, data in files.items():
+            (stage / name).write_bytes(data + b" " if name != "ACTIVATION.json" else
+                encode({"version": 1, "identity": sha(sealed), "state": "RECOVERED_BASELINE"}))
+            try:
+                predecessor(worker, **args)
+            except Hold:
+                pass
+            else:
+                raise AssertionError("changed predecessor accepted: " + name)
+            finally:
+                (stage / name).write_bytes(data)
+        print("PASS: activated predecessor chain and changed receipt refusal")
+
+
 def self_test(reference):
+    predecessor_self_test()
     worker_reference(reference)
     selected = {name: sha(name.encode()) for name in REQUIRED}
     previous = {name: sha(("old-" + name).encode()) for name in REQUIRED}
