@@ -112,3 +112,6 @@ See the [Contabo coach schema compatibility record](CONTABO_COACH_SCHEMA_COMPATI
 ## Coach collaboration review
 
 See [the production-baseline audit and operational rollback](COACH_COLLABORATION.md) for the isolated coach collaboration candidate.
+
+## Production consolidation review
+See [release readiness and the open-PR audit](PRODUCTION_CONSOLIDATION.md) for the branch based on the verified Contabo checkpoint.

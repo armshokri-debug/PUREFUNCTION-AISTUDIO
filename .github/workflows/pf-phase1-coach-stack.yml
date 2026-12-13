@@ -17,7 +17,7 @@ permissions:
   contents: read
 jobs:
   isolated:
-    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'feat/phase1-coach-acceptance' || github.head_ref == 'release/coach-program-library' || github.head_ref == 'fix/coach-reliability-video-audit' || github.head_ref == 'feat/coach-collaboration')
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'feat/phase1-coach-acceptance' || github.head_ref == 'release/coach-program-library' || github.head_ref == 'fix/coach-reliability-video-audit' || github.head_ref == 'feat/coach-collaboration' || github.head_ref == 'feat/production-consolidation')
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:
