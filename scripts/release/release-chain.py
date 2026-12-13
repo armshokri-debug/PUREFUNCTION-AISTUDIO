@@ -126,6 +126,7 @@ class Store:
         self.root = root.resolve(strict=True)
         self.objects = self.root / "objects"
         self.releases = self.root / "releases"
+        self.retained = self.root / "retained"
         self.live = self.root / "live"
         self.key = self.root / "signing.pub"
         self.policy = self.root / "policy"
@@ -134,7 +135,7 @@ class Store:
             kind = stat.S_ISDIR if path == self.root else stat.S_ISREG
             need(kind(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o022,
                  "STORE_OR_POLICY_PROTECTION")
-        for path in (self.objects, self.releases):
+        for path in (self.objects, self.releases, self.retained):
             path.mkdir(mode=0o755, exist_ok=True)
             info = path.lstat()
             need(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
@@ -201,6 +202,26 @@ class Store:
                     files.setdefault(name, item)
         return files
 
+    def retain_assets(self, release):
+        _, data = self.load(release)
+        # The web server may serve this fallback independently of the active
+        # pointer. Only a signed, authorized activation may populate it.
+        for name, item in data["files"].items():
+            if not name.startswith("assets/"):
+                continue
+            target = self.retained / name
+            if os.path.lexists(target):
+                need(matches(target, item), "HISTORICAL_ASSET_COLLISION")
+                continue
+            source = self.objects / item["sha256"]
+            need(matches(source, item), "MISSING_RETAINED_OBJECT")
+            target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+            os.link(source, target)
+            for directory in (target.parent, *target.parent.parents):
+                sync_dir(directory)
+                if directory == self.retained:
+                    break
+
     def no_pending(self, except_release=None):
         for path in self.releases.iterdir():
             if not life.digest_string(path.name) or path.name == except_release:
@@ -258,6 +279,7 @@ class Store:
         if parent is None:
             evidence = self.evidence("bootstrap", release, None)
             life.atomic(path / "bootstrap.json", canonical(dict(release=release, evidence=evidence)))
+            self.retain_assets(release)
             self.pointer(release)
             return release
         need(not (path / "activation.json").exists(), "EXISTING_JOURNAL_NO_REPLAY")
@@ -308,6 +330,8 @@ class Store:
                 return {parent: "baseline", release: "candidate"}.get(current, "unknown")
 
             def apply(self, label):
+                if label == "candidate":
+                    store.retain_assets(release)
                 store.pointer(parent if label == "baseline" else release)
 
             def verify(self, label):

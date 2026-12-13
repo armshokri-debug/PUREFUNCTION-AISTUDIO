@@ -51,7 +51,9 @@ with tempfile.TemporaryDirectory() as tmp:
             f"client_body_temp_path {root}/body; proxy_temp_path {root}/proxy; fastcgi_temp_path {root}/fastcgi; "
             f"uwsgi_temp_path {root}/uwsgi; scgi_temp_path {root}/scgi; "
             f"server {{ listen 127.0.0.1:{tls_port} ssl; ssl_certificate {cert}; ssl_certificate_key {key}; "
-            f"root {store_root}/live; open_file_cache off; }} }}"
+            f"root {store_root}/live; open_file_cache off; "
+            f"location /assets/ {{ try_files $uri @retained; }} "
+            f"location @retained {{ root {store_root}/retained; }} }} }}"
         )
         nginx_process = subprocess.Popen([nginx, "-p", str(root), "-c", str(conf), "-g", "daemon off;"])
         def stop_nginx():
@@ -183,6 +185,12 @@ fi
     assert store.current() == id_five
     store.operate(id_five, "rollback", *approval("ROLLBACK", id_five, seal_five))
     assert store.current() == id_four
+    assert (store.retained / "assets/release-5.js").read_text() == "unique 5"
+    if tls_port is not None:
+        context = ssl.create_default_context(cafile=str(cert))
+        with urllib.request.urlopen(f"https://127.0.0.1:{tls_port}/assets/release-5.js",
+                                    context=context, timeout=3) as served:
+            assert served.read() == b"unique 5"
     store.operate(id_four, "rollback", *approval("ROLLBACK", id_four, seal_four))
     assert store.current() == id_one
     forged = root / "forged"
