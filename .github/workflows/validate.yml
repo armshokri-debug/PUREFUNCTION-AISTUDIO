@@ -53,7 +53,28 @@ jobs:
       - name: Exercise signed release chain, transfer interruption and rollback
         env:
           PF_CHAIN_NGINX: /usr/sbin/nginx
-        run: python3 -I scripts/release/release-chain.test.py
+        run: |
+          python3 -I scripts/release/release-chain.test.py
+          python3 -I scripts/release/nginx-frontend-rehearsal.py
+          python3 -I scripts/release/contabo-chain-operator.test.py
+      - name: Rehearse supervised worker crash in a disposable systemd unit
+        run: sudo env PF_CHAIN_SYSTEMD=1 /usr/bin/python3 -I scripts/release/contabo-chain-operator.test.py
+      - name: Assemble the host acceptance tools
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/production-stabilization'
+        run: |
+          dest="$RUNNER_TEMP/pf-contabo-acceptance"
+          mkdir -p "$dest/verified"
+          cp scripts/release/{contabo-baseline,contabo-cutover,contabo-prepare,frontend-lifecycle,release-chain,contabo-chain-operator,contabo-chain-policy,nginx-frontend-rehearsal}.py "$dest/"
+          cp scripts/release/nginx-frontend-policy.conf "$dest/"
+          cp scripts/release/verified/contabo-collaboration-v5.sh "$dest/verified/"
+          (cd "$dest" && find . -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/contabo-acceptance-checksums" && mv "$RUNNER_TEMP/contabo-acceptance-checksums" SHA256SUMS && sha256sum -c SHA256SUMS)
+      - name: Publish review-only Contabo acceptance tools
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/production-stabilization'
+        uses: actions/upload-artifact@v4
+        with:
+          name: contabo-host-acceptance
+          path: ${{ runner.temp }}/pf-contabo-acceptance
+          if-no-files-found: error
 
   validate:
     needs: [native-production-build, release-chain-rehearsal]

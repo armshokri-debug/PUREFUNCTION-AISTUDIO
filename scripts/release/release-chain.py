@@ -142,10 +142,29 @@ class Store:
                  and not info.st_mode & 0o022, "STORE_DIRECTORY_PROTECTION")
 
     @contextlib.contextmanager
-    def locked(self):
-        with os.fdopen(os.open(self.root / "lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), "r+b") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            yield
+    def locked(self, *, legacy=True):
+        with contextlib.ExitStack() as locks:
+            local = locks.enter_context(os.fdopen(
+                os.open(self.root / "lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), "r+b"))
+            fcntl.flock(local, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fd = None
+            configuration = self.root / "contabo-policy.json"
+            if legacy and os.path.lexists(configuration):
+                info = configuration.lstat()
+                need(info.st_uid == os.geteuid() and not info.st_mode & 0o022, "POLICY_CONFIGURATION_PROTECTION")
+                path = Path(json.loads(bounded(configuration, 8192))["legacyLock"])
+                need(path.is_absolute(), "LEGACY_LOCK_PATH")
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                locks.callback(os.close, fd)
+                legacy_info = os.fstat(fd)
+                need(stat.S_ISREG(legacy_info.st_mode) and legacy_info.st_uid == os.geteuid()
+                     and not legacy_info.st_mode & 0o022, "LEGACY_LOCK_PROTECTION")
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.legacy_fd = fd
+            try:
+                yield
+            finally:
+                self.legacy_fd = None
 
     def current(self):
         if not os.path.lexists(self.live):
@@ -164,10 +183,14 @@ class Store:
         sync_dir(self.root)
 
     def evidence(self, phase, release, parent):
+        environment = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+        fd = getattr(self, "legacy_fd", None)
+        if fd is not None:
+            environment["PF_LEGACY_LOCK_FD"] = str(fd)
         result = subprocess.run([str(self.policy), phase, release, parent or "-"],
-                                cwd=self.root, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+                                cwd=self.root, env=environment, pass_fds=() if fd is None else (fd,),
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, timeout=900, check=True)
+                                stderr=subprocess.DEVNULL, timeout=2400 if phase == "rehearse" else 120, check=True)
         evidence = result.stdout.decode("ascii").strip()
         need(life.digest_string(evidence), "POLICY_EVIDENCE")
         return evidence
@@ -373,7 +396,7 @@ def main():
         print(pack(args.source, args.packet, args.commit, args.parent, args.key))
         return
     store = Store(args.store)
-    with store.locked():
+    with store.locked(legacy=args.mode != "bootstrap"):
         if args.mode == "missing":
             for item in store.missing(args.packet):
                 print("objects/" + item)

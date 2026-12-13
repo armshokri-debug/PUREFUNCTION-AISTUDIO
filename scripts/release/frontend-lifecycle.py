@@ -87,7 +87,7 @@ def tree(root, expected):
     need(found == expected, "ARTIFACT_HASH_MISMATCH")
 
 
-def load_review(bundle, expected_digest):
+def load_review(bundle, expected_digest, baseline=BASE):
     need(bundle.is_dir() and not bundle.is_symlink(), "BUNDLE_ROOT")
     receipt = bundle / "TRANSITION.json"
     need(receipt.is_file() and not receipt.is_symlink() and receipt.stat().st_size <= 2_000_000, "RECEIPT_FILE")
@@ -95,8 +95,9 @@ def load_review(bundle, expected_digest):
     need(digest_string(expected_digest) and sha(raw) == expected_digest, "RECEIPT_HASH")
     data = json.loads(raw)
     need(data.get("version") == 1 and data.get("status") == "REVIEW_ONLY_NOT_ACTIVATED"
-         and data.get("baseline") == BASE and isinstance(data.get("candidate"), str)
-         and re.fullmatch(r"[0-9a-f]{40}", data["candidate"]) and data["candidate"] != BASE
+         and re.fullmatch(r"[0-9a-f]{40}", baseline) and data.get("baseline") == baseline
+         and isinstance(data.get("candidate"), str)
+         and re.fullmatch(r"[0-9a-f]{40}", data["candidate"]) and data["candidate"] != baseline
          and digest_string(data.get("planSha256")) and digest_string(data.get("baselineManifestSha256"))
          and data.get("database") == {"mode": "retain", "migrations": []}, "REVIEW_CONTRACT")
     roots = data.get("roots")
@@ -346,9 +347,9 @@ http {{
                 self.proc.wait(timeout=10)
 
 
-def rehearse(bundle, expected_digest):
+def rehearse(bundle, expected_digest, baseline=BASE):
     need(os.geteuid() != 0, "UNPRIVILEGED_REHEARSAL_REQUIRED")
-    receipt = load_review(bundle, expected_digest)
+    receipt = load_review(bundle, expected_digest, baseline)
     nginx = shutil.which("nginx") or "/usr/sbin/nginx"
     need(Path(nginx).is_file() and shutil.which("openssl"), "NGINX_OR_OPENSSL_REQUIRED")
     with tempfile.TemporaryDirectory(prefix="pf-nginx-review-") as tmp:
@@ -451,11 +452,11 @@ def rehearse(bundle, expected_digest):
         finally:
             driver.close()
     # Sources were never edited and still match the reviewed manifest.
-    load_review(bundle, expected_digest)
+    load_review(bundle, expected_digest, baseline)
     print("RESULT: ISOLATED_FRONTEND_LIFECYCLE_PASS (review artifacts; no production access)", flush=True)
 
 
-def rehearse_unprivileged(bundle, expected_digest):
+def rehearse_unprivileged(bundle, expected_digest, baseline=BASE):
     """Run the exact candidate lifecycle with no privileged Nginx process.
 
     Only public frontend files and a reviewed manifest enter this scratch
@@ -463,7 +464,7 @@ def rehearse_unprivileged(bundle, expected_digest):
     No backup, operator key, environment secret, or live config is copied.
     """
     need(os.geteuid() == 0, "ROOT_WRAPPER_REQUIRED")
-    receipt = load_review(bundle, expected_digest)
+    receipt = load_review(bundle, expected_digest, baseline)
     account = pwd.getpwnam("nobody")
     need(account.pw_uid != 0 and account.pw_gid != 0, "UNPRIVILEGED_ACCOUNT")
     with tempfile.TemporaryDirectory(prefix="pf-public-rehearsal-", dir="/var/tmp") as tmp:
@@ -494,10 +495,10 @@ def rehearse_unprivileged(bundle, expected_digest):
         os.chown(work, account.pw_uid, account.pw_gid)
         work.chmod(0o700)
         outer.chmod(0o711)
-        load_review(copy, expected_digest)
+        load_review(copy, expected_digest, baseline)
         proc = subprocess.Popen(
             ["/usr/bin/python3", "-I", str(script), "--rehearse", str(copy),
-             "--receipt-sha256", expected_digest],
+             "--receipt-sha256", expected_digest, "--baseline", baseline],
             user=account.pw_uid, group=account.pw_gid, extra_groups=[],
             cwd=work, env={"PATH": "/usr/sbin:/usr/bin:/bin", "LC_ALL": "C",
                            "HOME": str(work), "TMPDIR": str(work)},
@@ -524,8 +525,8 @@ def rehearse_unprivileged(bundle, expected_digest):
             raise Hold("UNPRIVILEGED_LIFECYCLE_FAILED")
         need("RESULT: ISOLATED_FRONTEND_LIFECYCLE_PASS (review artifacts; no production access)" in lines,
              "LIFECYCLE_RECEIPT_MISSING")
-        load_review(copy, expected_digest)
-        load_review(bundle, expected_digest)
+        load_review(copy, expected_digest, baseline)
+        load_review(bundle, expected_digest, baseline)
     print("PASS: non-root Nginx rehearsal, immutable artifact copies and isolated process cleanup", flush=True)
 
 
@@ -533,13 +534,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rehearse", required=True, type=Path)
     parser.add_argument("--receipt-sha256", required=True)
+    parser.add_argument("--baseline", default=BASE)
     parser.add_argument("--drop-privileges", action="store_true")
     args = parser.parse_args()
     try:
         if args.drop_privileges:
-            rehearse_unprivileged(args.rehearse.absolute(), args.receipt_sha256)
+            rehearse_unprivileged(args.rehearse.absolute(), args.receipt_sha256, args.baseline)
         else:
-            rehearse(args.rehearse.absolute(), args.receipt_sha256)
+            rehearse(args.rehearse.absolute(), args.receipt_sha256, args.baseline)
     except Hold as exc:
         print("HOLD: " + str(exc), file=__import__("sys").stderr)
         raise SystemExit(1)
