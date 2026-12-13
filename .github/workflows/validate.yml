@@ -37,8 +37,26 @@ jobs:
         run: npm run build
       - run: git diff --exit-code -- package.json package-lock.json
 
+  release-chain-rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Supply a local Nginx for TLS rehearsal
+        run: |
+          if ! test -x /usr/sbin/nginx; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends nginx
+          fi
+      - name: Exercise signed release chain, transfer interruption and rollback
+        env:
+          PF_CHAIN_NGINX: /usr/sbin/nginx
+        run: python3 -I scripts/release/release-chain.test.py
+
   validate:
-    needs: native-production-build
+    needs: [native-production-build, release-chain-rehearsal]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
