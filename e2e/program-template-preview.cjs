@@ -1611,6 +1611,21 @@ async function measureOverflow(page) {
   await page.reload();
   await page.getByRole('button', {name:'Programs', exact:true}).first().click();
   const library = page.getByRole('region', { name: 'Trainer Program Library' });
+  const calendarSummary = page.locator('summary').filter({ hasText: 'Client calendar ·' });
+  await calendarSummary.waitFor();
+  const calendarDetails = calendarSummary.locator('..');
+  const mountedRows = calendarDetails.locator('article[aria-label$=" workout"]');
+  console.log('PERF trainer library: workout columns mounted before calendar open:', await mountedRows.count());
+  ok(await mountedRows.count() === 0, 'closed trainer calendar skips initial workout rendering');
+  await calendarSummary.click();
+  await mountedRows.last().waitFor();
+  ok(await mountedRows.count() === 7, 'opening the calendar renders all seven workout columns');
+  await mountedRows.first().evaluate(el => { window.firstCalendarColumn = el; });
+  await calendarSummary.click();
+  await calendarSummary.click();
+  ok(await mountedRows.first().evaluate(el => el === window.firstCalendarColumn),
+    'closing and reopening the calendar keeps the mounted workout editor');
+  await calendarSummary.click();
   await library.getByLabel('Find by name or number').fill('PF-024');
   await library.getByRole('button', {name:/PF-024/}).click();
   await page.getByRole('region', {name:'Program details'}).getByRole('button', {name:'Assign to Client'}).click();

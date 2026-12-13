@@ -1,3 +1,4 @@
+import { scrollToWorkspaceControl } from '../../lib/useNavigationEntrance';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
@@ -671,7 +672,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
               </div>
 
               <button
-                onClick={() => libraryRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                onClick={() => scrollToWorkspaceControl(libraryRef.current)}
                 className="lg:hidden mt-3 w-full inline-flex items-center justify-center gap-2 border-2 border-dashed border-gray-300 text-sm font-semibold text-[#111827] py-3 rounded-2xl cursor-pointer"
               >
                 <Plus className="w-4 h-4" /> Add exercise

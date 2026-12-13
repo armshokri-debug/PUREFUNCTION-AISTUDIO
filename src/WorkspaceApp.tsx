@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CoachAccounts } from './components/coach/CoachAccounts';
 import { FoodDiary } from './components/FoodDiary';
 import { PostureReports } from './components/PostureReports';
@@ -71,6 +71,7 @@ import { ClientProgressView } from './components/client/ClientProgressView';
 import { ClientWorkspaceNavigation } from './components/coach/ClientWorkspaceNavigation';
 import { ClientTrainingContext } from './components/coach/ClientTrainingContext';
 import { GoalsPanel } from './components/coach/GoalsPanel';
+import { useNavigationEntrance } from './lib/useNavigationEntrance';
 
 const COACH_NAV_ITEMS: {
   id: CoachTab;
@@ -487,12 +488,23 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
     );
   };
 
-  // Weekly adherence on the Clients list comes from real workouts this week.
+  const showingRoster = role === 'coach' && coachTab === 'clients' && !(clientOpen && selectedClient);
+  const coachDestination = coachTab === 'clients' && clientOpen && selectedClient
+    ? 'client:' + selectedClient.id : coachTab;
+  const entrance = useNavigationEntrance<HTMLElement>(role === 'coach'
+    ? 'coach:' + coachDestination
+    : 'client:' + clientTab + (clientTab === 'today' ? ':' + ownSection : ''));
   const weekStart = startOfWeek(todayISO());
-  const clientsWithStats = clients.map((c) => {
-    const a = adherence(c, weekStart, addDays(weekStart, 6));
-    return { ...c, adherenceCompleted: a.completed, adherenceTotal: a.scheduled };
-  });
+  // Roster-only work stays out of every other workspace and reuses the same
+  // list during sync banner, focus and selection changes.
+  const clientsWithStats = useMemo(() => {
+    if (!showingRoster) return clients;
+    const weekEnd = addDays(weekStart, 6);
+    return clients.map((client) => {
+      const { completed, scheduled } = adherence(client, weekStart, weekEnd);
+      return { ...client, adherenceCompleted: completed, adherenceTotal: scheduled };
+    });
+  }, [clients, showingRoster, weekStart]);
 
   return (
     <div
@@ -529,7 +541,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                     }}
                     title={item.label}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`w-full flex items-center justify-center lg:justify-between px-1 lg:px-4 py-2 lg:py-2.5 rounded-2xl lg:rounded-full text-[10px] lg:text-sm transition-all cursor-pointer ${
+                    className={`w-full flex items-center justify-center lg:justify-between px-1 lg:px-4 py-2 lg:py-2.5 rounded-2xl lg:rounded-full text-[10px] lg:text-sm pf-navigation-action cursor-pointer ${
                       isActive
                         ? 'pf-sidebar-selected text-white font-semibold'
                         : 'pf-sidebar-link text-gray-200 font-medium'
@@ -726,7 +738,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
               ] as const).map((t) => {
                 const Icon = t.icon;
                 const active = clientTab === t.id;
-                return <button key={t.id} type="button" onClick={() => setClientTab(t.id)} aria-current={active?'page':undefined} className={`pf-client-nav-item relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 py-2 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${clientPreviewFrame?'':'md:w-full md:gap-1 md:rounded-2xl lg:rounded-full lg:flex-row lg:justify-start lg:gap-3 lg:px-4 lg:py-2.5 lg:text-sm'} ${active?'pf-client-nav-selected':'text-gray-200 hover:bg-white/10'}`}>
+                return <button key={t.id} type="button" onClick={() => setClientTab(t.id)} aria-current={active?'page':undefined} className={`pf-client-nav-item relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 py-2 rounded-full text-[11px] font-semibold pf-navigation-action cursor-pointer ${clientPreviewFrame?'':'md:w-full md:gap-1 md:rounded-2xl lg:rounded-full lg:flex-row lg:justify-start lg:gap-3 lg:px-4 lg:py-2.5 lg:text-sm'} ${active?'pf-client-nav-selected':'text-gray-200 hover:bg-white/10'}`}>
                   <Icon className="w-4 h-4 shrink-0"/>
                   <span>{t.label}</span>
                   {t.id==='messages'&&unreadCount>0&&<span aria-label={`${unreadCount} unread messages`} className="absolute top-0 right-1 min-w-5 h-5 px-1 rounded-full bg-[#FFC809] text-[#111827] font-bold text-[10px]">{unreadCount>99?'99+':unreadCount}</span>}
@@ -751,7 +763,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
           MAIN VIEWPORT CANVAS
          ===================================================================== */}
       {role === 'coach' ? (
-        <main className="pf-coach-main flex-1 min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-12">
+        <main ref={entrance} data-pf-page-panel={coachDestination} className="pf-coach-main flex-1 min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-12">
           <div className="px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
             {signOutWarning && (
               <div role="alert" className="mb-4 rounded-2xl border border-red-200 bg-red-50 p-4 flex flex-wrap items-center justify-between gap-3 text-sm text-red-800">
@@ -850,7 +862,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
         </main>
       ) : (
         /* CLIENT RESPONSIVE VIEWPORT */
-        <main data-client-workspace className={`pf-client-main flex-1 min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-4 px-4 ${clientPreviewFrame ? '' : 'md:pb-8 md:px-5 md:pt-4 lg:px-6'}`}>
+        <main ref={entrance} data-pf-page-panel={clientTab} data-client-workspace className={`pf-client-main flex-1 min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-4 px-4 ${clientPreviewFrame ? '' : 'md:pb-8 md:px-5 md:pt-4 lg:px-6'}`}>
           <div
             className={
               clientPreviewFrame
@@ -933,7 +945,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                   setCoachTab(item.id);
                 }}
                 aria-current={isActive ? 'page' : undefined}
-                className={`relative min-h-[44px] flex flex-col items-center justify-center py-1 rounded-xl transition-colors cursor-pointer ${
+                className={`relative min-h-[44px] flex flex-col items-center justify-center py-1 rounded-xl pf-navigation-action cursor-pointer ${
                   isActive
                     ? 'pf-gold-action pf-glass-button bg-[#FFC809] text-[#111827] font-semibold'
                     : 'text-gray-200 font-medium'

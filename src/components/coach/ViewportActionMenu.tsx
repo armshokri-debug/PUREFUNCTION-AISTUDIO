@@ -11,6 +11,8 @@ export function ViewportActionMenu({ anchorRef, onClose, label, className, width
   children: React.ReactNode;
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  useLayoutEffect(() => { close.current = onClose; }, [onClose]);
   const [position, setPosition] = useState<React.CSSProperties>({ visibility: 'hidden' });
 
   useLayoutEffect(() => {
@@ -18,6 +20,8 @@ export function ViewportActionMenu({ anchorRef, onClose, label, className, width
     const anchor = anchorRef.current;
     if (!menu || !anchor) return;
     const gap = 8;
+    let frame: number | null = null;
+    let measuredWidth: number | undefined;
     const update = () => {
       const vv = window.visualViewport;
       const x = vv?.offsetLeft ?? 0;
@@ -33,7 +37,10 @@ export function ViewportActionMenu({ anchorRef, onClose, label, className, width
       });
       const rect = anchor.getBoundingClientRect();
       const w = Math.max(0, Math.min(width, right - x - 2 * gap));
-      menu.style.width = w + 'px';
+      if (measuredWidth !== w) {
+        menu.style.width = w + 'px';
+        measuredWidth = w;
+      }
       const left = Math.max(x + gap, Math.min(rect.right - w, right - gap - w));
       const naturalHeight = menu.scrollHeight + 2;
       const below = Math.max(0, bottom - gap - rect.bottom - gap);
@@ -43,41 +50,51 @@ export function ViewportActionMenu({ anchorRef, onClose, label, className, width
       const h = Math.min(naturalHeight, Math.max(below, above), maxHeight);
       const preferred = useAbove ? rect.top - gap - h : rect.bottom + gap;
       const top = Math.max(y + gap, Math.min(preferred, bottom - gap - h));
-      setPosition({ left, top, width: w, maxHeight: h, visibility: 'visible' });
+      setPosition(current => current.left === left && current.top === top && current.width === w && current.maxHeight === h
+        ? current : { left, top, width: w, maxHeight: h, visibility: 'visible' });
+    };
+    // Scroll and visualViewport can report the same change more than once.
+    const scheduleUpdate = () => {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        update();
+      });
     };
     const outside = (event: PointerEvent) => {
       const target = event.target as Node;
-      if (!anchor.contains(target) && !menu.contains(target)) onClose();
+      if (!anchor.contains(target) && !menu.contains(target)) close.current();
     };
     const key = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        onClose();
+        close.current();
         anchor.querySelector('button')?.focus({ preventScroll: true });
       }
     };
     update();
-    const observer = new ResizeObserver(update);
+    const observer = new ResizeObserver(scheduleUpdate);
     observer.observe(anchor);
-    window.addEventListener('resize', update);
-    window.addEventListener('scroll', update, true);
-    window.visualViewport?.addEventListener('resize', update);
-    window.visualViewport?.addEventListener('scroll', update);
+    window.addEventListener('resize', scheduleUpdate);
+    window.addEventListener('scroll', scheduleUpdate, true);
+    window.visualViewport?.addEventListener('resize', scheduleUpdate);
+    window.visualViewport?.addEventListener('scroll', scheduleUpdate);
     document.addEventListener('pointerdown', outside);
     document.addEventListener('keydown', key);
     return () => {
       observer.disconnect();
-      window.removeEventListener('resize', update);
-      window.removeEventListener('scroll', update, true);
-      window.visualViewport?.removeEventListener('resize', update);
-      window.visualViewport?.removeEventListener('scroll', update);
+      if (frame !== null) cancelAnimationFrame(frame);
+      window.removeEventListener('resize', scheduleUpdate);
+      window.removeEventListener('scroll', scheduleUpdate, true);
+      window.visualViewport?.removeEventListener('resize', scheduleUpdate);
+      window.visualViewport?.removeEventListener('scroll', scheduleUpdate);
       document.removeEventListener('pointerdown', outside);
       document.removeEventListener('keydown', key);
     };
-  }, [anchorRef, onClose, width]);
+  }, [anchorRef, width]);
 
   return createPortal(
     <div ref={menuRef} role="menu" aria-label={label}
-      className={`fixed z-[45] overflow-y-auto overscroll-contain ${className}`}
+      className={`fixed z-[45] overflow-y-auto overscroll-contain ${position.visibility === 'visible' ? 'pf-action-menu-enter' : ''} ${className}`}
       style={position}>
       {children}
     </div>, document.body
