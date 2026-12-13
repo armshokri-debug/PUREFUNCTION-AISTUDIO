@@ -29,7 +29,7 @@ function TrainingContextEditor({ actor, clientId, readOnly }: { actor: string; c
   const [recoverable, setRecoverable] = useState(() => readOnly ? [] : readTrainingContextDrafts(actor, clientId));
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
-  const [failed, setFailed] = useState(false);
+  const [saveState, setSaveState] = useState<'automatic' | 'failed' | 'review'>('automatic');
   const [online, setOnline] = useState(() => navigator.onLine);
   const [localWarning, setLocalWarning] = useState(false);
   const [slot] = useState(() => {
@@ -37,6 +37,7 @@ function TrainingContextEditor({ actor, clientId, readOnly }: { actor: string; c
   });
   const saved = useRef<SavedTrainingContextDraft>(undefined);
   const saving = useRef(false);
+  const restoring = useRef(false);
   const value = draft?.data ?? data;
   const conflict = !!draft && !!data && version !== undefined && draft.version !== version && !equal(draft.data, data);
   const combined = conflict && draft && data ? (() => {
@@ -52,7 +53,11 @@ function TrainingContextEditor({ actor, clientId, readOnly }: { actor: string; c
   const valid = !draft || trainingContextFits(draft.data);
 
   useEffect(() => {
-    const connectionRestored = () => { setOnline(true); setFailed(false); refresh(); };
+    const connectionRestored = () => {
+      setOnline(true);
+      setSaveState(state => state === 'failed' ? 'automatic' : state);
+      refresh();
+    };
     const connectionLost = () => setOnline(false);
     window.addEventListener('online', connectionRestored);
     window.addEventListener('offline', connectionLost);
@@ -77,7 +82,7 @@ function TrainingContextEditor({ actor, clientId, readOnly }: { actor: string; c
   function keep(next: TrainingContextDraft) {
     setDraft(next);
     setStatus('');
-    setFailed(false);
+    setSaveState(state => state === 'review' ? state : 'automatic');
     const persisted = slot ? writeTrainingContextDraft(slot, next) : undefined;
     if (persisted) saved.current = persisted;
     setLocalWarning(!persisted);
@@ -85,17 +90,23 @@ function TrainingContextEditor({ actor, clientId, readOnly }: { actor: string; c
   }
 
   async function restore(entry: SavedTrainingContextDraft) {
-    const request = browserLockRequest();
-    const release = request ? await holdDraftLock(request, entry.key) : null;
-    if (request && !release) { setStatus('This draft is open in another tab.'); return; }
+    if (restoring.current || draft) return;
+    restoring.current = true;
+    let release: (() => Promise<void>) | null = null;
     try {
+      const request = browserLockRequest();
+      release = request ? await holdDraftLock(request, entry.key) : null;
+      if (request && !release) { setStatus('This draft is open in another tab.'); return; }
       const current = readTrainingContextDrafts(actor, clientId).find(candidate => candidate.key === entry.key);
       if (!current) { setRecoverable(readTrainingContextDrafts(actor, clientId)); return; }
       const persisted = keep(current.draft);
       if (persisted && release) forgetTrainingContextDraft(current);
-      setFailed(true);
+      setSaveState('review');
       setStatus('Review the recovered draft, then save.');
-    } finally { await release?.(); }
+    } finally {
+      await release?.();
+      restoring.current = false;
+    }
   }
 
   function clear() {
@@ -104,7 +115,7 @@ function TrainingContextEditor({ actor, clientId, readOnly }: { actor: string; c
     setRecoverable(readTrainingContextDrafts(actor, clientId));
     setDraft(undefined);
     setLocalWarning(false);
-    setFailed(false);
+    setSaveState('automatic');
   }
 
   function edit(field: TrainingContextField, text: string) {
@@ -130,7 +141,7 @@ function TrainingContextEditor({ actor, clientId, readOnly }: { actor: string; c
       clear();
       setStatus('Goals and limitations saved.');
     } catch (e) {
-      setFailed(true);
+      setSaveState(state => state === 'review' ? state : 'failed');
       setStatus(e instanceof Error ? e.message : 'Save failed. Your draft is still here.');
     } finally {
       saving.current = false;
@@ -139,7 +150,7 @@ function TrainingContextEditor({ actor, clientId, readOnly }: { actor: string; c
   }
 
   useEffect(() => {
-    if (!draft || readOnly || busy || error || conflict || !valid || failed || !online || canEdit === false) return;
+    if (!draft || readOnly || busy || error || conflict || !valid || saveState !== 'automatic' || !online || canEdit === false) return;
     const timer = window.setTimeout(() => void submit(), 900);
     return () => window.clearTimeout(timer);
   });
@@ -182,7 +193,7 @@ function TrainingContextEditor({ actor, clientId, readOnly }: { actor: string; c
       <div className="flex flex-wrap gap-2">
         <button className={button} type="button" onClick={() => {
           keep({ base: data, version, data: combined?.value ?? draft.data });
-          setFailed(true);
+          setSaveState('review');
           setStatus('Review the reconciled draft, then save.');
         }}>{combined?.independent ? 'Combine independent changes' : 'Use manually reconciled draft'}</button>
         <button className={button} type="button" onClick={() => { clear(); setStatus(''); }}>Discard draft and use latest</button>

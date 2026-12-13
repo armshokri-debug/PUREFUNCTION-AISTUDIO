@@ -24,8 +24,8 @@ export function readTrainingContextDrafts(actor: string, client: string): SavedT
   try {
     const prefix = namespace(actor, client);
     const drafts: (SavedTrainingContextDraft & { savedAt: number })[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
+    const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index));
+    for (const key of keys) {
       if (!key?.startsWith(prefix)) continue;
       const raw = localStorage.getItem(key);
       if (!raw || raw.length > DRAFT_MAX_BYTES) continue;

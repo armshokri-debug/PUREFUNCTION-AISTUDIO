@@ -344,11 +344,34 @@ const today = iso(new Date());
   await C.getByText('Offline. Changes will save after reconnecting.', { exact: true }).waitFor();
   await C.getByRole('button', { name: 'Notes', exact: true }).click();
   ok(mock.db.trainingContexts[ryanRow.id].data.goalsText === newGoals, 'offline draft did not reach the server');
+  const secondJournal = await C.evaluate(() => {
+    const first = Object.keys(localStorage).find(key => key.startsWith('pf.training-context-draft.v1.'));
+    const payload = JSON.parse(localStorage.getItem(first));
+    const key = first.slice(0, -36) + crypto.randomUUID();
+    payload.savedAt -= 1000;
+    payload.draft.data.goalsText = 'Independent unsaved draft';
+    localStorage.setItem(key, JSON.stringify(payload));
+    return key;
+  });
   await C.context().setOffline(false);
   await goalsTab.click();
-  await C.getByRole('button', { name: 'Restore unsaved goals and limitations', exact: true }).click();
+  await C.getByRole('button', { name: 'Restore unsaved draft 1', exact: true }).waitFor();
+  await C.evaluate(() => {
+    const buttons = [...document.querySelectorAll('button')];
+    buttons.find(button => button.textContent === 'Restore unsaved draft 1').click();
+    buttons.find(button => button.textContent === 'Restore unsaved draft 2').click();
+  });
   await C.getByText('Review the recovered draft, then save.', { exact: true }).waitFor();
   ok(await goalText.inputValue() === offlineGoals, 'offline draft is recoverable after closing and reopening the editor');
+  ok(await C.evaluate(key => localStorage.getItem(key) !== null, secondJournal),
+    'rapid draft selection preserves the other recovery journal');
+  await C.evaluate(key => {
+    localStorage.removeItem(key);
+    window.dispatchEvent(new Event('online'));
+  }, secondJournal);
+  await C.waitForTimeout(1100);
+  ok(mock.db.trainingContexts[ryanRow.id].data.goalsText === newGoals,
+    'a recovered draft waits for explicit confirmation after reconnect');
   await saveContext.click();
   await C.getByText('Goals and limitations saved.', { exact: true }).waitFor();
   ok(mock.db.trainingContexts[ryanRow.id].data.goalsText === offlineGoals,
