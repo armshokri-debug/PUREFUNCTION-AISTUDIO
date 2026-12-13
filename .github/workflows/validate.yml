@@ -6,7 +6,39 @@ on:
 permissions:
   contents: read
 jobs:
+  native-production-build:
+    name: Production build (${{ matrix.target.os }} / ${{ matrix.target.arch }})
+    runs-on: ${{ matrix.target.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - { runner: macos-15-intel, os: darwin, arch: x64 }
+          - { runner: macos-15, os: darwin, arch: arm64 }
+          - { runner: ubuntu-24.04, os: linux, arch: x64 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.14.0
+      - name: Assert native Node target
+        env:
+          EXPECTED_OS: ${{ matrix.target.os }}
+          EXPECTED_ARCH: ${{ matrix.target.arch }}
+        run: node -e 'require("node:assert").deepStrictEqual([process.platform, process.arch, process.version], [process.env.EXPECTED_OS, process.env.EXPECTED_ARCH, "v22.14.0"])'
+      - run: npm ci --legacy-peer-deps --include=optional --no-audit --no-fund
+      - name: Build production frontend
+        env:
+          VITE_SUPABASE_URL: https://mock.supabase.co
+          VITE_SUPABASE_ANON_KEY: anon
+        run: npm run build
+      - run: git diff --exit-code -- package.json package-lock.json
+
   validate:
+    needs: native-production-build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -93,12 +125,13 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "$REVIEWED_HEAD^{tree}")"
           baseline=16ebf116a37290a68889267c1a88f8b75de00cb6
-          git diff --exit-code "$baseline" "$REVIEWED_HEAD" -- package.json package-lock.json
+          git diff --exit-code "$baseline" "$REVIEWED_HEAD" -- package.json
+          git show "$baseline:package-lock.json" > "$RUNNER_TEMP/baseline-package-lock.json"
+          node scripts/release/verify-lock-compatibility.mjs "$RUNNER_TEMP/baseline-package-lock.json" package-lock.json
           work="$RUNNER_TEMP/pf-transition-baseline"
           git worktree add --detach "$work" "$baseline"
           trap 'git worktree remove --force "$work"' EXIT
-          ln -s "$PWD/node_modules" "$work/node_modules"
-          (cd "$work" && npm run build -- --outDir dist-transition --base=/)
+          (cd "$work" && npm ci --legacy-peer-deps --no-audit --no-fund && npm run build -- --outDir dist-transition --base=/)
           # The current plan tool checks the reviewed candidate commit. Build
           # the baseline inventory from its separately pinned source tree.
           node --input-type=module - "$work/dist-transition" > "$RUNNER_TEMP/baseline-review.json" <<'NODE'
