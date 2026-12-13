@@ -17,6 +17,9 @@ import { NutritionPanel } from '../NutritionPanel';
 import { AssessmentSummary } from './AssessmentSummary';
 import { SpectrumOfPatterns } from './SpectrumOfPatterns';
 import { ClientWorkspaceNavigation } from './ClientWorkspaceNavigation';
+import { ClientTrainingContext } from './ClientTrainingContext';
+import { TrainerProgramLibrary } from './TrainerProgramLibrary';
+import { useNavigationEntrance } from '../../lib/useNavigationEntrance';
 export { CLIENT_WORKSPACE_SECTIONS as SECTIONS } from './ClientWorkspaceNavigation';
 
 type ExSub = 'program' | 'history';
@@ -29,7 +32,7 @@ const Sub: React.FC<{ items: { id: string; label: string }[]; value: string; onC
         key={i.id}
         onClick={() => onChange(i.id)}
         aria-current={value === i.id ? 'page' : undefined}
-        className={`min-h-[44px] px-4 py-2 rounded-full text-[13px] font-semibold border whitespace-nowrap cursor-pointer transition-colors ${
+        className={`min-h-[44px] px-4 py-2 rounded-full text-[13px] font-semibold border whitespace-nowrap cursor-pointer pf-navigation-action ${
           value === i.id ? 'bg-[#FFC809] border-[#FFC809] text-[#111827]' : 'bg-white border-gray-200 text-gray-600 hover:text-[#111827]'
         }`}
       >
@@ -48,10 +51,14 @@ export const ClientDetail: React.FC<{
   onUpdateClient: (c: ClientProfile) => void;
   syncState?: SyncState;
   onFlush?: () => Promise<boolean>;
+  onAssigned?: () => void;
   onAddExercise: (clientId: string, date: string, exercise: Exercise) => void;
-}> = ({ client, section, onSection, onBack, onUpdateClient, syncState, onFlush }) => {
+}> = ({ client, section, onSection, onBack, onUpdateClient, syncState, onFlush, onAssigned }) => {
   const [exSub, setExSub] = useState<ExSub>('program');
   const [asSub, setAsSub] = useState<AsSub>('overview');
+  const [assignOpen, setAssignOpen] = useState(false);
+  const entrance = useNavigationEntrance<HTMLDivElement>(section === 'exercises' ? section + ':' + exSub
+    : section === 'assessment' ? section + ':' + asSub : section);
   const one = [client];
   const noop = () => {};
   const assessments = client.assessments ?? [];
@@ -76,7 +83,7 @@ export const ClientDetail: React.FC<{
         <ClientWorkspaceNavigation variant="detail" activeSection={section} onSelect={onSection} />
       </div>
 
-      <div className="pf-embed" data-client-workspace-panel={section}>
+      <div ref={entrance} className="pf-embed" data-client-workspace-panel={section}>
         {section === 'exercises' && (
           <>
             <Sub
@@ -87,7 +94,12 @@ export const ClientDetail: React.FC<{
               value={exSub}
               onChange={(v) => setExSub(v as ExSub)}
             />
-            {exSub === 'program' && <WorkoutBuilderView clients={one} client={client} onSelectClientId={noop} onUpdateClient={onUpdateClient} syncState={syncState} onFlush={onFlush} />}
+            {exSub === 'program' && <>
+              <button type="button" className="pf-program-secondary min-h-[44px] mb-3" aria-expanded={assignOpen} onClick={() => setAssignOpen(!assignOpen)}>Assign to Client</button>
+              {assignOpen && <TrainerProgramLibrary assignmentOnly clients={one} client={client} onFlush={onFlush} onAssigned={onAssigned}
+                fallback={<p className="text-sm text-gray-600">Use Programs to apply a saved template.</p>} />}
+              <WorkoutBuilderView clients={one} client={client} onSelectClientId={noop} onUpdateClient={onUpdateClient} syncState={syncState} onFlush={onFlush} />
+            </>}
             {exSub === 'history' && <WorkoutHistory client={client} />}
           </>
         )}
@@ -128,15 +140,15 @@ export const ClientDetail: React.FC<{
           </>
         )}
 
-        {section === 'notes' && <NotesPanel client={client} onUpdateClient={onUpdateClient} />}
+        {section === 'notes' && <NotesPanel key={client.id} client={client} onUpdateClient={onUpdateClient} />}
 
         {section === 'goals' && (
-          <GoalsPanel
+          <><GoalsPanel
             goals={client.goals ?? []}
             assessments={assessments}
             onDelete={(id) => onUpdateClient({ ...client, goals: (client.goals ?? []).filter((g) => g.id !== id) })}
             emptyText="No goals yet. Open Assessment › Overview and tap the note icon next to any measure to set a goal."
-          />
+          /><ClientTrainingContext key={client.id} clientId={client.id} /></>
         )}
 
         {section === 'progression' && <ProgressView clients={one} client={client} onSelectClientId={noop} onUpdateClient={onUpdateClient} />}

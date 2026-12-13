@@ -581,11 +581,12 @@ export const NewAssessmentView: React.FC<NewAssessmentViewProps> = ({
                       step="1"
                       min="1"
                       max="25"
-                      value={client.inBody.visceralFatLevel}
+                      aria-label="Visceral Fat Level"
+                      value={client.inBody.visceralFatLevel ?? ''}
                       onChange={(e) =>
                         updateInBodyField(
                           'visceralFatLevel',
-                          parseInt(e.target.value, 10) || 1
+                          e.target.value === '' ? null : e.target.valueAsNumber
                         )
                       }
                       className="w-full border border-gray-200 rounded-xl px-3.5 py-2.5 text-[15px] font-medium text-[#111827] tabular-nums focus:outline-none focus:border-[#111827]"

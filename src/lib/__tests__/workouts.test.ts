@@ -232,13 +232,20 @@ describe('history & copying', () => {
     c = upsertWorkout(c, wo('2026-10-21'));
     c = upsertWorkout(c, wo('2026-10-28', { status: 'completed' })); // already done next Wed
     const r = copyWeek(c, '2026-10-19', '2026-10-26');
-    expect(r.copied).toBe(1);
-    expect(r.skipped).toBe(1);
+    expect(r.copied).toBe(2);
+    expect(r.skipped).toBe(0);
     const mon = r.client.workouts!.find((w) => w.date === '2026-10-26')!;
     expect(mon.status).toBe('planned');
     expect(mon.id).not.toBe('w-2026-10-19');
     expect(mon.blocks[0].loggedSets.every((s) => !s.completed)).toBe(true);
-    expect(r.client.workouts!.find((w) => w.date === '2026-10-28')!.status).toBe('completed');
+    const occupied = workoutOn(r.client, '2026-10-28')!;
+    expect(occupied.status).toBe('completed');
+    expect(occupied.blocks[0]).toEqual(workoutOn(c, '2026-10-28')!.blocks[0]);
+    expect(occupied.blocks[1].id).not.toBe(workoutOn(c, '2026-10-21')!.blocks[0].id);
+    expect(copyWeek(r.client, '2026-10-19', '2026-10-26').copied).toBe(0);
+    const replaced = copyWeek(c, '2026-10-19', '2026-10-26', true);
+    expect(replaced.skipped).toBe(1);
+    expect(workoutOn(replaced.client, '2026-10-28')).toEqual(workoutOn(c, '2026-10-28'));
   });
 
   it('moves a planned workout to an empty day without losing its prescription or ID', () => {

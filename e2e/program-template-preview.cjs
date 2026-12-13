@@ -1,6 +1,7 @@
 // Browser verification for Program Templates and their workout lifecycle.
 // Usage: node e2e/program-template-preview.cjs <dist-cloud dir built with VITE_SUPABASE_URL=https://mock.supabase.co>
-const { chromium } = require('playwright');
+const { chromium, webkit } = require('playwright');
+const engine = process.env.PF_BROWSER === 'webkit' ? webkit : chromium;
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -62,8 +63,8 @@ async function measureOverflow(page) {
 
 (async () => {
   const mock = createMock({ coachEmail: 'coach@example.com' });
-  const browser = await chromium.launch(
-    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+  const browser = await engine.launch(
+    engine === chromium && process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
       ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
       : {}
   );
@@ -78,15 +79,59 @@ async function measureOverflow(page) {
   const templateRpcCalls = [];
   let templateDirectPatchCount = 0;
   let rejectWorkoutWrites = false;
+  let trainerLibrary = false;
+  let assistantFixture = false;
+  let assignedRequest;
   const handleMockRequest = async (route) => {
     const req = route.request();
     const url = new URL(req.url());
-    if (rejectWorkoutWrites && ['POST', 'PATCH'].includes(req.method()) && url.pathname === '/rest/v1/workouts') {
-      return route.fulfill({
-        status: 503,
-        headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' },
-        body: JSON.stringify({ message: 'Simulated workout save failure' })
+    if (trainerLibrary && url.pathname.startsWith('/rest/v1/rpc/pf_')) {
+      const fixture = (data) => route.fulfill({ status: 200,
+        headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: JSON.stringify(data) });
+      if (req.method() === 'GET' && url.pathname.endsWith('/pf_list_trainer_programs')) {
+        const ready = {
+          number: 24, revision: 2, ownerId: 'trainer-a', designer: 'Hamoon', editable: false,
+          data: { id: 'jump', name: 'Volleyball Jump Training', scope: 'program', createdAt: '2026-12-09',
+            library: { category: 'Volleyball', goal: 'Jump practice', status: 'ready', duration: { value: 8, unit: 'weeks' }, sessionsPerWeek: 3 },
+            days: Array.from({ length: 24 }, (_,i) => ({ offset: Math.floor(i/3)*7+(i%3)*2, workout: {
+              id: 'jump-'+i, date: '2027-01-04', title: 'Session '+(i+1), status: 'planned', focus: '',
+              blocks: [{ id: 'block-'+i, exerciseId: 'squat', name: 'Squat', sets: 3, reps: '8', notes: '', loggedSets: [] }],
+            } })),
+          },
+        };
+        return fixture(assistantFixture ? [ready, {
+          ...ready, number: 25, data: { ...ready.data, id: 'another-jump' },
+        }] : [ready]);
+      }
+      if (req.method() === 'GET' && url.pathname.endsWith('/pf_get_training_context')) return fixture({
+        version: 7, data: { goals: [], limitations: [{ kind: 'exercise', value: 'squat' }] },
       });
+      if (req.method() === 'POST' && url.pathname.endsWith('/pf_assign_trainer_program')) {
+        assignedRequest = JSON.parse(req.postData());
+        return fixture({ assigned: 24 - assignedRequest.p_skip.length, skipped: assignedRequest.p_skip.length });
+      }
+    }
+    if (req.method() === 'POST' && url.pathname === '/rest/v1/rpc/save_coach_workout_batch') {
+      const changes = JSON.parse(req.postData() || '{}').p_changes;
+      const reply = (status, body) => route.fulfill({ status,
+        headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' },
+        body: JSON.stringify(body) });
+      if (rejectWorkoutWrites) return reply(503, { message: 'Simulated workout save failure' });
+      const snapshot = structuredClone(mock.db.workouts);
+      const ack = [];
+      for (const { expected_version, ...row } of changes) {
+        const previous = snapshot.findIndex(w => w.id === row.id);
+        if (previous >= 0 && snapshot[previous].updated_at !== expected_version ||
+            previous < 0 && (expected_version || snapshot.some(w => w.client_id === row.client_id && w.date === row.date))) {
+          return reply(409, { code: '40001', message: 'Version conflict' });
+        }
+        const updated_at = new Date().toISOString();
+        if (previous >= 0) snapshot[previous] = { ...row, updated_at };
+        else snapshot.push({ ...row, updated_at });
+        ack.push({ workout_id: row.id, updated_version: updated_at });
+      }
+      mock.db.workouts.splice(0, mock.db.workouts.length, ...snapshot);
+      return reply(200, ack);
     }
     if (req.method() === 'PATCH' && url.pathname === '/rest/v1/program_templates') {
       templateDirectPatchCount++;
@@ -423,6 +468,19 @@ async function measureOverflow(page) {
     { id: emptyTemplate.id, owner_id: coachProfile.id, data: emptyTemplate, created_at: '2026-11-04T10:00:00.000Z' },
     { id: longTemplate.id, owner_id: coachProfile.id, data: longTemplate, created_at: '2026-11-05T10:00:00.000Z' }
   );
+
+  if (process.env.PF_COACH_ROLLBACK_SMOKE === '1') {
+    trainerLibrary = true; // the upgraded backend advertises the new library
+    await page.reload();
+    await page.getByRole('button', {name:'Programs', exact:true}).first().click();
+    await page.getByLabel('Saved template').waitFor();
+    ok(await page.getByRole('region', {name:'Trainer Program Library'}).count() === 0,
+      'rollback frontend keeps the previous Programs workflow on the upgraded API');
+    ok(pageErrors.length === 0, 'rollback frontend renders without browser errors');
+    await browser.close();
+    srv.close();
+    process.exit(failures ? 1 : 0);
+  }
 
   // ---------------- Retry failed template loading ----------------
   templateGetMode = 'fail';
@@ -865,7 +923,7 @@ async function measureOverflow(page) {
 
   // 3. Apply saved template to selected synthetic client only
   const unselectedWorkoutsBefore = JSON.stringify(mock.db.workouts.filter((w) => w.client_id === 'client-syn-3'));
-  const completedBenchmarkBefore = JSON.stringify(mock.db.workouts.find((w) => w.id === 'wo-lc-comp-mon'));
+  const completedBenchmarkBefore = structuredClone(mock.db.workouts.find((w) => w.id === 'wo-lc-comp-mon'));
 
   const syn1Box = page.getByRole('checkbox', { name: 'Synthetic Athlete' });
   if (await syn1Box.isChecked()) await syn1Box.uncheck();
@@ -874,9 +932,17 @@ async function measureOverflow(page) {
   const syn3Box = page.getByRole('checkbox', { name: 'Unselected Athlete' });
   if (await syn3Box.isChecked()) await syn3Box.uncheck();
 
-  await page.getByLabel('Destination week').fill(destMon);
+  await page.getByLabel('Start date').fill(destMon);
+  rejectWorkoutWrites = true;
   await page.getByRole('button', { name: 'Apply template' }).click();
-  await page.getByText('Applied 1 workouts to 1 clients. 1 days with results were protected.').waitFor();
+  await page.getByText('Workouts could not be saved to the server yet. Retry save before leaving.').waitFor();
+  ok(JSON.stringify(mock.db.workouts.find(w => w.id === 'wo-lc-comp-mon')) === JSON.stringify(completedBenchmarkBefore), 'failed batch kept occupied day unchanged');
+  ok(!mock.db.workouts.some(w => w.client_id === 'client-syn-2' && w.date === destWed), 'failed batch created no destination rows');
+  rejectWorkoutWrites = false;
+  // The review banner lists each held record with its own "Retry this save"
+  // button; the single explicit retry in the workout builder is "Retry save",
+  // scoped here so the two can never be confused.
+  await page.locator('.pf-workout-save').getByRole('button', { name: 'Retry save', exact: true }).click();
 
   // 4. Wait for persistence, reload, and verify resulting workouts
   let persistedDestWed = null;
@@ -900,31 +966,15 @@ async function measureOverflow(page) {
     JSON.stringify(mock.db.workouts.filter((w) => w.client_id === 'client-syn-3')) === unselectedWorkoutsBefore,
     'lifecycle: unselected client workouts remain unchanged in mock DB'
   );
-  ok(
-    JSON.stringify(mock.db.workouts.find((w) => w.id === 'wo-lc-comp-mon')) === completedBenchmarkBefore,
-    'lifecycle: completed workout and recorded results preserved in mock DB'
-  );
-
-  // Replacing a planned workout must keep the stored version if the write fails.
-  const priorWorkout = JSON.stringify(persistedDestWed);
-  const priorBlockId = persistedDestWed.data.blocks[0].id;
-  rejectWorkoutWrites = true;
+  const occupied = mock.db.workouts.find(w => w.id === 'wo-lc-comp-mon');
+  ok(occupied.data.status === completedBenchmarkBefore.data.status &&
+    occupied.data.blocks.length > completedBenchmarkBefore.data.blocks.length &&
+    JSON.stringify(occupied.data.blocks.slice(0, completedBenchmarkBefore.data.blocks.length)) ===
+      JSON.stringify(completedBenchmarkBefore.data.blocks), 'completed workout results retained and prescription appended');
+  const beforeRetry = JSON.stringify(mock.db.workouts);
   await page.getByRole('button', { name: 'Apply template' }).click();
-  await page.getByText('Workouts could not be saved to the server yet. Retry save before leaving.').waitFor();
-  ok(
-    JSON.stringify(mock.db.workouts.find((w) => w.id === persistedDestWed.id)) === priorWorkout,
-    'lifecycle: failed template replacement preserves the stored planned workout'
-  );
-
-  rejectWorkoutWrites = false;
-  await page.getByRole('button', { name: 'Retry save', exact: true }).click();
-  await page.getByText('All changes saved', { exact: true }).waitFor();
-  const retriedWorkout = mock.db.workouts.find((w) => w.id === persistedDestWed.id);
-  ok(
-    !!retriedWorkout && retriedWorkout.data.blocks[0].id !== priorBlockId &&
-      mock.db.workouts.filter((w) => w.client_id === 'client-syn-2' && w.date === destWed).length === 1,
-    'lifecycle: retry replaces the workout in place without creating a duplicate'
-  );
+  await page.getByText('Applied 0 workouts to 1 clients. 2 already applied.').waitFor();
+  ok(JSON.stringify(mock.db.workouts) === beforeRetry, 'duplicate assignment does not write or add blocks');
 
   // Sign in from a clean browser context to verify persistence without a cached session.
   await page.context().close();
@@ -1556,6 +1606,107 @@ async function measureOverflow(page) {
       `duplicate long result: no horizontal overflow at ${w}x${h} (page=${ov.pageOverflow}, off=${ov.offRight.join(', ')})`
     );
   }
+
+  trainerLibrary = true;
+  await page.reload();
+  await page.getByRole('button', {name:'Programs', exact:true}).first().click();
+  const library = page.getByRole('region', { name: 'Trainer Program Library' });
+  const calendarSummary = page.locator('summary').filter({ hasText: 'Client calendar ·' });
+  await calendarSummary.waitFor();
+  const calendarDetails = calendarSummary.locator('..');
+  const mountedRows = calendarDetails.locator('article[aria-label$=" workout"]');
+  console.log('PERF trainer library: workout columns mounted before calendar open:', await mountedRows.count());
+  ok(await mountedRows.count() === 0, 'closed trainer calendar skips initial workout rendering');
+  await calendarSummary.click();
+  await mountedRows.last().waitFor();
+  ok(await mountedRows.count() === 7, 'opening the calendar renders all seven workout columns');
+  await mountedRows.first().evaluate(el => { window.firstCalendarColumn = el; });
+  await calendarSummary.click();
+  await calendarSummary.click();
+  ok(await mountedRows.first().evaluate(el => el === window.firstCalendarColumn),
+    'closing and reopening the calendar keeps the mounted workout editor');
+  await calendarSummary.click();
+  await library.getByLabel('Find by name or number').fill('PF-024');
+  await library.getByRole('button', {name:/PF-024/}).click();
+  await page.getByRole('region', {name:'Program details'}).getByRole('button', {name:'Assign to Client'}).click();
+  const assignment = page.getByRole('region', { name: 'Assign to client' });
+  await assignment.getByLabel('Client', {exact:true}).selectOption('client-syn-1');
+  await assignment.getByLabel('Start date').fill('2027-01-04');
+  await assignment.getByRole('button', {name:'Preview assignment'}).click();
+  const scheduledPreview = assignment.getByRole('list', {name:'Scheduled workouts'}).getByRole('listitem');
+  ok(await scheduledPreview.count() === 24 && (await scheduledPreview.last().innerText()).includes('Session 24'), 'trainer library: 24 ordered previews by program number');
+  const confirm = assignment.getByRole('button', {name:'Confirm assignment'});
+  ok(await confirm.isDisabled(), 'trainer library: unresolved limitation blocks confirmation');
+  await assignment.getByLabel('I reviewed the findings').check();
+  await confirm.click();
+  await assignment.getByText('24 workouts scheduled. 0 occupied dates kept.').waitFor();
+  ok(assignedRequest.p_context_version === 7 && assignedRequest.p_revision === 2 && assignedRequest.p_preview.length === 24,
+    'trainer library: sends the reviewed context, source revision and dates');
+
+  assistantFixture = true;
+  assignedRequest = undefined;
+  mock.db.workouts.push({
+    id: 'occupied-assistant-slot', client_id: 'client-syn-1', date: '2027-03-01',
+    data: { id: 'occupied-assistant-slot', date: '2027-03-01', title: 'Keep this workout', status: 'planned', focus: '', blocks: [] },
+    updated_at: new Date().toISOString(),
+  });
+  await page.reload();
+  await page.getByRole('button', {name:'Programs', exact:true}).first().click();
+  await page.getByText('Assignment assistant', {exact:true}).click();
+  const request = page.getByLabel('Assignment request');
+  await request.fill('Assign Volleyball Jump Training to Synthetic Athlete starting 2027-03-01 on Mon, Wed and Fri for 2 months');
+  await page.getByRole('button', {name:'Read request'}).click();
+  const interpreted = page.getByRole('region', {name:'Interpreted assignment'});
+  const reviewSchedule = interpreted.getByRole('button', {name:'Review schedule'});
+  ok(await reviewSchedule.isDisabled(), 'assistant: duplicate program names require an explicit match');
+  await interpreted.getByLabel('Program match').selectOption('jump');
+  await reviewSchedule.click();
+  ok(await assignment.evaluate(element => element === document.activeElement), 'assistant: keyboard focus follows the handoff');
+  await assignment.getByRole('button', {name:'Preview assignment'}).click();
+  ok(await scheduledPreview.count() === 24 && (await scheduledPreview.first().innerText()).includes('Occupied'),
+    'assistant: exact calendar preview exposes the occupied workout');
+  await assignment.getByLabel('I reviewed the findings').check();
+  ok(await confirm.isDisabled() && assignedRequest === undefined, 'assistant: only explicit conflict review allows confirmation');
+  await assignment.getByLabel('Keep existing workouts and skip these occupied dates').check();
+  await page.setViewportSize({width:375,height:812});
+  const assistantOverflow = await measureOverflow(page);
+  ok(assistantOverflow.pageOverflow <= 0 && assistantOverflow.offRight.length === 0, 'assistant: no horizontal overflow at phone width');
+  await confirm.click();
+  await assignment.getByText('23 workouts scheduled. 1 occupied dates kept.').waitFor();
+  ok(assignedRequest?.p_unit === 'months' && assignedRequest?.p_amount === 2 &&
+    assignedRequest?.p_skip.join() === '2027-03-01' && assignedRequest?.p_weekdays.join() === '0,2,4' &&
+    mock.db.workouts.some(w => w.id === 'occupied-assistant-slot' && w.data.title === 'Keep this workout'),
+    'assistant: calls the existing RPC with exact calendar values and preserves the occupied workout');
+
+  // Simulated browser API only. It checks that the app requests local speech
+  // and keeps the result editable before invoking any assignment operation.
+  await page.addInitScript(() => {
+    class LocalSpeech {
+      static async available(options) { return options.processLocally && options.langs[0] === 'en-US' ? 'available' : 'unavailable'; }
+      get processLocally() { return this.local; }
+      set processLocally(value) { this.local = value; }
+      start() {
+        if (!this.local) throw Error('Unexpected remote speech path');
+        setTimeout(() => this.onresult?.({ results: [[{transcript:'Assign PF-024 to Synthetic Athlete starting 2027-03-01 on Mon, Wed and Fri for 1 month'}]] }), 25);
+      }
+      abort() {}
+    }
+    Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: LocalSpeech });
+  });
+  assignedRequest = undefined;
+  await page.reload();
+  await page.getByRole('button', {name:'Programs', exact:true}).first().click();
+  await page.getByText('Assignment assistant', {exact:true}).click();
+  await page.getByRole('button', {name:'Dictate on device'}).click();
+  await page.getByText('Transcription ready to edit.').waitFor();
+  const heard = await request.inputValue();
+  ok(heard.endsWith('for 1 month') && assignedRequest === undefined, 'assistant: dictation remains editable and performs no write');
+  await request.fill(heard.replace('for 1 month', 'for 2 months'));
+  await page.getByRole('button', {name:'Read request'}).click();
+  await reviewSchedule.click();
+  await assignment.getByRole('button', {name:'Preview assignment'}).click();
+  ok(await scheduledPreview.count() === 24 && assignedRequest === undefined,
+    'assistant: edited speech uses the same calendar preview and requires final confirmation');
 
   ok(pageErrors.length === 0, `no page errors (${pageErrors.join(' | ')})`);
 

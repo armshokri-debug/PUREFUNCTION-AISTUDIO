@@ -283,6 +283,27 @@ export const AcceptInvitationScreen: React.FC = () => {
   );
 };
 
+/** Opening a mail link alone must not redeem its single-use credential. */
+export const RecoveryLinkScreen: React.FC = () => {
+  const { beginRecovery, signOut } = useSession();
+  return (
+    <Shell>
+      <h1 className="text-2xl font-bold tracking-tight text-[#111827] mb-1">Continue password recovery</h1>
+      <p className="text-sm text-gray-500 mb-6">
+        Confirm that you requested this password reset. The secure link is only used when you continue.
+      </p>
+      <button type="button" onClick={() => void beginRecovery()}
+        className="w-full bg-[#111827] text-white text-base font-semibold py-3.5 rounded-xl cursor-pointer">
+        Continue recovery
+      </button>
+      <button type="button" onClick={() => void signOut()}
+        className="w-full text-sm font-medium text-gray-500 py-3 mt-2 cursor-pointer">
+        Cancel recovery
+      </button>
+    </Shell>
+  );
+};
+
 /** A recovery link authorizes a temporary Supabase session; it is NOT a login. */
 export const NewPasswordScreen: React.FC = () => {
   const { setNewPassword, signOut } = useSession();

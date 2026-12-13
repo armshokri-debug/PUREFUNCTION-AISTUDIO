@@ -1,3 +1,4 @@
+import { scrollToWorkspaceControl } from '../../lib/useNavigationEntrance';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
@@ -30,6 +31,7 @@ import {
   addDays,
   blankWorkout,
   copyWeek,
+  hasSetDuration,
   copyWorkouts,
   customWorkoutBlock,
   dayShort,
@@ -59,7 +61,8 @@ interface WorkoutBuilderViewProps {
   onSelectClientId: (id: string) => void;
   onUpdateClient: (updated: ClientProfile) => void;
   syncState?: SyncState;
-  onFlush?: () => Promise<boolean>;
+  /** An explicit user retry (Save now / Retry save) also re-attempts records held for review. */
+  onFlush?: (options?: { includeHeld?: boolean }) => Promise<boolean>;
 }
 
 const card = 'bg-white rounded-2xl shadow-[0_2px_14px_rgba(0,0,0,0.04)] border border-gray-100';
@@ -192,7 +195,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
         const next = { ...b, ...patch };
         if (patch.sets !== undefined || patch.loadKg !== undefined) {
           const minLogged = next.loggedSets.reduce(
-            (max, s, idx) => (s.completed || s.reps != null ? idx + 1 : max),
+            (max, s, idx) => (s.completed || s.reps != null || hasSetDuration(s) ? idx + 1 : max),
             0
           );
           const sets = resizeSets(next.loggedSets, Math.max(next.sets, minLogged), next.loadKg || null);
@@ -253,9 +256,10 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
     saveWorkout({ ...currentWorkout, blocks });
   };
 
-  const handleCopyWeek = () => {
+  const handleCopyWeek = (replace = false) => {
+    if (replace && !window.confirm('Replace next week’s planned workouts? Days with results will be kept.')) return;
     const target = addDays(weekStart, 7);
-    const r = copyWeek(latestClientRef.current, weekStart, target);
+    const r = copyWeek(latestClientRef.current, weekStart, target, replace);
     if (r.copied === 0 && r.skipped === 0) {
       flash('Nothing to copy — this week has no workouts.', true);
       return;
@@ -263,7 +267,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
     commitClient(r.client);
     flash(
       `Copied ${r.copied} workout${r.copied === 1 ? '' : 's'} to ${formatWeekRange(target)}` +
-        (r.skipped ? ` · ${r.skipped} skipped (already logged)` : ''),
+        (r.skipped ? ` · ${r.skipped} skipped (already copied or protected)` : ''),
       r.skipped > 0
     );
   };
@@ -315,7 +319,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
         <span className="text-sm font-bold text-[#111827]">Workout results · {client.name}</span>
         {onFlush && syncState && <div role="status" aria-live="polite" className="flex items-center gap-2 text-xs">
           <span>{syncState === 'saved' ? 'All changes saved' : syncState === 'saving' ? 'Saving…' : syncState === 'offline' ? 'Offline — not saved yet' : 'Save failed — retry'}</span>
-          <button type="button" disabled={syncState === 'saving'} onClick={() => void onFlush()} className="underline font-semibold disabled:opacity-40">Save now</button>
+          <button type="button" disabled={syncState === 'saving'} onClick={() => void onFlush({ includeHeld: true })} className="underline font-semibold disabled:opacity-40">Save now</button>
         </div>}
       </div>
       <ClientTodayView key={`${client.id}:${workout.id}`} client={client} onUpdateClient={commitClient} fixedDate={selectedDate} wide />
@@ -376,7 +380,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                  syncState === 'offline' ? 'Offline — not saved yet' : 'Save failed — retry'}
               </span>
               <button type="button" disabled={syncState === 'saving'}
-                onClick={() => void onFlush()}
+                onClick={() => void onFlush({ includeHeld: true })}
                 className="text-xs font-semibold text-[#111827] underline disabled:opacity-40">
                 {syncState === 'error' || syncState === 'offline' ? 'Retry save' : 'Save now'}
               </button>
@@ -391,7 +395,8 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
       </div>
       <div className="pf-workout-actions">
           <ActionDropdown label="Workout actions" items={[
-            { label: 'Copy week to next week', onSelect: handleCopyWeek },
+            { label: 'Copy week to next week', onSelect: () => handleCopyWeek() },
+            { label: 'Replace next week with a copy', onSelect: () => handleCopyWeek(true) },
             ...(workout ? [
               { label: 'Copy workout to date', onSelect: () => setCopyTo(addDays(selectedDate, 7)) },
               { label: 'Delete workout', onSelect: () => setConfirmDelete(true), destructive: true }
@@ -491,6 +496,11 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                 aria-label="Workout title"
                 className="w-full text-xl sm:text-2xl font-bold text-[#111827] bg-transparent focus:outline-none border-b border-transparent focus:border-gray-200 pb-1 mb-1"
               />
+              {workout.programSource && <p className="mb-2 text-xs text-gray-600 break-words">
+                PF-{String(workout.programSource.programNumber).padStart(3,'0')} · Revision {workout.programSource.revision}
+                {' · Created by '}{workout.programSource.createdByName || 'Name unavailable'}
+                {' · Assigned by '}{workout.programSource.assignedByName || 'Name unavailable'}
+              </p>}
               <details key={selectedDate} className="mb-4 rounded-xl border border-gray-100 bg-gray-50 px-3">
                 <summary className="min-h-[44px] cursor-pointer py-3 text-xs font-semibold text-gray-600">
                   Workout details
@@ -662,7 +672,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
               </div>
 
               <button
-                onClick={() => libraryRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                onClick={() => scrollToWorkspaceControl(libraryRef.current)}
                 className="lg:hidden mt-3 w-full inline-flex items-center justify-center gap-2 border-2 border-dashed border-gray-300 text-sm font-semibold text-[#111827] py-3 rounded-2xl cursor-pointer"
               >
                 <Plus className="w-4 h-4" /> Add exercise

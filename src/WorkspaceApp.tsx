@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CoachAccounts } from './components/coach/CoachAccounts';
 import { FoodDiary } from './components/FoodDiary';
 import { PostureReports } from './components/PostureReports';
 import { supabase } from './cloud/supabase';
+import { publishWorkspaceChange, refreshTarget, startLiveSync } from './cloud/liveSync';
 import { ProfilePhotoButton } from './components/client/ProfilePhotoButton';
 import { useSession, Profile } from './cloud/Session';
 import { LoadingScreen } from './cloud/AuthScreen';
@@ -57,6 +58,7 @@ import { ClientsView } from './components/coach/ClientsView';
 import { ClientDetail } from './components/coach/ClientDetail';
 import { ProgramsView } from './components/coach/ProgramsView';
 import { ProgramTemplates } from './components/coach/ProgramTemplates';
+import { TrainerProgramLibrary } from './components/coach/TrainerProgramLibrary';
 import { CoachMessages, ClientMessages, useUnreadCount } from './components/MessagesView';
 import { ProgramTemplate, applyProgramTemplate } from './lib/programTemplates';
 import { canCreateTestClient, createTestClient } from './lib/testClient';
@@ -66,6 +68,10 @@ import { ExerciseLibraryView } from './components/coach/ExerciseLibraryView';
 import { InstallCard } from './components/client/InstallCard';
 import { ClientTodayView } from './components/client/ClientTodayView';
 import { ClientProgressView } from './components/client/ClientProgressView';
+import { ClientWorkspaceNavigation } from './components/coach/ClientWorkspaceNavigation';
+import { ClientTrainingContext } from './components/coach/ClientTrainingContext';
+import { GoalsPanel } from './components/coach/GoalsPanel';
+import { useNavigationEntrance } from './lib/useNavigationEntrance';
 
 const COACH_NAV_ITEMS: {
   id: CoachTab;
@@ -87,6 +93,7 @@ const COACH_NAV_ITEMS: {
 export function CloudApp({ profile }: { profile: Profile }) {
   const { signOut } = useSession();
   const store = useCloudClientsStore(profile);
+  const reviewDraft = store.reviewDraft;
   if (!store.loaded) return <LoadingScreen label="Loading your data…" />;
   if (store.loadError) return <div className="max-w-md mx-auto p-6 break-words" role="alert">
     <h1 className="text-xl font-bold mb-3">Data needs a fresh load</h1>
@@ -101,6 +108,84 @@ export function CloudApp({ profile }: { profile: Profile }) {
   </div>;
   return (
     <ExerciseLibraryProvider>
+      {store.heldRecords.length > 0 && (
+        <div role="alert" aria-live="polite" className="max-w-5xl mx-auto px-4 pt-3">
+          <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            <h2 className="font-semibold">Some changes need review</h2>
+            <p className="mb-2">
+              These records could not be confirmed saved. Nothing was overwritten and other records keep saving.
+            </p>
+            <ul className="list-disc pl-5 space-y-1">
+              {store.heldRecords.map((record) => (
+                <li key={`${record.kind}-${record.id}`} className="flex items-start justify-between gap-3">
+                  <span>{record.message}</span>
+                  <button
+                    className="shrink-0 min-h-[32px] underline"
+                    onClick={() => store.retryHeldRecord(record.kind, record.id)}
+                  >
+                    Retry this save
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <button className="mt-2 min-h-[32px] underline" onClick={() => window.location.reload()}>
+              Reload latest data
+            </button>
+          </div>
+        </div>
+      )}
+      {store.draftStorageWarning && (
+        <div role="alert" className="max-w-5xl mx-auto px-4 pt-3">
+          <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            <p>{store.draftStorageWarning}</p>
+            <button type="button" className="min-h-[44px] underline" onClick={() => {
+              const data = store.exportPendingDrafts();
+              const url = URL.createObjectURL(new Blob([JSON.stringify({ saved: false, ...data }, null, 2)], { type: 'application/json' }));
+              const link = document.createElement('a'); link.href = url; link.download = 'pure-function-unsaved-changes.json'; link.click(); URL.revokeObjectURL(url);
+            }}>Download unsaved changes</button>
+          </div>
+        </div>
+      )}
+      {store.recoverableDraft && (
+        <div role="status" aria-live="polite" className="max-w-5xl mx-auto px-4 pt-3">
+          <div className="rounded-xl border border-sky-300 bg-sky-50 p-3 text-sm text-sky-900">
+            <h2 className="font-semibold">Unsaved changes kept from your last session</h2>
+            <p className="mb-2">
+              {store.recoverableDraft.notice ?? <>Work that had not finished saving was kept on this device for this account. It was not applied
+              automatically; stale or conflicting entries are set aside for review when you restore.</>}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="min-h-[44px] px-4 rounded-xl bg-[#111827] text-white font-semibold text-xs cursor-pointer"
+                onClick={store.restoreDrafts}
+              >
+                Restore unsaved changes
+              </button>
+              <button
+                type="button"
+                className="min-h-[44px] px-4 rounded-xl border border-sky-300 bg-white text-sky-900 font-semibold text-xs cursor-pointer"
+                onClick={store.discardDrafts}
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {reviewDraft && <div className="max-w-5xl mx-auto px-4 pt-3">
+        <button type="button" className="min-h-[44px] text-sm underline" onClick={() => {
+          const scopedClients = new Set(store.clients.map(client => client.id));
+          const visible = {
+            clients: reviewDraft.clients.filter(entry => scopedClients.has(entry.id)),
+            workouts: reviewDraft.workouts.filter(entry => scopedClients.has(entry.clientId)),
+          };
+          const url = URL.createObjectURL(new Blob([JSON.stringify(visible, null, 2)], { type: 'application/json' }));
+          const link = document.createElement('a');
+          link.href = url; link.download = 'pure-function-draft-review.json'; link.click();
+          URL.revokeObjectURL(url);
+        }}>Download draft entries for manual review</button>
+      </div>}
       <Workspace store={store} profile={profile} />
     </ExerciseLibraryProvider>
   );
@@ -183,6 +268,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
     if (coachTab === 'coaches' && (!coachId || (headAccess?.id === coachId && !headAccess.allowed))) setCoachTab('clients');
   }, [coachTab, coachId, headAccess]);
   const [clientTab, setClientTab] = useState<ClientTab>('today');
+  const [ownSection, setOwnSection] = useState<ClientSection>('exercises');
   const [selectedClientIdState, setSelectedClientId] = useState<string>(() => {
     const saved = readSaved('pf.clientId');
     return saved && clients.some((c) => c.id === saved) ? saved : clients[0]?.id ?? '';
@@ -207,6 +293,34 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
   const clientUsesSidebar=desktopClientViewport&&!clientPreviewFrame;
   const [signingOut, setSigningOut] = useState(false);
   const [signOutWarning, setSignOutWarning] = useState(false);
+
+  const liveStore = useRef(store);
+  useEffect(() => { liveStore.current = store; });
+  const liveUserId = profile?.id;
+  useEffect(() => {
+    if (!liveUserId || !supabase) return;
+    const sb = supabase;
+    let active = true;
+    const live = startLiveSync({
+      client: sb,
+      userId: liveUserId,
+      onChange: change => {
+        // The store holds roster refreshes until local changes are saved.
+        if (change.table === 'coach_client_assignments') {
+          publishWorkspaceChange(liveUserId, change);
+          // Revoke a cached profile even when unrelated unsaved work defers the roster refresh.
+          void sb.from('clients').select('id').eq('id', change.clientId).maybeSingle().then(({ data, error }) => {
+            if (!active || error) return;
+            if (!data) liveStore.current.forgetClient(change.clientId);
+            void liveStore.current.refreshRoster();
+          });
+        } else if (refreshTarget(change) === 'roster') void liveStore.current.refreshRoster();
+        else publishWorkspaceChange(liveUserId, change);
+      }
+    });
+    return () => { active = false; live.stop(); };
+  }, [liveUserId]);
+
 
   const handleSignOut = async () => {
     if (signingOut) return;
@@ -374,12 +488,23 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
     );
   };
 
-  // Weekly adherence on the Clients list comes from real workouts this week.
+  const showingRoster = role === 'coach' && coachTab === 'clients' && !(clientOpen && selectedClient);
+  const coachDestination = coachTab === 'clients' && clientOpen && selectedClient
+    ? 'client:' + selectedClient.id : coachTab;
+  const entrance = useNavigationEntrance<HTMLElement>(role === 'coach'
+    ? 'coach:' + coachDestination
+    : 'client:' + clientTab + (clientTab === 'today' ? ':' + ownSection : ''));
   const weekStart = startOfWeek(todayISO());
-  const clientsWithStats = clients.map((c) => {
-    const a = adherence(c, weekStart, addDays(weekStart, 6));
-    return { ...c, adherenceCompleted: a.completed, adherenceTotal: a.scheduled };
-  });
+  // Roster-only work stays out of every other workspace and reuses the same
+  // list during sync banner, focus and selection changes.
+  const clientsWithStats = useMemo(() => {
+    if (!showingRoster) return clients;
+    const weekEnd = addDays(weekStart, 6);
+    return clients.map((client) => {
+      const { completed, scheduled } = adherence(client, weekStart, weekEnd);
+      return { ...client, adherenceCompleted: completed, adherenceTotal: scheduled };
+    });
+  }, [clients, showingRoster, weekStart]);
 
   return (
     <div
@@ -416,7 +541,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                     }}
                     title={item.label}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`w-full flex items-center justify-center lg:justify-between px-1 lg:px-4 py-2 lg:py-2.5 rounded-2xl lg:rounded-full text-[10px] lg:text-sm transition-all cursor-pointer ${
+                    className={`w-full flex items-center justify-center lg:justify-between px-1 lg:px-4 py-2 lg:py-2.5 rounded-2xl lg:rounded-full text-[10px] lg:text-sm pf-navigation-action cursor-pointer ${
                       isActive
                         ? 'pf-sidebar-selected text-white font-semibold'
                         : 'pf-sidebar-link text-gray-200 font-medium'
@@ -613,7 +738,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
               ] as const).map((t) => {
                 const Icon = t.icon;
                 const active = clientTab === t.id;
-                return <button key={t.id} type="button" onClick={() => setClientTab(t.id)} aria-current={active?'page':undefined} className={`pf-client-nav-item relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 py-2 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${clientPreviewFrame?'':'md:w-full md:gap-1 md:rounded-2xl lg:rounded-full lg:flex-row lg:justify-start lg:gap-3 lg:px-4 lg:py-2.5 lg:text-sm'} ${active?'pf-client-nav-selected':'text-gray-200 hover:bg-white/10'}`}>
+                return <button key={t.id} type="button" onClick={() => setClientTab(t.id)} aria-current={active?'page':undefined} className={`pf-client-nav-item relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 py-2 rounded-full text-[11px] font-semibold pf-navigation-action cursor-pointer ${clientPreviewFrame?'':'md:w-full md:gap-1 md:rounded-2xl lg:rounded-full lg:flex-row lg:justify-start lg:gap-3 lg:px-4 lg:py-2.5 lg:text-sm'} ${active?'pf-client-nav-selected':'text-gray-200 hover:bg-white/10'}`}>
                   <Icon className="w-4 h-4 shrink-0"/>
                   <span>{t.label}</span>
                   {t.id==='messages'&&unreadCount>0&&<span aria-label={`${unreadCount} unread messages`} className="absolute top-0 right-1 min-w-5 h-5 px-1 rounded-full bg-[#FFC809] text-[#111827] font-bold text-[10px]">{unreadCount>99?'99+':unreadCount}</span>}
@@ -638,7 +763,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
           MAIN VIEWPORT CANVAS
          ===================================================================== */}
       {role === 'coach' ? (
-        <main className="pf-coach-main flex-1 min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-12">
+        <main ref={entrance} data-pf-page-panel={coachTab} className="pf-coach-main flex-1 min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-12">
           <div className="px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
             {signOutWarning && (
               <div role="alert" className="mb-4 rounded-2xl border border-red-200 bg-red-50 p-4 flex flex-wrap items-center justify-between gap-3 text-sm text-red-800">
@@ -663,6 +788,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 onUpdateClient={handleUpdateClient}
                 syncState={profile ? store.sync : undefined}
                 onFlush={profile ? store.flush : undefined}
+                onAssigned={() => void store.refreshRoster()}
                 onAddExercise={handleAddExerciseToClientWorkout}
               />
             ) : (
@@ -706,7 +832,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
             {coachTab === 'programs' && !selectedClient && (
               <div className="space-y-4">
                 <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight">Programs</h1>
-                <ProgramTemplates clients={[]} onApply={handleApplyTemplate} onFlush={profile ? store.flush : undefined} />
+                <TrainerProgramLibrary clients={[]} fallback={<ProgramTemplates clients={[]} onApply={handleApplyTemplate} onFlush={profile ? store.flush : undefined} />} />
                 <NoClientsYet onAdd={() => setCoachTab('clients')} />
               </div>
             )}
@@ -719,6 +845,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 syncState={profile ? store.sync : undefined}
                 onFlush={profile ? store.flush : undefined}
                 onApplyTemplate={handleApplyTemplate}
+                onAssigned={() => void store.refreshRoster()}
               />
             )}
 
@@ -735,7 +862,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
         </main>
       ) : (
         /* CLIENT RESPONSIVE VIEWPORT */
-        <main data-client-workspace className={`pf-client-main flex-1 min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-4 px-4 ${clientPreviewFrame ? '' : 'md:pb-8 md:px-5 md:pt-4 lg:px-6'}`}>
+        <main ref={entrance} data-pf-page-panel={clientTab} data-client-workspace className={`pf-client-main flex-1 min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-4 px-4 ${clientPreviewFrame ? '' : 'md:pb-8 md:px-5 md:pt-4 lg:px-6'}`}>
           <div
             className={
               clientPreviewFrame
@@ -758,9 +885,26 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 </div>
               </div>
             )}
+            {!!selectedClient && clientTab === 'today' && <div className="mb-3">
+              <ClientWorkspaceNavigation variant="detail" activeSection={ownSection} onSelect={setOwnSection} />
+            </div>}
             {!selectedClient ? (
               <div className="text-center text-sm text-gray-500 py-20">
                 Your coach is setting up your profile. Pull to refresh in a moment.
+              </div>
+            ) : clientTab === 'today' && ownSection !== 'exercises' ? (
+              <div className="space-y-3">
+                {ownSection === 'assessment' && <PostureReports clientId={selectedClient.id} />}
+                {ownSection === 'progression' && <ClientProgressView client={selectedClient} onUpdateClient={handleUpdateClient} wide={!clientPreviewFrame} />}
+                {ownSection === 'goals' && <>
+                  <GoalsPanel goals={selectedClient.goals ?? []} assessments={selectedClient.assessments ?? []} />
+                  <ClientTrainingContext key={selectedClient.id} clientId={selectedClient.id} readOnly />
+                </>}
+                {ownSection === 'notes' && <CoachNotesCard key={selectedClient.id} client={selectedClient} workspace />}
+                {ownSection === 'nutrition' && <>
+                  <FoodDiary clientId={selectedClient.id} />
+                  <NutritionTodayCard client={selectedClient} onUpdateClient={handleUpdateClient} />
+                </>}
               </div>
             ) : clientTab === 'today' ? (
               <div data-client-today-layout className={`grid grid-cols-1 gap-3 items-start ${clientPreviewFrame ? '' : 'xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] xl:gap-4'}`}>
@@ -801,7 +945,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                   setCoachTab(item.id);
                 }}
                 aria-current={isActive ? 'page' : undefined}
-                className={`relative min-h-[44px] flex flex-col items-center justify-center py-1 rounded-xl transition-colors cursor-pointer ${
+                className={`relative min-h-[44px] flex flex-col items-center justify-center py-1 rounded-xl pf-navigation-action cursor-pointer ${
                   isActive
                     ? 'pf-gold-action pf-glass-button bg-[#FFC809] text-[#111827] font-semibold'
                     : 'text-gray-200 font-medium'

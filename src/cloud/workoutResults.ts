@@ -8,7 +8,9 @@ export function workoutResults(workout: Workout) {
     sessionRpe: workout.sessionRpe ?? null,
     clientFeedback: workout.clientFeedback ?? null,
     blocks: workout.blocks.map((block) => ({
-      id: block.id, loggedSets: block.loggedSets.map(({ setNumber, kg, reps, completed }) => ({ setNumber, kg, reps, completed })),
+      id: block.id, loggedSets: block.loggedSets.map(({ setNumber, kg, reps, completed, durationSec, durationLeftSec, durationRightSec }) => ({
+        setNumber, kg, reps, completed, durationSec, durationLeftSec, durationRightSec
+      })),
       rpe: block.rpe ?? null, pain: block.pain ?? false, clientNote: block.clientNote ?? null
     }))
   };

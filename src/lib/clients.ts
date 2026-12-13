@@ -96,7 +96,7 @@ export function createClientProfile(input: {
       skeletalMuscleMass: 0,
       bodyFatMass: 0,
       bodyFatPercent: 0,
-      visceralFatLevel: 0,
+      visceralFatLevel: null,
       bmr: 0,
       inBodyScore: 0,
       segments: { leftArm: 0, rightArm: 0, trunk: 0, leftLeg: 0, rightLeg: 0 },

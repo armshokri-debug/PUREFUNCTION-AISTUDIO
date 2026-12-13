@@ -20,7 +20,8 @@ export type SessionStatus =
   | 'signed-out'
   | 'no-access' // signed in, but not the coach and not on a client list
   | 'invite' // verified one-time invite: choose password before mounting the workspace
-  | 'reset' // opened a password-reset link: choose a new password
+  | 'recovery-link' // unverified link: require an explicit user action
+  | 'reset' // verified recovery session: choose a new password
   | 'reset-complete' // updateUser succeeded; user must sign in again
   | 'ready';
 
@@ -39,6 +40,8 @@ interface SessionValue {
   /** One-email invitation: save password after verifying the invite and enter the client workspace. */
   acceptInvitation: (password: string) => Promise<string | null>;
   coachInvitation: PendingCoachInvite | null;
+  /** Consume a recovery link only after the user explicitly continues. */
+  beginRecovery: () => Promise<void>;
   /** Saves a password only inside verified recovery; requires a fresh login afterwards. */
   setNewPassword: (password: string) => Promise<string | null>;
   /** Leaves the recovery success screen for a fresh password-based sign-in. */
@@ -75,7 +78,11 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [profile, setProfile] = useState<Profile | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const resetPending = React.useRef(hasPendingRecovery() || new URLSearchParams(window.location.search).has('reset'));
+  // The token stays in memory only, and is never consumed by a page load.
+  const recoveryLinkToken = React.useRef(new URLSearchParams(window.location.search).get('reset'));
+  const recoveryVerifying = React.useRef(false);
+  const recoveryLoginRequired = React.useRef(false);
+  const resetPending = React.useRef(hasPendingRecovery());
   const resetCompleted = React.useRef(false);
   const invitePending = React.useRef(hasPendingInvite() || new URLSearchParams(window.location.search).has('invite'));
 
@@ -85,6 +92,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const loadProfile = useCallback(async (s: Session | null, portal?: Profile['role']): Promise<string | null> => {
     if (!supabase) return 'Cloud is not configured.';
     const request = ++profileRequest.current;
+    if (recoveryLinkToken.current !== null || recoveryVerifying.current || recoveryLoginRequired.current) return null;
     // A recovery link creates a valid Supabase session BEFORE the password is changed.
     // Never show the workspace while recovery is pending, even after page refresh.
     if (resetPending.current) {
@@ -192,6 +200,19 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const coachLink = params.get('inviteRole') === 'coach';
     const verifyToken = params.get('verify');
     const start = async () => {
+      if (resetToken !== null) {
+        // Mail scanners or previews may load this page. No Auth call, session
+        // mutation or persistent marker is allowed until the user continues.
+        ++profileRequest.current;
+        setMonitorContext({ role: 'unknown' }); setProfile(null);
+        setSession(null);
+        setNotice(null);
+        const url = new URL(window.location.href);
+        for (const key of ['reset', 'invite', 'inviteType', 'inviteRole', 'verify', 'verifyType']) url.searchParams.delete(key);
+        window.history.replaceState(null, '', url.toString());
+        setStatus('recovery-link');
+        return;
+      }
       if (inviteToken) {
         // A newly opened invitation supersedes stale recovery UI state in this tab.
         resetPending.current = false;
@@ -244,28 +265,6 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (!active) return;
         if (error) setNotice('That verification link has expired or was already used. Request a new one.');
       }
-      if (resetToken) {
-        resetPending.current = true;
-        markPendingRecovery();
-        ++profileRequest.current;
-        setMonitorContext({ role: 'unknown' }); setProfile(null);
-        setStatus('loading');
-        const url = new URL(window.location.href);
-        url.searchParams.delete('reset');
-        window.history.replaceState(null, '', url.toString());
-        const { data, error } = await supabase!.auth.verifyOtp({ type: 'recovery', token_hash: resetToken });
-        if (!active) return;
-        if (!error && data.session) {
-          setSession(data.session);
-          setStatus('reset');
-          return;
-        }
-        resetPending.current = false;
-        clearPendingRecovery();
-        setNotice('That reset link has expired or was already used. Send a new one below.');
-        // A failed recovery must not silently fall into a previously cached session.
-        await supabase!.auth.signOut({ scope: 'local' });
-      }
       const { data } = await supabase!.auth.getSession();
       if (!active) return;
       if (invitePending.current) {
@@ -299,7 +298,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
     void start();
     const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
-      if (!active || inviteVerifying.current || (event === 'SIGNED_IN' && loginPending.current)) return;
+      if (!active || inviteVerifying.current || recoveryLinkToken.current !== null || recoveryVerifying.current || recoveryLoginRequired.current || (event === 'SIGNED_IN' && loginPending.current)) return;
       if (event === 'SIGNED_OUT') {
         ++profileRequest.current;
         setSession(null);
@@ -353,6 +352,56 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, [loadProfile, setSession]);
 
+  const beginRecovery = async () => {
+    const client = supabase;
+    const token = recoveryLinkToken.current;
+    if (!client || token === null || recoveryVerifying.current) return;
+    // Synchronous single-flight guard: rapid clicks cannot redeem twice.
+    recoveryVerifying.current = true;
+    recoveryLinkToken.current = null;
+    resetPending.current = true;
+    resetCompleted.current = false;
+    invitePending.current = false;
+    clearPendingInvite();
+    markPendingRecovery();
+    ++profileRequest.current;
+    setMonitorContext({ role: 'unknown' }); setProfile(null);
+    setSession(null);
+    setStatus('loading');
+    setNotice(null);
+    let failure = 'Could not verify the recovery link. Check your connection and request a new link.';
+    try {
+      if (!token) {
+        failure = 'That reset link has expired or was already used. Send a new one below.';
+      } else {
+        const { data, error } = await client.auth.verifyOtp({ type: 'recovery', token_hash: token });
+        if (!error && data.session) {
+          setSession(data.session);
+          setStatus('reset');
+          recoveryVerifying.current = false;
+          return;
+        }
+        if (error) {
+          reportAuthFailure(error.message);
+          if (error.code === 'otp_expired' || /invalid.*expired|expired.*invalid|already used/i.test(error.message)) {
+            failure = 'That reset link has expired or was already used. Send a new one below.';
+          }
+        }
+      }
+    } catch {
+      // Do not log the request or token, and never retry a single-use token.
+      reportAuthFailure('network');
+    }
+    resetPending.current = false;
+    clearPendingRecovery();
+    recoveryLoginRequired.current = true;
+    try { await client.auth.signOut({ scope: 'local' }); } catch { /* still require explicit sign-in */ }
+    setSession(null);
+    setNotice(failure);
+    setStatus('signed-out');
+    recoveryVerifying.current = false;
+  };
+
   const signIn = async (email: string, password: string, portal: Profile['role']) => {
     const authClient = supabase;
     if (!authClient) return 'Cloud is not configured.';
@@ -367,6 +416,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         reportAuthFailure(error.message);
         return friendlyAuthError(error.message);
       }
+      recoveryLoginRequired.current = false;
       resetPending.current = false;
       resetCompleted.current = false;
       clearPendingRecovery();
@@ -521,6 +571,9 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const signOut = async () => {
     if (!supabase) return;
+    const cancelUnverifiedRecovery = recoveryLinkToken.current !== null;
+    recoveryLinkToken.current = null;
+    if (cancelUnverifiedRecovery) recoveryLoginRequired.current = true;
     resetPending.current = false;
     resetCompleted.current = false;
     clearPendingRecovery();
@@ -530,7 +583,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setSession(null);
     setMonitorContext({ role: 'unknown' }); setProfile(null);
     setStatus('signed-out');
-    await supabase.auth.signOut();
+    await supabase.auth.signOut(cancelUnverifiedRecovery ? { scope: 'local' } : undefined);
   };
 
   return (
@@ -547,6 +600,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         forgotPassword,
         acceptInvitation,
         coachInvitation: getPendingCoachInvite(),
+        beginRecovery,
         setNewPassword,
         finishRecovery: () => {
           resetCompleted.current = false;

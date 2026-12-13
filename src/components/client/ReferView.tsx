@@ -1,3 +1,5 @@
+import { useSession } from '../../cloud/Session';
+import { subscribeWorkspaceChanges } from '../../cloud/liveSync';
 import React, { useEffect, useState } from 'react';
 import { Check, Copy, Gift, Globe2, Share2, Users } from 'lucide-react';
 import {
@@ -24,6 +26,11 @@ const STATUS_STYLE: Record<Referral['status'], string> = {
 };
 
 export const ReferView: React.FC<{ firstName?: string; wide?: boolean }> = ({ firstName, wide = false }) => {
+  const userId = useSession().profile?.id;
+  const [revision, setRevision] = useState(0);
+  useEffect(() => userId ? subscribeWorkspaceChanges(userId, change => {
+    if (change.table === 'referrals') setRevision(value => value + 1);
+  }) : undefined, [userId]);
   const [code, setCode] = useState<string | null>(null);
   const [referrals, setReferrals] = useState<Referral[]>([]);
   const [redemptions, setRedemptions] = useState<Redemption[]>([]);
@@ -47,7 +54,7 @@ export const ReferView: React.FC<{ firstName?: string; wide?: boolean }> = ({ fi
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [revision, userId]);
 
   const link = code ? referralLink(code) : '';
   const credit = availableCredit(referrals, redemptions);

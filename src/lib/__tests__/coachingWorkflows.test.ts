@@ -220,8 +220,8 @@ describe('Task 3: workout & template persistence safety and client result protec
 
     const client = upsertWorkout(mkClient('Athlete'), partialWorkout);
     const applied = applyProgramTemplate([client], template, [client.id], '2026-11-09');
-    expect(applied.copied).toBe(0);
-    expect(applied.skipped).toBe(1);
+    expect(applied.copied).toBe(1);
+    expect(applied.skipped).toBe(0);
     expect(applied.clients[0].workouts?.[0].title).toBe('Client Partially Logged Day');
     expect(applied.clients[0].workouts?.[0].blocks[0].loggedSets[0].reps).toBe(8);
 
@@ -230,8 +230,8 @@ describe('Task 3: workout & template persistence safety and client result protec
       '2026-11-02',
       '2026-11-09'
     );
-    expect(weekCopied.skipped).toBe(1);
-    expect(weekCopied.copied).toBe(0);
+    expect(weekCopied.skipped).toBe(0);
+    expect(weekCopied.copied).toBe(1);
   });
 
   it('keeps duplicated templates independent and free of client workout results', () => {

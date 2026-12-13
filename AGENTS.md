@@ -67,3 +67,25 @@ Template editor source is in main from cd78c8745679db1fb74e7150b9351f6d7a2f00cb;
 ## Status — reliability and error monitoring, 2026-12-05
 
 Strict mode cannot be switched off silently: `node scripts/check-strict.cjs` runs in `validate.yml` and `deploy.yml` before lint, and its nine synthetic self-test cases prove the guard fails on a missing, disabled or string `strict` and on a turned-off null/`any` flag. Failure monitoring is centralized in `src/lib/monitoring.ts` and records allowlisted machine values only (release, build, role, category, code, class, count, times, online); unknown codes, releases, messages, names, notes, workout values, tokens and passwords are dropped, not stored. See [the record](docs/ERROR_MONITORING_2026-12-05.md). Delivery is bounded on every path (one attempt per second, 20 per minute, one request in flight, 8-second timeout, deltas that sum to the session total, separate attempted/delivered/failed/dropped counters) and a receiver that fails three times is paused instead of retried; a role, build or signed-in account change, including a same-role switch, ends the session and makes older responses stale. The prepared receiver lives in `server/monitor/` with [deployment requirements](docs/MONITORING_RECEIVER_DEPLOYMENT.md); it is **not deployed**. Nothing is sent anywhere by default: delivery needs an owner-approved https endpoint in `VITE_ERROR_ENDPOINT`, and monitoring never throws into a save, a sign-in or a render. No production, Supabase, Contabo or deployment change, and no paid service, was made.
+
+## Status — coach acceptance, 2026-12-08
+
+The Phase 1 coach candidate is scoped to the four coach reports. Preserve the original schematic assessment. Read [Phase 1 coach release](docs/PHASE1_COACH_RELEASE.md) and the [owner handoff](docs/PHASE1_OWNER_HANDOFF.md) for isolated Supabase evidence, the SQL prerequisite, operational holds and the rollback sequence.
+
+## Independent coach library candidate — 2026-12-09
+
+Pinned from the published coach baseline with PR #97 feature changes and necessary Phase 1 SQL only. See [trainer library acceptance]( docs/TRAINER_PROGRAM_LIBRARY.md). CI and actual Contabo schema acceptance remain pending at creation. Do not uninstall populated trainer schema, merge, or deploy without the owner's explicit approval.
+
+The [Contabo coach schema compatibility record](docs/CONTABO_COACH_SCHEMA_COMPATIBILITY.md) pins the observed batch-present inventory and the secure frontend rollback.
+
+## Coach collaboration review — 2026-12-12
+
+The candidate starts at the verified Contabo checkpoint `1caac7b`. See [the coach collaboration audit](docs/COACH_COLLABORATION.md) for access rules, review gates and the data-preserving rollback.
+
+## Contabo collaboration release package — 2026-12-12
+
+One reproducible, review-only package: `scripts/migration/render-contabo-collaboration-release.mjs` renders the single additive migration (preflight, `coach_collaboration.sql`, postflight, one transaction), `scripts/migration/package-contabo-release.mjs` assembles it with the runbook and `SHA256SUMS`, and CI publishes it as the `coach-collaboration-release` artifact. Read [the release package runbook](docs/CONTABO_COLLABORATION_RELEASE.md). The package applies no previously deployed migration and deletes no rows. Deployment, merge and production changes still require explicit owner approval.
+
+## Production consolidation candidate
+
+Use [the consolidation audit](docs/PRODUCTION_CONSOLIDATION.md) for the frontend-only operator and its acceptance gates. Live Contabo preparation and journal reconciliation require the exact installed operator, approved inputs and the trusted host. Any live activation or rollback requires separate owner approval.

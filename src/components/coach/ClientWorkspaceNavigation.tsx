@@ -12,14 +12,13 @@ const MENU_IMAGES: Record<ClientSection,string> = {
   exercises:exercisesImage, goals:goalsImage, assessment:assessmentImage,
   notes:notesImage, progression:progressionImage, nutrition:nutritionImage
 };
-const HOME_ORDER: ClientSection[] = ['exercises','goals','assessment','notes','progression','nutrition'];
 
 /** One order, label, icon and visual language for the roster and detail workspace. */
 export const CLIENT_WORKSPACE_SECTIONS: { id: ClientSection; label: string; icon: LucideIcon }[] = [
   { id: 'exercises', label: 'Exercises', icon: Dumbbell },
   { id: 'assessment', label: 'Assessment', icon: ClipboardCheck },
   { id: 'progression', label: 'Progression', icon: LineChart },
-  { id: 'goals', label: 'Goals', icon: Target },
+  { id: 'goals', label: 'Goals & Limitations', icon: Target },
   { id: 'notes', label: 'Notes', icon: StickyNote },
   { id: 'nutrition', label: 'Nutrition', icon: Utensils }
 ];
@@ -38,7 +37,7 @@ export const ClientWorkspaceNavigation: React.FC<{
         ? 'grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2 min-w-0 w-full'
         : 'pf-photo-menu grid min-w-0 w-full'}
     >
-      {(isDetail?CLIENT_WORKSPACE_SECTIONS:HOME_ORDER.map(id=>CLIENT_WORKSPACE_SECTIONS.find(s=>s.id===id)!)).map(({ id, label, icon: Icon }) => {
+      {CLIENT_WORKSPACE_SECTIONS.map(({ id, label, icon: Icon }) => {
         const active = isDetail && activeSection === id;
         return (
           <button
@@ -49,7 +48,7 @@ export const ClientWorkspaceNavigation: React.FC<{
             data-client-workspace-action={!isDetail ? id : undefined}
             data-client-section-tab={isDetail ? id : undefined}
             onClick={() => onSelect(id)}
-            className={`${isDetail?'pf-glass-button':'pf-photo-menu-button'} min-w-0 rounded-xl border flex items-center transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B45309] ${isDetail
+            className={`${isDetail?'pf-glass-button':'pf-photo-menu-button'} min-w-0 rounded-xl border flex items-center pf-navigation-action cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B45309] ${isDetail
               ? 'min-h-[48px] px-2 py-2.5 gap-2 justify-center text-center'
               : 'min-h-[64px] px-3 py-2 gap-2 justify-start text-left'} ${active
               ? 'bg-[#FFC809] border-[#FFC809] text-[#111827] shadow-sm'

@@ -1,6 +1,7 @@
 // Cloud end-to-end: coach and client on separate devices against the in-memory Supabase.
 // Usage: node e2e/cloud-flow.cjs <dist dir built with VITE_SUPABASE_URL=https://mock.supabase.co> [shots dir]
-const { chromium } = require('playwright');
+const { chromium, webkit } = require('playwright');
+const engine = process.env.PF_BROWSER === 'webkit' ? webkit : chromium;
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -30,9 +31,9 @@ const today = iso(new Date());
 
 (async () => {
   const mock = createMock({ coachEmail: 'coach@example.com' });
-  const b = await chromium.launch(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {});
+  const b = await engine.launch(engine === chromium && process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {});
   const open = async (viewport) => {
-    const ctx = await b.newContext({ viewport });
+    const ctx = await b.newContext({ viewport, serviceWorkers: 'block' });
     await ctx.route('https://mock.supabase.co/**', mock.handler);
     await ctx.routeWebSocket(/wss:\/\/mock\.supabase\.co\/.*/, mock.wsHandler);
     const p = await ctx.newPage();
@@ -51,8 +52,9 @@ const today = iso(new Date());
     if (name) await p.getByLabel('Your name').fill(name);
     await p.getByLabel('Email').fill(email);
     await p.getByLabel('Password').fill(pw);
+    const response = p.waitForResponse(r => r.url().endsWith('/functions/v1/sign-up') && r.request().method() === 'POST');
     await p.locator('form button[type=submit]').click();
-    await p.waitForTimeout(300);
+    await response;
     await verify(p, email);
   };
   const shot = (p, n) => shots && p.screenshot({ path: `${shots}/${n}.png` });
@@ -291,11 +293,40 @@ const today = iso(new Date());
 
   // Private notes use the secure table and never enter clients.data.
   await C.getByRole('button', { name: 'Notes', exact: true }).click();
-  await C.getByRole('textbox', { name: 'Coach note', exact: true }).fill('Private recovery note');
-  await C.getByRole('button', { name: 'Save note', exact: true }).click();
+  const noteDraft = C.getByRole('textbox', { name: 'Coach note', exact: true });
+  const saveNote = C.getByRole('button', { name: 'Save note', exact: true });
+  await noteDraft.fill('Private recovery note');
+  mock.db.failNextCoachNoteWrite = true;
+  await saveNote.click();
+  await C.getByText('Could not confirm the note change. Try again.', {exact:false}).waitFor();
+  ok(await noteDraft.inputValue() === 'Private recovery note', 'failed note save retains draft and can retry');
+  await saveNote.click();
   await C.getByText('Private recovery note', { exact: true }).waitFor();
   ok(mock.db.coach_notes_secure.length === 1, 'coach note persists in secure table');
   ok(!mock.db.clients.find(c => c.id === ryanRow.id).data.coachNotes, 'private note is absent from client JSON');
+  mock.db.trainingContexts = {};
+  const goalsTab = C.getByRole('button', {name:'Goals & Limitations', exact:true});
+  await goalsTab.click();
+  await C.getByRole('button', {name:'Add goal', exact:true}).click();
+  await C.getByRole('textbox', {name:'Training goal 1', exact:true}).fill('Return to training');
+  await C.getByRole('combobox', {name:'Time frame for goal 1'}).selectOption('long');
+  mock.db.trainingContexts[ryanRow.id] = {
+    version:1, data:{goals:[], limitations:[{kind:'equipment',value:'No jump rope'}]},
+  };
+  const saveContext = C.getByRole('button', {name:'Save goals & limitations',exact:true});
+  await saveContext.click();
+  await C.getByText('Another coach saved this profile.',{exact:false}).waitFor();
+  ok(await C.getByRole('textbox',{name:'Training goal 1',exact:true}).inputValue()==='Return to training', 'concurrent goal save retains typed draft');
+  await C.getByRole('button',{name:'Combine independent changes'}).click();
+  await saveContext.click();
+  await C.getByText('Goals and limitations saved.',{exact:true}).waitFor();
+  await C.getByRole('button', {name:'Notes',exact:true}).click();
+  await goalsTab.click();
+  await C.getByRole('textbox',{name:'Limitation 1',exact:true}).waitFor();
+  ok(await C.getByRole('combobox',{name:'Time frame for goal 1'}).inputValue()==='long' &&
+     await C.getByRole('textbox',{name:'Limitation 1',exact:true}).inputValue()==='No jump rope',
+     'both coaches’ independent edits persist on reopening an initially empty profile');
+
   await C.getByRole('button', { name: 'Exercises', exact: true }).click();
 
   /* ---------------- client ---------------- */
@@ -382,6 +413,8 @@ const today = iso(new Date());
 
   // client logs and finishes
   const postsBefore = mock.log.filter((l) => l.startsWith('POST /rest/v1/workouts')).length;
+  await R.getByLabel('Set 1 duration', { exact: true }).first().fill('1 min');
+  await R.getByLabel('Set 1 duration', { exact: true }).first().blur();
   await R.locator('[aria-label="Complete set 1"]').first().click();
   await R.getByRole('button', { name: 'Skip' }).click().catch(() => {});
   await R.getByRole('button', { name: '8', exact: true }).first().click();
@@ -391,6 +424,7 @@ const today = iso(new Date());
   await R.getByRole('button', { name: /^Finish workout \(/ }).click();
   await R.waitForTimeout(1500);
   const wAfter = mock.db.workouts.find((x) => x.client_id === ryanRow.id && x.date === today);
+  ok(wAfter.data.blocks[0].loggedSets[0].durationSec === 60, 'client duration converts minutes and persists through results RPC');
   ok(wAfter.data.status === 'completed' && wAfter.data.sessionRpe === 7, 'client results saved to the cloud');
   ok(mock.log.filter((l) => l.startsWith('POST /rest/v1/workouts')).length - postsBefore <= 6, 'client sends only small, changed-row writes');
 
@@ -412,10 +446,13 @@ const today = iso(new Date());
   await C.getByRole('button', {name:'Complete set 2',exact:true}).first().click();
   const coachSet = C.getByRole('spinbutton', {name:'Set 2 reps',exact:true}).first();
   await coachSet.fill('9');
+  await C.getByLabel('Set 2 duration', { exact: true }).first().fill('45s');
+  await C.getByLabel('Set 2 duration', { exact: true }).first().blur();
   await C.getByRole('button', {name:'Mark workout complete',exact:true}).click();
   await C.getByRole('button', {name:/^Finish workout \(/}).click();
   await C.getByText('All changes saved', {exact:true}).waitFor();
   const coachSaved = mock.db.workouts.find(x => x.id === w.id).data;
+  ok(coachSaved.blocks[0].loggedSets[1].durationSec === 45, 'coach duration persists alongside actual repetitions');
   ok(coachSaved.status === 'completed' && !!coachSaved.completedAt && coachSaved.blocks[0].loggedSets[1].reps === 9 && coachSaved.blocks[0].loggedSets[1].completed, 'coach can log actual set results and mark workout complete');
   ok(coachSaved.blocks[0].sets === beforeCoach.blocks[0].sets && coachSaved.blocks[0].reps === beforeCoach.blocks[0].reps && coachSaved.sessionRpe === 7 && coachSaved.clientFeedback === 'Felt strong', 'coach logging preserves prescription and existing session feedback');
   await R.getByRole('button', {name:'Undo set 2',exact:true}).first().waitFor();
@@ -528,10 +565,15 @@ const today = iso(new Date());
   await C.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Assessment', exact: true }).click();
   await C.getByRole('button', { name: /^(Start assessment|New assessment)$/ }).click();
+  const visceral = C.getByLabel('Visceral Fat Level', { exact: true });
+  await visceral.fill('8');
+  await visceral.fill('');
+  ok(await visceral.inputValue() === '', 'visceral fat can be cleared');
   await C.getByRole('button', { name: 'Confirm & next' }).click();
   for (let i = 0; i < 4; i++) await C.getByRole('button', { name: 'Save & next' }).click();
   await C.locator('input[type=file][accept^="video"]').setInputFiles(path.join(__dirname, 'fixtures', 'demo.webm'));
   await C.getByText('Overhead squat · Front').waitFor({ timeout: 15000 });
+  ok(mock.db.clients.find(row => row.id === ryanRow.id).data.inBody.visceralFatLevel === null, 'blank visceral fat persists as null');
   const clipKeys = Object.keys(mock.db.clientFiles);
   ok(clipKeys.length === 1 && clipKeys[0].startsWith(ryanRow.id + '/'), 'assessment video stored in the client’s private folder (' + clipKeys.join(',') + ')');
   await C.getByRole('button', { name: 'Complete Assessment' }).click();
@@ -610,7 +652,16 @@ const today = iso(new Date());
   ok(await F.getByText('a reset link is on its way').isVisible(), 'forgot password confirms the email');
   const mail = mock.db.emails.find((e) => e.kind === 'reset' && e.to === 'ryan@example.com');
   ok(!!mail, 'reset email sent');
+  // Simulate an independent mail scanner that loads and executes the app.
+  const scanner = await open({ width: 390, height: 844 });
+  await scanner.goto(`http://localhost:${PORT}/?reset=${mail.token}`);
+  await scanner.getByRole('heading', { name: 'Continue password recovery', exact: true }).waitFor();
+  ok(Boolean(mock.db.resetTokens[mail.token]), 'passive email preview does not consume recovery token');
+  ok(!(await scanner.getByLabel('New password', { exact: true }).count()), 'unverified preview cannot reach password form');
+  ok(!(await scanner.evaluate(() => location.search.includes('reset='))), 'preview removes token from address bar');
+  await scanner.context().close();
   await F.goto(`http://localhost:${PORT}/?reset=${mail.token}`);
+  await F.getByRole('button', { name: 'Continue recovery', exact: true }).click();
   await F.getByRole('heading', { name: 'Choose a new password' }).waitFor({ timeout: 8000 }).catch(() => {});
   ok(await F.getByRole('heading', { name: 'Choose a new password' }).isVisible(), 'reset link opens the new password screen');
   ok(!(await F.evaluate(() => location.search.includes('reset='))), 'reset token removed from the address bar');
@@ -659,6 +710,7 @@ const today = iso(new Date());
   secondDevice.errors.forEach(e => C.errors.push(e));
 
   await F.goto(`http://localhost:${PORT}/?reset=${mail.token}`);
+  await F.getByRole('button', { name: 'Continue recovery', exact: true }).click();
   await F.getByText('reset link has expired').waitFor({ timeout: 8000 }).catch(() => {});
   ok(await F.getByText('reset link has expired').isVisible(), 'used reset token cannot be consumed twice');
 
@@ -667,6 +719,7 @@ const today = iso(new Date());
   mock.db.resetTokens[cancelToken] = mock.db.users.find(u => u.email === 'ryan@example.com').id;
   const K = await open({ width: 375, height: 812 });
   await K.goto(`http://localhost:${PORT}/?reset=${cancelToken}`);
+  await K.getByRole('button', { name: 'Continue recovery', exact: true }).click();
   await K.getByRole('heading', { name: 'Choose a new password', exact: true }).waitFor();
   await K.getByRole('button', { name: 'Cancel recovery', exact: true }).click();
   await K.getByLabel('Email', { exact: true }).fill('ryan@example.com');
@@ -983,6 +1036,8 @@ const today = iso(new Date());
   ok(await C.locator('section[aria-label="Client list"]').getByText('Alias Guard', { exact: true }).first().isVisible(), 'clients safety: restored client remains in Active after refresh');
 
   // A stale coach editor must fail closed instead of replacing newer results.
+  // The held record no longer blocks the workspace: unrelated records keep
+  // saving, and the failure shows as a review banner instead of a full block.
   await goToClientsList();
   await C.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Exercises', exact: true }).click();
@@ -991,8 +1046,23 @@ const today = iso(new Date());
   serverWorkout.updated_at = new Date(Date.now() + 10000).toISOString(); // another device, deliberately no event
   await C.locator('input[placeholder="8-10"]').first().fill('12');
   await C.locator('input[placeholder="8-10"]').first().blur();
-  await C.getByRole('heading', { name: 'Data needs a fresh load', exact: true }).waitFor();
+  await C.getByRole('heading', { name: 'Some changes need review', exact: true }).waitFor();
   ok(serverWorkout.data.blocks[0].reps === protectedReps, 'stale editor cannot overwrite a newer workout version');
+
+  // Conflict isolation: a held record must not block an unrelated client creation.
+  await goToClientsList();
+  await C.getByRole('button', { name: 'Add client', exact: true }).first().click();
+  await C.getByPlaceholder('e.g., Jordan Taylor').fill('Isolation Guard');
+  await C.getByPlaceholder('jordan.taylor@example.com').fill('isolation.guard@example.com');
+  await C.locator('form').getByRole('button', { name: 'Add client', exact: true }).click();
+  await C.getByRole('button', { name: 'Close', exact: true }).last().click();
+  await C.waitForTimeout(1200);
+  ok(Boolean(mock.db.clients.find(c => c.email === 'isolation.guard@example.com')),
+    'conflict isolation: unrelated client creation still saves while another record is held');
+  ok(await C.getByRole('heading', { name: 'Some changes need review', exact: true }).isVisible(),
+    'conflict isolation: the held record stays visible for review after another record saved');
+  await C.getByRole('button', { name: 'Reload latest data', exact: true }).click();
+  await C.getByRole('heading', { name: 'Clients', exact: true }).waitFor();
 
   // Head coach team management: one directory, three-dot actions, preserved history.
   mock.db.teamHeadEnabled=true;
@@ -1091,6 +1161,82 @@ const today = iso(new Date());
   ok(await T.evaluate(()=>document.documentElement.scrollWidth-innerWidth)===0,'team manager fits mobile viewport');
   T.errors.forEach(e=>C.errors.push(e));
   await T.context().close();
+
+  /* ---------------- durable recovery of unsaved changes ---------------- */
+  // An edit that never reached the server (the page closed before the debounced
+  // flush) must survive as an account-scoped local draft, surface exactly once
+  // on the next load, and be applied only on an explicit restore — never
+  // automatically, never as a stale overwrite.
+  const newRecoveryPage = async () => {
+    const page = await C.context().newPage();
+    page.errors = [];
+    page.on('pageerror', (e) => page.errors.push(e.message));
+    // Start every recovery page from the default workspace view: persisted UI
+    // state (last tab, last open client, last section) must not decide where
+    // the page lands. Only UI keys are cleared — the stored account draft is
+    // never touched.
+    await page.addInitScript(() => {
+      for (const key of ['pf.coachTab', 'pf.clientOpen', 'pf.clientSection', 'pf.clientId']) {
+        try { window.localStorage.removeItem(key); } catch { /* storage optional */ }
+      }
+    });
+    return page;
+  };
+  const openRecoveryBuilder = async (page) => {
+    await page.goto(`http://localhost:${PORT}/`);
+    await page.getByRole('heading', { name: 'Clients' }).waitFor({ timeout: 15000 });
+    // A single desktop click only highlights the roster row; the documented
+    // double-click opens the client workspace at Exercises. Use it so the
+    // previously selected client can never decide where this page ends up.
+    await page.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().dblclick();
+    await page.getByRole('heading', { name: 'Workout Builder' }).waitFor({ timeout: 5000 });
+    return page.getByLabel('Sets', { exact: true }).first();
+  };
+  const RC = await newRecoveryPage();
+  const setsRC = await openRecoveryBuilder(RC);
+  // Offline makes the interrupted session deterministic: no request can save it.
+  await RC.context().setOffline(true);
+  await setsRC.fill('13');
+  await setsRC.blur();
+  const rcJournal = await RC.evaluate(() => Object.keys(localStorage).filter(key => key.includes('pf.cloud.pending.v1.') && key.includes('.tab.') && !key.endsWith('.review')).find(key => {
+    try { return JSON.parse(localStorage.getItem(key)).workouts.some(entry => JSON.parse(entry.row).data.blocks[0].sets === 13); } catch { return false; }
+  }));
+  ok(Boolean(rcJournal), 'offline edit has its own document journal');
+  await C.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  ok(await RC.evaluate(key => localStorage.getItem(key) !== null, rcJournal), 'another active tab cannot clear the offline document journal');
+  await RC.close(); // unexpected browser closure with the work unsaved
+  await C.context().setOffline(false);
+  ok(mock.db.workouts.find(x => x.id === w.id)?.data.blocks[0].sets !== 13, 'closed session never wrote the offline edit');
+  const RR = await newRecoveryPage();
+  await RR.goto(`http://localhost:${PORT}/`);
+  await RR.getByText('Unsaved changes kept from your last session').waitFor({ timeout: 15000 });
+  ok(true, 'interrupted session surfaces its draft once on the next load');
+  await RR.getByRole('button', { name: 'Restore unsaved changes', exact: true }).click();
+  await RR.getByText('Unsaved changes kept from your last session').waitFor({ state: 'hidden' });
+  await RR.waitForFunction(() => !!Array.from(document.querySelectorAll('[role=status]')).find(e=>e.textContent.trim()==='Saved'), null, {timeout:15000});
+  ok(mock.db.workouts.find(x => x.id === w.id)?.data.blocks[0].sets === 13, 'explicit restore persists the recovered edit through the normal save path');
+  RC.errors.forEach(e=>C.errors.push(e));
+  await RR.close();
+  // A draft awaiting a decision must never be discarded silently, and discard
+  // must not write anything to the server.
+  const RD = await newRecoveryPage();
+  const setsRD = await openRecoveryBuilder(RD);
+  await RD.context().setOffline(true);
+  await setsRD.fill('9');
+  await setsRD.blur();
+  await RD.close();
+  await C.context().setOffline(false);
+  const RE = await newRecoveryPage();
+  await RE.goto(`http://localhost:${PORT}/`);
+  await RE.getByText('Unsaved changes kept from your last session').waitFor({ timeout: 15000 });
+  await RE.getByRole('button', { name: 'Discard', exact: true }).click();
+  await RE.getByText('Unsaved changes kept from your last session').waitFor({ state: 'hidden' });
+  await RE.waitForTimeout(1500);
+  ok(mock.db.workouts.find(x => x.id === w.id)?.data.blocks[0].sets === 13, 'discarding the draft writes nothing to the server');
+  RD.errors.forEach(e=>C.errors.push(e));
+  RR.errors.forEach(e=>C.errors.push(e));
+  RE.errors.forEach(e=>C.errors.push(e));
+  await RE.close();
 
   // layout
   for (const [n, p] of [['client', R], ['stranger', S], ['reset', F]]) {

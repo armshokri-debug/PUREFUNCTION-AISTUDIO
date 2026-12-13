@@ -1,5 +1,5 @@
 import { ClientProfile, Workout } from '../types';
-import { addDays, cloneWorkout, copyWorkouts, newId, startOfWeek } from './workouts';
+import { addDays, appendWorkoutSessions, cloneWorkout, newId, startOfWeek } from './workouts';
 
 export interface ProgramTemplate {
   id: string;
@@ -53,16 +53,16 @@ export function duplicateProgramTemplate(source: ProgramTemplate, name: string):
 export function applyProgramTemplate(
   clients: ClientProfile[], template: ProgramTemplate, ids: string[], startDate: string
 ): { clients: ClientProfile[]; copied: number; skipped: number } {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) throw new Error('Choose a valid start date.');
-  const start = startOfWeek(startDate);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || addDays(startDate, 0) !== startDate) throw new Error('Choose a valid start date.');
+  const firstOffset = Math.min(...template.days.map(day => day.offset));
   const selected = new Set(ids);
   let copied = 0, skipped = 0;
   const next = clients.map((client) => {
     if (!selected.has(client.id)) return client;
     const pairs = template.days.map(({ offset, workout }) => ({
-      from: workout, toDate: addDays(start, offset)
+      from: workout, toDate: addDays(startDate, offset - firstOffset), key: `template:${template.id}:${startDate}:${workout.id}`
     }));
-    const result = copyWorkouts(client, pairs);
+    const result = appendWorkoutSessions(client, pairs);
     copied += result.copied;
     skipped += result.skipped;
     return result.client;

@@ -1,6 +1,7 @@
 // Seven-day coach calendar acceptance: synthetic local demo only, never Production.
 // Usage: node e2e/weekly-workout-board.cjs <demo dist dir>
-const { chromium } = require('playwright');
+const { chromium, webkit } = require('playwright');
+const engine = process.env.PF_BROWSER === 'webkit' ? webkit : chromium;
 const http = require('http'), fs = require('fs'), path = require('path');
 const root = process.argv[2];
 if (!root) throw new Error('Usage: node e2e/weekly-workout-board.cjs <demo dist dir>');
@@ -165,7 +166,7 @@ async function run(viewport) {
   } finally {await context.close();}
 }
 (async()=>{
-  browser=await chromium.launch(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? {executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH} : {});
+  browser=await engine.launch(engine === chromium && process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? {executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH} : {});
   await run({width:1440,height:900});
   await run({width:375,height:812});
   console.log('PASS: coach weekly board tests on desktop and touch-sized viewport');

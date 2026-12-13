@@ -333,6 +333,21 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       return json(route, 200, []);
     }
 
+    if (db.trainingContexts && path === '/rest/v1/rpc/pf_get_training_context') {
+      const id = url.searchParams.get('p_client');
+      const profile = profileOf(uidFrom(req));
+      const canEdit = db.clients.some(c => c.id === id && c.coach_id === profile?.id);
+      if (!canEdit && profile?.client_id !== id) return json(route, 403, { code: '42501' });
+      return json(route, 200, { ...(db.trainingContexts[id] ?? { data: null, version: 0 }), canEdit });
+    }
+    if (db.trainingContexts && path === '/rest/v1/rpc/pf_save_training_context') {
+      const { p_client, p_version, p_data } = JSON.parse(req.postData());
+      if (!db.clients.some(c => c.id === p_client && c.coach_id === uidFrom(req))) return json(route, 403, { code: '42501' });
+      const current = db.trainingContexts[p_client]?.version ?? 0;
+      if (p_version !== current) return json(route, 409, { code: '40001' });
+      db.trainingContexts[p_client] = { data: p_data, version: current+1 };
+      return json(route, 200, current+1);
+    }
     if (path === '/rest/v1/rpc/pf_my_password_ready') {
       const u = db.users.find(u => u.id === uidFrom(req));
       return json(route, 200, !!(u && u.confirmed && u.password));
@@ -427,6 +442,9 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       const prof = profileOf(uid);
 
       if (method === 'GET') {
+        if (table === 'coach_notes_secure' && (url.searchParams.get('select') || '').split(',').includes('revision')) {
+          return json(route, 400, { code: '42703', message: 'Legacy notes have no revision column' });
+        }
         let out = rows.filter((r) => canRead(prof, table, r) && matches(r, url.searchParams));
         // Emulate keyset pagination and the real PostgREST count/row cap on roster reads.
         if (['clients','workouts','food_entries','food_items'].includes(table) && url.searchParams.get('order')==='id.asc') {
@@ -447,6 +465,10 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
         return json(route, 200, out);
       }
       if (method === 'POST') {
+        if (table === 'coach_notes_secure' && db.failNextCoachNoteWrite) {
+          db.failNextCoachNoteWrite = false;
+          return json(route, 503, { message: 'Simulated note failure' });
+        }
         if (table === 'exercises' && db.failNextExerciseWrite) { db.failNextExerciseWrite = false; return json(route, 503, { message: 'Simulated write failure' }); }
         const body = JSON.parse(req.postData() || '[]');
         const arr = Array.isArray(body) ? body : [body];
