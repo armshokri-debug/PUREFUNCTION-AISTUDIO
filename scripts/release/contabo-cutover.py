@@ -129,12 +129,11 @@ def render_root(raw, old, target):
 
 
 def config_set(worker, candidate, evidence):
-    path = worker.STATE / "nginx.candidate.v5"
-    before = read_protected(path)
-    need(sha(before) == evidence["configSha256"], "ORIGINAL_CONFIG_DIGEST")
-    activated = read_protected(worker.STATE / worker.V5_JOURNAL)
-    need(sha(activated) == evidence["activationReceiptSha256"]
-         and json.loads(activated).get("status") == "ACTIVATED", "ORIGINAL_ACTIVATION_DRIFT")
+    worker.NEW, selected, before, _, hashes = base.predecessor(worker)
+    need(sha(before) == evidence["configSha256"]
+         and hashes[0] == evidence["activationReceiptSha256"]
+         and sha((json.dumps(selected, sort_keys=True, separators=(",", ":")) + "\n").encode())
+             == evidence["baselineManifestSha256"], "PREDECESSOR_EVIDENCE_DRIFT")
     output = Path("/var/www") / ("pf-frontend-" + candidate + "-transition")
     return output, {"original": before,
                     "candidate": render_root(before, worker.NEW, output / "candidate"),
@@ -341,7 +340,7 @@ def cutover_context(candidate, seal_digest, require_fresh):
     worker.__file__ = str(REFERENCE)
     exec(base.worker_reference(REFERENCE), worker.__dict__)
     worker.path_guard()
-    need(worker.SHA == BASE, "BASELINE_IDENTITY")
+    need(worker.SHA == base.HISTORICAL_BASE, "BASELINE_IDENTITY")
     lock = base.existing_lock(worker.PLAN / "cutover.lock")
     try:
         worker.check_idle()

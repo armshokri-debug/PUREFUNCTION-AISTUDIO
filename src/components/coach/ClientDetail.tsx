@@ -19,6 +19,7 @@ import { SpectrumOfPatterns } from './SpectrumOfPatterns';
 import { ClientWorkspaceNavigation } from './ClientWorkspaceNavigation';
 import { ClientTrainingContext } from './ClientTrainingContext';
 import { TrainerProgramLibrary } from './TrainerProgramLibrary';
+import { useNavigationEntrance } from '../../lib/useNavigationEntrance';
 export { CLIENT_WORKSPACE_SECTIONS as SECTIONS } from './ClientWorkspaceNavigation';
 
 type ExSub = 'program' | 'history';
@@ -31,7 +32,7 @@ const Sub: React.FC<{ items: { id: string; label: string }[]; value: string; onC
         key={i.id}
         onClick={() => onChange(i.id)}
         aria-current={value === i.id ? 'page' : undefined}
-        className={`min-h-[44px] px-4 py-2 rounded-full text-[13px] font-semibold border whitespace-nowrap cursor-pointer transition-colors ${
+        className={`min-h-[44px] px-4 py-2 rounded-full text-[13px] font-semibold border whitespace-nowrap cursor-pointer pf-navigation-action ${
           value === i.id ? 'bg-[#FFC809] border-[#FFC809] text-[#111827]' : 'bg-white border-gray-200 text-gray-600 hover:text-[#111827]'
         }`}
       >
@@ -56,6 +57,8 @@ export const ClientDetail: React.FC<{
   const [exSub, setExSub] = useState<ExSub>('program');
   const [asSub, setAsSub] = useState<AsSub>('overview');
   const [assignOpen, setAssignOpen] = useState(false);
+  const entrance = useNavigationEntrance<HTMLDivElement>(section === 'exercises' ? section + ':' + exSub
+    : section === 'assessment' ? section + ':' + asSub : section);
   const one = [client];
   const noop = () => {};
   const assessments = client.assessments ?? [];
@@ -80,7 +83,7 @@ export const ClientDetail: React.FC<{
         <ClientWorkspaceNavigation variant="detail" activeSection={section} onSelect={onSection} />
       </div>
 
-      <div className="pf-embed" data-client-workspace-panel={section}>
+      <div ref={entrance} className="pf-embed" data-client-workspace-panel={section}>
         {section === 'exercises' && (
           <>
             <Sub

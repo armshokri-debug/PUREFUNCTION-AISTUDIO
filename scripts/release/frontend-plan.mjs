@@ -5,7 +5,7 @@ import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const baseline = '16ebf116a37290a68889267c1a88f8b75de00cb6';
+const baseline = 'f3329e46f27688f780c5d4233c7725a186527050';
 const hash = data => createHash('sha256').update(data).digest('hex');
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();

@@ -181,7 +181,12 @@ export function TrainerProgramLibrary({ clients, client, onFlush, onAssigned, fa
   const visible = pool.filter(row => (!myPrograms || row.editable) && (!trainer || trainer === ownerKey(row) || (trainer === 'unknown' && !ownerKey(row))) &&
     (!categoryFilter || categoryFilter === category(row)) && (!query || row.data.name.toLowerCase().includes(query) || programNumber(row.number).toLowerCase() === query));
   const groups = new Map<string,ProgramLibraryRow[]>();
-  for (const row of visible) groups.set(ownerKey(row), [...(groups.get(ownerKey(row)) ?? []), row]);
+  for (const row of visible) {
+    const key = ownerKey(row);
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
   const current = visible.find(row => row.data.id === selected);
   const assistedProgram = readyPrograms.find(row => row.data.id === assisted?.programId);
   const clearAssisted = () => { if (!assignmentLock.current) setAssisted(undefined); };

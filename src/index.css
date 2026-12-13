@@ -551,3 +551,29 @@
   .pf-workout-save {margin-left:0;}
  }
 }
+
+/* Workspace navigation. Retargetable CSS transitions keep the existing
+   active colours and move only the icon on a press. */
+@media (prefers-reduced-motion: no-preference) {
+  .pf-navigation-action {
+    transition: color 160ms ease-out, background-color 160ms ease-out, border-color 160ms ease-out;
+  }
+  .pf-navigation-action svg {
+    transition: transform 160ms cubic-bezier(.22,.7,.25,1);
+  }
+  .pf-navigation-action:active svg {
+    transform: scale(.93);
+  }
+  .pf-navigation-action[aria-current="page"] svg {
+    animation: pf-menu-select 180ms cubic-bezier(.22,.7,.25,1);
+  }
+  .pf-action-menu-enter {
+    animation: pf-menu-fade 140ms cubic-bezier(.22,.7,.25,1);
+  }
+}
+@keyframes pf-menu-select {
+  from { transform: scale(.92); }
+}
+@keyframes pf-menu-fade {
+  from { opacity: .83; }
+}
