@@ -24,7 +24,7 @@ FILES = (
     "frontend-lifecycle.py", "frontend-stage.mjs",
     "operator-package.py", "verified/contabo-collaboration-v5.sh",
 )
-BASE = "16ebf116a37290a68889267c1a88f8b75de00cb6"
+BASE = "f3329e46f27688f780c5d4233c7725a186527050"
 V5 = "1848f7f7a7aa282e31271111ad0429d0fb6935a1b2dcb3f838c8c12b1c82e1a8"
 LIMIT = 4 * 1024 * 1024
 MANIFEST = "MANIFEST.json"

@@ -135,7 +135,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "$REVIEWED_HEAD^{tree}")"
-          baseline=16ebf116a37290a68889267c1a88f8b75de00cb6
+          baseline=f3329e46f27688f780c5d4233c7725a186527050
           git diff --exit-code "$baseline" "$REVIEWED_HEAD" -- package.json
           git show "$baseline:package-lock.json" > "$RUNNER_TEMP/baseline-package-lock.json"
           node scripts/release/verify-lock-compatibility.mjs "$RUNNER_TEMP/baseline-package-lock.json" package-lock.json

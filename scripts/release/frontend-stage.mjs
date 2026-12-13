@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 
-const BASE = '16ebf116a37290a68889267c1a88f8b75de00cb6';
+const BASE = 'f3329e46f27688f780c5d4233c7725a186527050';
 const REFERENCE = '1848f7f7a7aa282e31271111ad0429d0fb6935a1b2dcb3f838c8c12b1c82e1a8';
 const digest = value => createHash('sha256').update(value).digest('hex');
 const isSha = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);

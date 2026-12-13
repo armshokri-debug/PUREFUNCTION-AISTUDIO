@@ -23,7 +23,7 @@ import tempfile
 import time
 import uuid
 
-BASE = "16ebf116a37290a68889267c1a88f8b75de00cb6"
+BASE = "f3329e46f27688f780c5d4233c7725a186527050"
 PENDING = {"PREPARED", "SWITCHING", "VERIFYING", "ROLLING_BACK"}
 ALL_STATES = PENDING | {"ACTIVATED", "RECOVERED_BASELINE"}
 REQUIRED = {"index.html", "sw.js", "manifest.webmanifest"}

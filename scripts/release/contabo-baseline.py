@@ -18,7 +18,9 @@ import sys
 sys.dont_write_bytecode = True  # Never mutate a sealed operator installation.
 import types
 
-BASE = "16ebf116a37290a68889267c1a88f8b75de00cb6"
+BASE = "f3329e46f27688f780c5d4233c7725a186527050"
+HISTORICAL_BASE = "16ebf116a37290a68889267c1a88f8b75de00cb6"
+BASE_SEAL = "4776e126218de0f9cd3a2456415f73fe04a15972ced52d2aa30414173f6d82c8"
 V5_SHA = "1848f7f7a7aa282e31271111ad0429d0fb6935a1b2dcb3f838c8c12b1c82e1a8"
 REQUIRED = {"index.html", "sw.js", "manifest.webmanifest"}
 
@@ -90,6 +92,64 @@ def existing_lock(path):
         raise
 
 
+def predecessor(worker):
+    """Validate the pinned, previously activated frontend without live writes.
+
+    Derive its config from the immutable historical configuration, not the
+    currently effective config (which may already be the next candidate).
+    """
+    stage = worker.STATE / "frontend-prepared" / BASE
+    need(worker.secure_dir(stage.parent) and worker.secure_dir(stage), "PREDECESSOR_DIRECTORY")
+    paths = [stage / name for name in ("ACTIVATION.json", "CUTOVER.json", "PREPARATION.json",
+                                       "TRANSITION.json", "BASELINE.json")]
+    config_path = worker.STATE / "nginx.candidate.v5"
+    paths.append(config_path)
+    for path in paths:
+        need(worker.protected(path) and path.stat().st_nlink == 1
+             and path.stat().st_size <= 2_000_000, "PREDECESSOR_PROTECTION")
+    raw = [p.read_bytes() for p in paths]
+    journal, sealed, prepared, transition, original = map(json.loads, raw[:5])
+    need(sha(raw[1]) == BASE_SEAL and journal == {
+        "version": 1, "identity": BASE_SEAL, "state": "ACTIVATED"}, "PREDECESSOR_ACTIVATION")
+    need(sealed.get("version") == 1 and sealed.get("status") == "SEALED_NOT_ACTIVATED"
+         and sealed.get("candidate") == BASE and sealed.get("baseline") == HISTORICAL_BASE
+         and sealed.get("preparationSha256") == sha(raw[2])
+         and sealed.get("database") == {"mode": "retain", "migrations": []}, "PREDECESSOR_SEAL")
+    need(prepared.get("candidate") == BASE and prepared.get("baseline") == HISTORICAL_BASE
+         and prepared.get("status") == "HOST_PREPARATION_PASS_NOT_ACTIVATED"
+         and prepared.get("transitionSha256") == sha(raw[3])
+         and prepared.get("database") == sealed["database"], "PREDECESSOR_PREPARATION")
+    evidence = prepared["baselineEvidence"]
+    need(sha(raw[4]) == evidence["baselineManifestSha256"]
+         and sha(raw[5]) == evidence["configSha256"], "PREDECESSOR_ORIGINAL_EVIDENCE")
+    need(transition.get("version") == 1 and transition.get("status") == "REVIEW_ONLY_NOT_ACTIVATED"
+         and transition.get("candidate") == BASE and transition.get("baseline") == HISTORICAL_BASE
+         and transition.get("planSha256") == prepared["planSha256"]
+         and transition.get("baselineManifestSha256") == sha(raw[4])
+         and transition.get("database") == sealed["database"], "PREDECESSOR_TRANSITION")
+    roots = transition["roots"]
+    need(set(roots) == {"candidate", "rollback"}, "PREDECESSOR_ROOTS")
+    selected, rollback = inventory(roots["candidate"]), inventory(roots["rollback"])
+    inventory(original)
+    need(all(rollback.get(k) == v for k, v in original.items())
+         and all(k in original or k.startswith("assets/") for k in rollback)
+         and {k:v for k,v in selected.items() if k.startswith("assets/")} ==
+             {k:v for k,v in rollback.items() if k.startswith("assets/")}, "PREDECESSOR_RETENTION")
+    old = b"/var/www/pf-frontend-16ebf11"
+    root = Path("/var/www") / ("pf-frontend-" + BASE + "-transition") / "candidate"
+    target = str(root).encode()
+    before = raw[5]
+    pattern = rb"(?m)^([ \t]*root[ \t]+)" + re.escape(old) + rb"([ \t]*;[ \t]*(?:#[^\r\n]*)?)$"
+    need(before.count(old) == 1 and target not in before, "PREDECESSOR_CONFIG_ROOT")
+    config, count = re.subn(pattern, lambda m: m[1] + target + m[2], before)
+    need(count == 1 and config.replace(target, old) == before
+         and sha(config) == sealed["configHashes"]["candidate"], "PREDECESSOR_CONFIG_HASH")
+    need(not root.parent.is_symlink() and root.parent.stat().st_uid == 0
+         and stat.S_IMODE(root.parent.stat().st_mode) == 0o755, "PREDECESSOR_WEBROOT")
+    worker.tree(root, selected, True)
+    return root, selected, config, paths, [sha(x) for x in raw]
+
+
 @contextmanager
 def locked_evidence(reference):
     # Verified historical source is loaded without its CLI entry point. Only
@@ -98,26 +158,12 @@ def locked_evidence(reference):
     worker.__file__ = str(reference)
     exec(worker_reference(reference), worker.__dict__)
     worker.path_guard()
-    need(worker.SHA == BASE, "BASELINE_IDENTITY")
+    need(worker.SHA == HISTORICAL_BASE, "BASELINE_IDENTITY")
     fd = existing_lock(worker.PLAN / "cutover.lock")
     try:
         worker.check_idle()
-        activated_path = worker.STATE / worker.V5_JOURNAL
-        receipt_path = worker.STATE / worker.V5_PROOF
-        manifest_path = worker.PRIOR / "manifest.json"
-        config_path = worker.STATE / "nginx.candidate.v5"
-        paths = (activated_path, receipt_path, manifest_path, config_path)
-        need(all(worker.protected(p) for p in paths), "PROTECTED_EVIDENCE")
-        hashes = [worker.sha_file(p) for p in paths]
-        activated = worker.read_record(activated_path)
-        proof = worker.read_record(receipt_path)
-        need(activated.get("status") == "ACTIVATED" and proof.get("status") == "V5_PREFLIGHT_PASS"
-             and digest(activated.get("backup_manifest"))
-             and activated["backup_manifest"] == proof.get("backup_manifest"), "ACTIVATION_RECEIPTS")
-        baseline = baseline_bytes(proof.get("frontend"), json.loads(manifest_path.read_bytes()))
-        expected = json.loads(baseline)
-        config = config_path.read_bytes()
-        worker.tree(worker.NEW, expected, True)
+        worker.NEW, expected, config, paths, hashes = predecessor(worker)
+        baseline = (json.dumps(expected, sort_keys=True, separators=(",", ":")) + "\n").encode()
         helper = worker.get_tool()
         need(helper.CFG.read_bytes() == config, "EFFECTIVE_CONFIG")
         worker.ready(helper, worker.NEW, config)
@@ -137,7 +183,7 @@ def locked_evidence(reference):
             "frontendFiles": len(expected),
             "baselineManifestSha256": sha(baseline),
             "activationReceiptSha256": hashes[0],
-            "configSha256": hashes[3],
+            "configSha256": sha(config),
             "freshBackupManifestSha256": fresh_backup,
             "database": "retain",
             "migrations": [],

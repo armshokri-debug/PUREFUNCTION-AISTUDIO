@@ -22,7 +22,7 @@ sys.dont_write_bytecode = True  # Never mutate a sealed operator installation.
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-BASE = "16ebf116a37290a68889267c1a88f8b75de00cb6"
+BASE = "f3329e46f27688f780c5d4233c7725a186527050"
 
 
 def module(name, filename):
