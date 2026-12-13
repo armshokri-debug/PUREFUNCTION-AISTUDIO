@@ -45,6 +45,19 @@ def bounded(path, limit):
         return raw
 
 
+def verify_signature(key, raw, signature, failure):
+    need(len(signature) == 64, failure)
+    with tempfile.TemporaryDirectory() as directory:
+        message = Path(directory) / "message"
+        proof = Path(directory) / "signature"
+        message.write_bytes(raw)
+        proof.write_bytes(signature)
+        command = ["/usr/bin/openssl", "pkeyutl", "-rawin", "-verify", "-pubin",
+                   "-inkey", str(key), "-in", str(message), "-sigfile", str(proof)]
+        need(subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            timeout=10).returncode == 0, failure)
+
+
 def signed(path, key, *, create=False):
     manifest, signature = path / "manifest.json", path / "manifest.sig"
     raw = bounded(manifest, 2_000_000)
@@ -59,23 +72,17 @@ def signed(path, key, *, create=False):
         need(life.valid_name(name) and set(item) == {"sha256", "size"}
              and life.digest_string(item["sha256"]) and type(item["size"]) is int
              and 0 <= item["size"] <= MAX_OBJECT, "INVENTORY_ENTRY")
-    # Verify the exact bytes parsed above. An intake file may still be writable
-    # by the transfer account, so OpenSSL never reopens that manifest path.
-    with tempfile.TemporaryDirectory() as tmpdir:
-        checked = Path(tmpdir) / "manifest"
-        checked.write_bytes(raw)
-        args = ["/usr/bin/openssl", "pkeyutl", "-rawin", "-inkey", str(key), "-in", str(checked)]
-        if create:
-            command = args + ["-sign", "-out", str(signature)]
-        else:
-            signature_data = bounded(signature, 64)
-            need(len(signature_data) == 64, "ED25519_SIGNATURE_SIZE")
-            checked_signature = Path(tmpdir) / "signature"
-            checked_signature.write_bytes(signature_data)
-            command = args + ["-verify", "-pubin", "-sigfile", str(checked_signature)]
+    if create:
+        command = ["/usr/bin/openssl", "pkeyutl", "-rawin", "-sign", "-inkey", str(key),
+                   "-in", str(manifest), "-out", str(signature)]
         need(subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            timeout=10).returncode == 0, "MANIFEST_SIGNATURE")
-    return life.sha(raw), data, raw, signature.read_bytes() if create else signature_data
+                            timeout=10).returncode == 0, "MANIFEST_SIGN")
+    signature_data = bounded(signature, 64)
+    if not create:
+        # An intake writer can replace files concurrently. Verify the bytes
+        # we parsed, rather than asking OpenSSL to reopen an intake path.
+        verify_signature(key, raw, signature_data, "MANIFEST_SIGNATURE")
+    return life.sha(raw), data, raw, signature_data
 
 
 def pack(source, target, commit, parent, key):
@@ -203,7 +210,7 @@ class Store:
                 need(json.loads(journal.read_bytes())["state"] not in life.PENDING,
                      "OTHER_RELEASE_RECOVERY_REQUIRED")
 
-    def prepare(self, packet, bootstrap=None):
+    def prepare(self, packet, bootstrap=None, approval_signature=None):
         self.no_pending()
         release, data, raw, sig = signed(packet, self.key)
         parent = data["parent"]
@@ -211,6 +218,8 @@ class Store:
              "PREDECESSOR_OR_BOOTSTRAP")
         if parent:
             self.verify_web(parent)
+        else:
+            self.authorize("BOOTSTRAP " + release, bootstrap, approval_signature)
         path = self.releases / release
         if not path.exists():
             for item in data["files"].values():
@@ -271,7 +280,12 @@ class Store:
         life.atomic(seal_path, seal)
         return digest
 
-    def operate(self, release, mode, approval=None):
+    def authorize(self, message, approval, signature):
+        need(approval == message and isinstance(signature, Path), "OWNER_APPROVAL")
+        verify_signature(self.key, ("pure-function-release-approval-v1\n" + message + "\n").encode(),
+                         bounded(signature, 64), "OWNER_APPROVAL_SIGNATURE")
+
+    def operate(self, release, mode, approval=None, approval_signature=None):
         self.no_pending(release if mode == "recover" else None)
         path, data = self.load(release)
         if mode == "activate":
@@ -285,7 +299,7 @@ class Store:
              and all(life.digest_string(seal.get(field)) for field in ("backup", "rehearsal")), "SEAL_IDENTITY")
         receipt = life.sha(raw)
         if mode in ("activate", "rollback"):
-            need(approval == mode.upper() + " " + release + " " + receipt, "OWNER_APPROVAL")
+            self.authorize(mode.upper() + " " + release + " " + receipt, approval, approval_signature)
         store = self
 
         class Driver:
@@ -323,11 +337,13 @@ def main():
         command.add_argument("packet", type=Path)
         if mode == "bootstrap":
             command.add_argument("--approve", required=True)
+            command.add_argument("--approval-signature", required=True, type=Path)
     for mode in ("activate", "rollback", "recover"):
         command = commands.add_parser(mode)
         command.add_argument("release")
         if mode != "recover":
             command.add_argument("--approve", required=True)
+            command.add_argument("--approval-signature", required=True, type=Path)
     args = parser.parse_args()
     if args.mode == "pack":
         print(pack(args.source, args.packet, args.commit, args.parent, args.key))
@@ -338,9 +354,9 @@ def main():
             for item in store.missing(args.packet):
                 print("objects/" + item)
         elif args.mode in ("bootstrap", "prepare"):
-            print(store.prepare(args.packet, getattr(args, "approve", None)))
+            print(store.prepare(args.packet, getattr(args, "approve", None), getattr(args, "approval_signature", None)))
         else:
-            store.operate(args.release, args.mode, getattr(args, "approve", None))
+            store.operate(args.release, args.mode, getattr(args, "approve", None), getattr(args, "approval_signature", None))
 
 
 if __name__ == "__main__":

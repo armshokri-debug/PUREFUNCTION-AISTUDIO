@@ -88,6 +88,14 @@ fi
     policy.write_text(policy_text)
     policy.chmod(0o700)
     store = chain.Store(store_root)
+
+    def authorize(message):
+        path = root / "approve.txt"
+        path.write_text("pure-function-release-approval-v1\n" + message + "\n")
+        signature = root / "approve.sig"
+        subprocess.run(["openssl", "pkeyutl", "-rawin", "-sign", "-inkey", private,
+                        "-in", path, "-out", signature], check=True)
+        return message, signature
     source = root / "source"
     source.mkdir()
     (source / "assets").mkdir()
@@ -106,7 +114,7 @@ fi
 
     genesis, first = packet(0, None)
     rejects("PREDECESSOR_OR_BOOTSTRAP", lambda: store.prepare(genesis))
-    assert store.prepare(genesis, "BOOTSTRAP " + first) == first
+    assert store.prepare(genesis, *authorize("BOOTSTRAP " + first)) == first
 
     one, id_one = packet(1, first)
     again = root / "same-packet"
@@ -128,24 +136,27 @@ fi
     assert store.prepare(intake) == seal_one
     assert not store.missing(intake)
     rejects("OWNER_APPROVAL", lambda: store.operate(id_one, "activate", "wrong"))
-    approval = lambda verb, release, seal: f"{verb} {release} {seal}"
+    approval = lambda verb, release, seal: authorize(f"{verb} {release} {seal}")
+    document, _ = approval("ACTIVATE", id_one, seal_one)
+    _, wrong_signature = approval("ROLLBACK", id_one, seal_one)
+    rejects("OWNER_APPROVAL_SIGNATURE", lambda: store.operate(id_one, "activate", document, wrong_signature))
     (store_root / "backup-version").write_text("2" * 64 + "\n")
-    rejects("BACKUP_EVIDENCE_CHANGED", lambda: store.operate(id_one, "activate", approval("ACTIVATE", id_one, seal_one)))
+    rejects("BACKUP_EVIDENCE_CHANGED", lambda: store.operate(id_one, "activate", *approval("ACTIVATE", id_one, seal_one)))
     newer_seal = store.prepare(intake)
     assert newer_seal != seal_one
     assert (store.releases / id_one / f"seal-{seal_one}.json").exists()
-    rejects("OWNER_APPROVAL", lambda: store.operate(id_one, "activate", approval("ACTIVATE", id_one, seal_one)))
+    rejects("OWNER_APPROVAL", lambda: store.operate(id_one, "activate", *approval("ACTIVATE", id_one, seal_one)))
     seal_one = newer_seal
-    store.operate(id_one, "activate", approval("ACTIVATE", id_one, seal_one))
+    store.operate(id_one, "activate", *approval("ACTIVATE", id_one, seal_one))
     assert store.current() == id_one
     assert (store.live / "assets/release-0.js").read_text() == "unique 0"
-    rejects("EXISTING_JOURNAL_NO_REPLAY", lambda: store.operate(id_one, "activate", approval("ACTIVATE", id_one, seal_one)))
+    rejects("EXISTING_JOURNAL_NO_REPLAY", lambda: store.operate(id_one, "activate", *approval("ACTIVATE", id_one, seal_one)))
 
     two, id_two = packet(2, id_one)
     seal_two = store.prepare(two)
     (store_root / f"reject-{id_two}").touch()
     try:
-        store.operate(id_two, "activate", approval("ACTIVATE", id_two, seal_two))
+        store.operate(id_two, "activate", *approval("ACTIVATE", id_two, seal_two))
     except subprocess.CalledProcessError:
         assert store.current() == id_one
     else:
@@ -165,14 +176,14 @@ fi
 
     four, id_four = packet(4, id_one)
     seal_four = store.prepare(four)
-    store.operate(id_four, "activate", approval("ACTIVATE", id_four, seal_four))
+    store.operate(id_four, "activate", *approval("ACTIVATE", id_four, seal_four))
     five, id_five = packet(5, id_four)
     seal_five = store.prepare(five)
-    store.operate(id_five, "activate", approval("ACTIVATE", id_five, seal_five))
+    store.operate(id_five, "activate", *approval("ACTIVATE", id_five, seal_five))
     assert store.current() == id_five
-    store.operate(id_five, "rollback", approval("ROLLBACK", id_five, seal_five))
+    store.operate(id_five, "rollback", *approval("ROLLBACK", id_five, seal_five))
     assert store.current() == id_four
-    store.operate(id_four, "rollback", approval("ROLLBACK", id_four, seal_four))
+    store.operate(id_four, "rollback", *approval("ROLLBACK", id_four, seal_four))
     assert store.current() == id_one
     forged = root / "forged"
     shutil.copytree(four, forged)
