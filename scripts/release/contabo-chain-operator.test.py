@@ -71,7 +71,7 @@ if os.environ.get("PF_CHAIN_SYSTEMD") != "1":
     raise SystemExit(0)
 
 assert os.geteuid() == 0
-with tempfile.TemporaryDirectory(prefix="pf-chain-systemd-", dir="/run") as tmp:
+with tempfile.TemporaryDirectory(prefix="pf-chain-systemd-", dir="/opt") as tmp:
     root = Path(tmp)
     install = root / "operator"
     install.mkdir()
@@ -126,6 +126,8 @@ printf '%064d\n' 1
         if journal.exists() and b"RECOVERED_BASELINE" in journal.read_bytes():
             break
         time.sleep(0.1)
-    assert b"RECOVERED_BASELINE" in journal.read_bytes()
-    assert store.current() == first
+    if not journal.exists() or b"RECOVERED_BASELINE" not in journal.read_bytes() or store.current() != first:
+        unit = operator.unit_command(store_root, second, "activate", approval, signature)[1].split("=", 1)[1]
+        subprocess.run(["/usr/bin/journalctl", "--no-pager", "--unit", unit, "--lines", "40"], check=False)
+        raise AssertionError("Systemd did not recover the pending activation")
     print("PASS: killed activation worker triggered real systemd ExecStopPost recovery")
