@@ -52,3 +52,54 @@ For server-side retrieval, GitHub Actions artifacts support an Actions-read cred
 ## Rehearsal scope
 
 The new suite exercises three successive successful activations, a partial transfer, an automatic rollback after a health failure, a killed-process state requiring recovery, requested rollback, concurrent writer refusal, activation replay refusal, signature tampering and backup resealing. The delta fixture sends 17 of 10,031 object bytes. A separate production-mode build comparison with synthetic configuration reused 25 of 30 distinct content objects and saved 16,640,669 of 17,984,341 object bytes for a change to the embedded commit stamp. The Nginx mode serves the actual pointer over local, certificate-verified HTTPS at each health boundary. The DB/Storage backup evidence in this suite is synthetic. No production SSH credentials, settings or active databases are used.
+
+## Permanent Contabo operator
+
+The production checkpoint and legacy seal for first adoption are pinned in
+`contabo-chain-install.py`. The owner authorized infrastructure setup with the
+active release retained. The previous host receipt was
+`ACCEPTED_WITHOUT_ACTIVATION`. The installation receipt is
+`RELEASE_INFRASTRUCTURE_READY`; a CI run and the earlier host receipt do not
+replace it.
+
+Download `PF-Contabo-Release-Setup.command` from the reviewed CI artifact.
+On the Mac, run it with Bash and keep the trusted Contabo SSH identity and
+pinned Ed25519 host key in the existing SSH directory. The Mac requires Python
+3.11+, OpenSSL 3, and its standard SSH and rsync tools. The script creates the
+passphrase-encrypted Ed25519 private key in
+`~/.pure-function-release/owner-ed25519.pem` with mode 0600. Decrypting and
+signing occur on the Mac. Back up the encrypted file separately and retain the
+passphrase. Only the public key, manifests and detached signatures travel over
+SSH. Existing owner keys are reused. Losing the matching key requires an
+explicit recovery or rotation process.
+
+The operator reads the live inventory and legacy activation receipt under
+the existing release lock. The Mac signs the inventory and a separate
+bootstrap authorization. The server copies verified bytes from the active
+webroot into the signed store, so genesis transfers zero frontend files.
+The preserved Nginx config is rendered into a stable live-root version,
+with an asset-only retained fallback and short entrypoint caching. The
+existing trusted Nginx helper tests the config, performs a graceful worker
+reload and checks the actual frontend, API and read-only database boundaries.
+Missing or ambiguous config structure stops adoption. A systemd worker and
+persistent health timer recover pending adoption or release journals under
+the same locks. The timer is local and records sanitized status in
+`journalctl -u pf-release-health.service`. A failed periodic check leaves
+the selected version in place unless a pending transaction needs recovery.
+No production migration is part of either operation.
+
+For a future reviewed production build, the single command is:
+
+```sh
+bash ~/Downloads/PF-Contabo-Release-Setup.command release /absolute/path/to/dist FULL_REVIEWED_GIT_SHA
+```
+
+Use `prepare` in place of `release` to stop at the signed seal. The Mac checks
+the server's object inventory, sends only missing or corrupt objects and
+retries interrupted rsync transfers against the same content-addressed
+intake. The server verifies every completed object before preparing. The
+owner must type `ACTIVATE` after reviewing the reported release and seal.
+Recovery only restores an independently signed predecessor. A deliberate
+rollback uses `rollback RELEASE_MANIFEST_SHA SEAL_SHA` and passes a distinct
+signed authorization. Backups, current config, release manifests, original
+webroot and all transaction journals remain available.

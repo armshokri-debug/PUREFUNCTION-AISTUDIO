@@ -136,7 +136,11 @@ class Store:
             need(kind(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o022,
                  "STORE_OR_POLICY_PROTECTION")
         for path in (self.objects, self.releases, self.retained):
-            path.mkdir(mode=0o755, exist_ok=True)
+            try:
+                path.mkdir(mode=0o755)
+                path.chmod(0o755)
+            except FileExistsError:
+                pass
             info = path.lstat()
             need(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
                  and not info.st_mode & 0o022, "STORE_DIRECTORY_PROTECTION")
@@ -238,7 +242,14 @@ class Store:
                 continue
             source = self.objects / item["sha256"]
             need(matches(source, item), "MISSING_RETAINED_OBJECT")
-            target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+            missing = []
+            directory = target.parent
+            while not directory.exists():
+                missing.append(directory)
+                directory = directory.parent
+            for directory in reversed(missing):
+                directory.mkdir(mode=0o755)
+                directory.chmod(0o755)
             os.link(source, target)
             for directory in (target.parent, *target.parent.parents):
                 sync_dir(directory)
@@ -254,7 +265,7 @@ class Store:
                 need(json.loads(journal.read_bytes())["state"] not in life.PENDING,
                      "OTHER_RELEASE_RECOVERY_REQUIRED")
 
-    def prepare(self, packet, bootstrap=None, approval_signature=None):
+    def prepare(self, packet, bootstrap=None, approval_signature=None, *, bootstrap_evidence=None):
         self.no_pending()
         release, data, raw, sig = signed(packet, self.key)
         parent = data["parent"]
@@ -281,6 +292,7 @@ class Store:
             with tempfile.TemporaryDirectory(dir=self.releases) as tmpdir:
                 temporary = Path(tmpdir) / "release"
                 temporary.mkdir(mode=0o755)
+                temporary.chmod(0o755)
                 web = temporary / "web"
                 web.mkdir(mode=0o755)
                 for name, item in self.inventory(data).items():
@@ -293,6 +305,7 @@ class Store:
                     with target.open("rb") as stream:
                         os.fsync(stream.fileno())
                 for directory, _, _ in os.walk(web, topdown=False):
+                    Path(directory).chmod(0o755)
                     sync_dir(directory)
                 life.atomic(temporary / "manifest.json", raw)
                 life.atomic(temporary / "manifest.sig", sig)
@@ -300,7 +313,8 @@ class Store:
                 sync_dir(self.releases)
         self.verify_web(release)
         if parent is None:
-            evidence = self.evidence("bootstrap", release, None)
+            evidence = bootstrap_evidence or self.evidence("bootstrap", release, None)
+            need(life.digest_string(evidence), "BOOTSTRAP_EVIDENCE")
             life.atomic(path / "bootstrap.json", canonical(dict(release=release, evidence=evidence)))
             self.retain_assets(release)
             self.pointer(release)

@@ -57,6 +57,20 @@ jobs:
           python3 -I scripts/release/release-chain.test.py
           python3 -I scripts/release/nginx-frontend-rehearsal.py
           python3 -I scripts/release/contabo-chain-operator.test.py
+          python3 -I scripts/release/contabo-chain-install.test.py
+      - name: Build and verify the standalone Mac installer
+        run: |
+          dest="$RUNNER_TEMP/PF-Contabo-Release-Setup.command"
+          python3 -I scripts/release/package-contabo-chain.py "$dest"
+          python3 -I scripts/release/package-contabo-chain.py "$dest.second"
+          cmp "$dest" "$dest.second"
+          "$dest" --help
+      - name: Publish the Contabo release setup executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: PF-Contabo-Release-Setup
+          path: ${{ runner.temp }}/PF-Contabo-Release-Setup.command
+          if-no-files-found: error
       - name: Rehearse supervised worker crash in a disposable systemd unit
         run: sudo env PF_CHAIN_SYSTEMD=1 /usr/bin/python3 -I scripts/release/contabo-chain-operator.test.py
       - name: Assemble the host acceptance tools
