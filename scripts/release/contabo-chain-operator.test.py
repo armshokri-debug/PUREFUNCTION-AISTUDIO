@@ -71,7 +71,9 @@ if os.environ.get("PF_CHAIN_SYSTEMD") != "1":
     raise SystemExit(0)
 
 assert os.geteuid() == 0
-with tempfile.TemporaryDirectory(prefix="pf-chain-systemd-", dir="/opt") as tmp:
+# /run can be noexec and the runner can delegate /opt to its agent.
+# Use the same protected, executable filesystem as the Contabo store.
+with tempfile.TemporaryDirectory(prefix="pf-chain-systemd-", dir="/var/lib") as tmp:
     root = Path(tmp)
     install = root / "operator"
     install.mkdir()
