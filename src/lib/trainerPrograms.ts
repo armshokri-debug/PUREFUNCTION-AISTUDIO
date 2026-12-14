@@ -10,6 +10,8 @@ export type ProgramLibraryRow = { data: TrainerProgram; number: number; revision
 export type TrainingContext = {
   goals: { label: string; patterns: string[]; term?: 'short' | 'long' }[];
   limitations: { kind: 'movement' | 'exercise' | 'equipment'; value: string }[];
+  goalsText?: string;
+  limitationsText?: string;
 };
 export const emptyTrainingContext: TrainingContext = { goals: [], limitations: [] };
 export type ProgramFinding = { kind: 'rule' | 'suggestion'; message: string };
@@ -135,6 +137,12 @@ export function validateTrainingPlan(workouts: readonly Workout[], context: Trai
   }
   if (missingMetadata && context.limitations.some(limit => limit.kind !== 'exercise')) {
     findings.push({ kind: 'suggestion', message: 'Some exercises lack movement tags. Review those exercises against the recorded limitations.' });
+  }
+  if (context.goalsText?.trim()) {
+    findings.push({ kind: 'suggestion', message: 'Review coverage of the written training goals manually.' });
+  }
+  if (context.limitationsText?.trim()) {
+    findings.push({ kind: 'suggestion', message: 'Review the written limitations against the selected exercises.' });
   }
   if (progression) findings.push(...checkProgression(workouts, progression));
   return findings;

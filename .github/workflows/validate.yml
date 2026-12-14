@@ -36,6 +36,11 @@ jobs:
           VITE_SUPABASE_ANON_KEY: anon
         run: npm run build
       - run: git diff --exit-code -- package.json package-lock.json
+      - name: Check the packaged launcher on native macOS
+        if: runner.os == 'macOS'
+        run: |
+          python3 -I scripts/release/package-contabo-chain.py "$RUNNER_TEMP/pf.command"
+          /bin/bash "$RUNNER_TEMP/pf.command" --help
 
   release-chain-rehearsal:
     runs-on: ubuntu-24.04
@@ -57,6 +62,21 @@ jobs:
           python3 -I scripts/release/release-chain.test.py
           python3 -I scripts/release/nginx-frontend-rehearsal.py
           python3 -I scripts/release/contabo-chain-operator.test.py
+          python3 -I scripts/release/contabo-chain-install.test.py
+          python3 -I scripts/release/contabo-mac-release.test.py
+      - name: Build and verify the standalone Mac installer
+        run: |
+          dest="$RUNNER_TEMP/PF-Contabo-Release-Setup.command"
+          python3 -I scripts/release/package-contabo-chain.py "$dest"
+          python3 -I scripts/release/package-contabo-chain.py "$dest.second"
+          cmp "$dest" "$dest.second"
+          "$dest" --help
+      - name: Publish the Contabo release setup executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: PF-Contabo-Release-Setup
+          path: ${{ runner.temp }}/PF-Contabo-Release-Setup.command
+          if-no-files-found: error
       - name: Rehearse supervised worker crash in a disposable systemd unit
         run: sudo env PF_CHAIN_SYSTEMD=1 /usr/bin/python3 -I scripts/release/contabo-chain-operator.test.py
       - name: Assemble the host acceptance tools
@@ -101,6 +121,7 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/pf-phase1-db" --no-save --ignore-scripts @electric-sql/pglite@0.6.2
           PF_TEST_PGLITE_MODULE="$RUNNER_TEMP/pf-phase1-db/node_modules/@electric-sql/pglite" node supabase/qa/tests/phase1-coach-acceptance.cjs
+          PF_TEST_PGLITE_MODULE="$RUNNER_TEMP/pf-phase1-db/node_modules/@electric-sql/pglite" node supabase/qa/tests/coach-feedback-acceptance.cjs
       - run: node e2e/monitor-receiver.mjs
       - run: npx vite build --outDir dist-base-cloud --base=/PUREFUNCTION-AISTUDIO/
         env:

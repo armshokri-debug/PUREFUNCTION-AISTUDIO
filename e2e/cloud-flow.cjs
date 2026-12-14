@@ -304,28 +304,85 @@ const today = iso(new Date());
   await C.getByText('Private recovery note', { exact: true }).waitFor();
   ok(mock.db.coach_notes_secure.length === 1, 'coach note persists in secure table');
   ok(!mock.db.clients.find(c => c.id === ryanRow.id).data.coachNotes, 'private note is absent from client JSON');
-  mock.db.trainingContexts = {};
-  const goalsTab = C.getByRole('button', {name:'Goals & Limitations', exact:true});
+  const legacyGoals = [{ label: 'Balance', term: 'short', patterns: ['single-leg'] },
+    { label: 'Return to training\nwith confidence', term: 'long', patterns: [] }];
+  const legacyText = 'Balance\n\nReturn to training\nwith confidence';
+  mock.db.trainingContexts = { [ryanRow.id]: { version: 1, data: { goals: legacyGoals, limitations: [] } } };
+  const goalsTab = C.getByRole('button', { name: 'Goals & Limitations', exact: true });
+  const goalText = C.getByRole('textbox', { name: 'Goals', exact: true });
+  const limitText = C.getByRole('textbox', { name: 'Limitations', exact: true });
   await goalsTab.click();
-  await C.getByRole('button', {name:'Add goal', exact:true}).click();
-  await C.getByRole('textbox', {name:'Training goal 1', exact:true}).fill('Return to training');
-  await C.getByRole('combobox', {name:'Time frame for goal 1'}).selectOption('long');
+  await goalText.waitFor();
+  ok(await goalText.inputValue() === legacyText, 'existing short- and long-term goals appear verbatim in one box');
+  const newGoals = legacyText + '\n\n' + 'Keep every detail. '.repeat(24) + '\nGet back to court.';
+  await goalText.fill(newGoals);
   mock.db.trainingContexts[ryanRow.id] = {
-    version:1, data:{goals:[], limitations:[{kind:'equipment',value:'No jump rope'}]},
+    version: 2, data: { goals: legacyGoals, limitations: [{ kind: 'equipment', value: 'No jump rope' }] },
   };
-  const saveContext = C.getByRole('button', {name:'Save goals & limitations',exact:true});
+  const saveContext = C.getByRole('button', { name: 'Save goals & limitations', exact: true });
   await saveContext.click();
-  await C.getByText('Another coach saved this profile.',{exact:false}).waitFor();
-  ok(await C.getByRole('textbox',{name:'Training goal 1',exact:true}).inputValue()==='Return to training', 'concurrent goal save retains typed draft');
-  await C.getByRole('button',{name:'Combine independent changes'}).click();
+  await C.getByText('Another coach saved this profile.', { exact: false }).waitFor();
+  ok(await goalText.inputValue() === newGoals, 'concurrent goal save retains the full multiline draft');
+  await C.getByRole('button', { name: 'Combine independent changes' }).click();
   await saveContext.click();
-  await C.getByText('Goals and limitations saved.',{exact:true}).waitFor();
-  await C.getByRole('button', {name:'Notes',exact:true}).click();
+  await C.getByText('Goals and limitations saved.', { exact: true }).waitFor();
+  let context = mock.db.trainingContexts[ryanRow.id].data;
+  ok(JSON.stringify(context.goals) === JSON.stringify(legacyGoals) && context.goalsText === newGoals &&
+    context.limitations[0].kind === 'equipment', 'merge preserves originals, training metadata, and the long new text');
+
+  const newLimits = 'No jump rope\n\nStart with pain-free ranges.\nWatch overhead loading.';
+  await limitText.fill(newLimits);
+  await C.getByText('Goals and limitations saved.', { exact: true }).waitFor();
+  context = mock.db.trainingContexts[ryanRow.id].data;
+  ok(context.limitationsText === newLimits && context.limitations[0].kind === 'equipment',
+    'limitations autosave preserves existing equipment rules');
+
+  await C.context().setOffline(true);
+  await C.evaluate(() => window.dispatchEvent(new Event('offline')));
+  const offlineGoals = newGoals + '\n\nOffline follow-up';
+  await goalText.fill(offlineGoals);
+  await C.getByText('Offline. Changes will save after reconnecting.', { exact: true }).waitFor();
+  await C.getByRole('button', { name: 'Notes', exact: true }).click();
+  ok(mock.db.trainingContexts[ryanRow.id].data.goalsText === newGoals, 'offline draft did not reach the server');
+  const secondJournal = await C.evaluate(() => {
+    const first = Object.keys(localStorage).find(key => key.startsWith('pf.training-context-draft.v1.'));
+    const payload = JSON.parse(localStorage.getItem(first));
+    const key = first.slice(0, -36) + crypto.randomUUID();
+    payload.savedAt -= 1000;
+    payload.draft.data.goalsText = 'Independent unsaved draft';
+    localStorage.setItem(key, JSON.stringify(payload));
+    return key;
+  });
+  await C.context().setOffline(false);
   await goalsTab.click();
-  await C.getByRole('textbox',{name:'Limitation 1',exact:true}).waitFor();
-  ok(await C.getByRole('combobox',{name:'Time frame for goal 1'}).inputValue()==='long' &&
-     await C.getByRole('textbox',{name:'Limitation 1',exact:true}).inputValue()==='No jump rope',
-     'both coaches’ independent edits persist on reopening an initially empty profile');
+  await C.getByRole('button', { name: 'Restore unsaved draft 1', exact: true }).waitFor();
+  await C.evaluate(() => {
+    const buttons = [...document.querySelectorAll('button')];
+    buttons.find(button => button.textContent === 'Restore unsaved draft 1').click();
+    buttons.find(button => button.textContent === 'Restore unsaved draft 2').click();
+  });
+  await C.getByText('Review the recovered draft, then save.', { exact: true }).waitFor();
+  ok(await goalText.inputValue() === offlineGoals, 'offline draft is recoverable after closing and reopening the editor');
+  ok(await C.evaluate(key => localStorage.getItem(key) !== null, secondJournal),
+    'rapid draft selection preserves the other recovery journal');
+  await C.evaluate(key => {
+    localStorage.removeItem(key);
+    window.dispatchEvent(new Event('online'));
+  }, secondJournal);
+  await C.waitForTimeout(1100);
+  ok(mock.db.trainingContexts[ryanRow.id].data.goalsText === newGoals,
+    'a recovered draft waits for explicit confirmation after reconnect');
+  await saveContext.click();
+  await C.getByText('Goals and limitations saved.', { exact: true }).waitFor();
+  ok(mock.db.trainingContexts[ryanRow.id].data.goalsText === offlineGoals,
+    'explicit recovery confirms the full offline draft');
+  await C.setViewportSize({ width: 375, height: 812 });
+  const goalBox = await goalText.boundingBox();
+  const limitBox = await limitText.boundingBox();
+  ok(goalBox && limitBox && goalBox.y < limitBox.y && goalBox.height > 100 && limitBox.height > 100 &&
+    await C.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    'coach phone shows large stacked fields without horizontal overflow');
+  await C.setViewportSize({ width: 1440, height: 900 });
 
   await C.getByRole('button', { name: 'Exercises', exact: true }).click();
 
@@ -632,8 +689,21 @@ const today = iso(new Date());
   // Messaging is exercised through the real UI and active table, never legacy messages.
   await C.getByRole('button', { name: 'Messages', exact: true }).first().click();
   await C.getByRole('button', { name: /Ryan Lee/ }).first().click();
+  await R.getByRole('button', { name: 'Goals & Limitations', exact: true }).click();
+  const athleteGoals = R.getByRole('textbox', { name: 'Goals', exact: true });
+  const athleteLimits = R.getByRole('textbox', { name: 'Limitations', exact: true });
+  await athleteGoals.waitFor();
+  ok(await athleteGoals.inputValue() === offlineGoals && await athleteLimits.inputValue() === newLimits &&
+    !(await athleteGoals.isEditable()) && !(await athleteLimits.isEditable()),
+    'client phone reads both saved multiline fields with existing read-only access');
+  const trainer = mock.db.profiles.find(p => p.id === ryanRow.coach_id);
+  trainer.display_name = 'Daniel Rivera';
   await R.getByRole('button', { name: 'Chat', exact: true }).click();
-  await R.getByPlaceholder('Message Coach…').fill('Ready for the next session');
+  await R.getByText('Daniel', { exact: true }).waitFor();
+  ok(await R.getByText('Daniel Rivera', { exact: true }).count() === 0 &&
+    await R.getByText('coach@example.com', { exact: true }).count() === 0,
+    'client chat renders only the verified trainer first name');
+  await R.getByPlaceholder('Message Daniel…').fill('Ready for the next session');
   await R.getByRole('button', { name: 'Send', exact: true }).click();
   await C.getByText('Ready for the next session', { exact: true }).last().waitFor();
   ok(mock.db.coach_messages.some(m => m.body === 'Ready for the next session' && !m.from_coach), 'client message persists in active coach_messages table');

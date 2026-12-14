@@ -1,3 +1,4 @@
+import { trainingContextText } from '../../lib/trainingContextText';
 import React, { useState } from 'react';
 import { Link2, Play, X } from 'lucide-react';
 import { ProgramTemplate } from '../../lib/programTemplates';
@@ -291,8 +292,8 @@ export const ProgramTemplateEditor: React.FC<{
           <label>Goal<textarea className={fieldCls} value={library.goal} maxLength={2000} onChange={e => patch({ goal: e.target.value })} /></label>
         </div>
         {details.context && <div className="rounded-xl bg-[#F7F8FA] p-3 text-sm"><strong>Client goals &amp; limitations</strong>
-          <p>{details.context.goals.map(g => g.label).join(' · ') || 'No recorded goals'}</p>
-          <p>{details.context.limitations.map(l => `${l.kind}: ${l.value}`).join(' · ') || 'No recorded limitations'}</p></div>}
+          <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{trainingContextText(details.context, 'goals') || 'No recorded goals'}</p>
+          <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{trainingContextText(details.context, 'limitations') || 'No recorded limitations'}</p></div>}
         {findings.length > 0 && <div className="rounded-xl bg-amber-50 p-3 text-sm" role="note">
           <ul className="space-y-1">{findings.map((finding,i) => <li key={i}>{finding.kind === 'rule' ? 'Rule match' : 'Suggestion'} · {finding.message}</li>)}</ul>
           <label className="flex min-h-[44px] items-center gap-2"><input type="checkbox" checked={reviewed === reviewKey} onChange={e => setReviewed(e.target.checked ? reviewKey : '')}/> I reviewed these findings</label>

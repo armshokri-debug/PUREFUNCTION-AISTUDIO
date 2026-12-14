@@ -65,6 +65,11 @@ export function useTrainingContext(clientId: string) {
   useEffect(() => {
     if (!clientId || (supabase && legacyCoachPrograms)) return;
     let active = true;
+    const unavailable = (denied = false) => setResult(previous => ({
+      ...(previous?.key === scope && !denied ? previous :
+        { key: scope, data: emptyTrainingContext, version: 0, available: true, canEdit: denied ? false : undefined }),
+      error: 'Goals and limitations could not be loaded.',
+    }));
     void (async () => {
       if (!supabase) {
         const data = JSON.parse(localStorage.getItem(key) ?? 'null') as TrainingContext | null;
@@ -79,12 +84,13 @@ export function useTrainingContext(clientId: string) {
           /could not find the function|does not exist|schema cache|unmocked/i.test(error.message ?? '')) {
           setResult({ key: scope, data: emptyTrainingContext, version: 0, available: false });
         } else {
-          setResult({ key: scope, data: emptyTrainingContext, version: 0, available: true, error: 'Goals and limitations could not be loaded.' });
+          unavailable(error.code === '42501');
         }
         return;
       }
-      setResult({ key: scope, data: data?.data ?? emptyTrainingContext, version: data?.version ?? 0, available: true, canEdit: data?.canEdit });
-    })().catch(() => { if (active) setResult({ key: scope, data: emptyTrainingContext, version: 0, available: true, error: 'Goals and limitations could not be loaded.' }); });
+      const next = { key: scope, data: data?.data ?? emptyTrainingContext, version: data?.version ?? 0, available: true, canEdit: data?.canEdit };
+      setResult(previous => previous?.key === scope && previous.version > next.version ? previous : next);
+    })().catch(() => { if (active) unavailable(); });
     return () => { active = false; };
   }, [clientId, key, scope, reload]);
   const current = result?.key === scope ? result : undefined;
@@ -100,9 +106,13 @@ export function useTrainingContext(clientId: string) {
       refresh();
       throw Error('Another coach saved changes. Review the latest version below before retrying.');
     }
-    if (reply.error?.code === '42501') throw Error('Your account can no longer edit this profile. Your draft is still here.');
+    if (reply.error?.code === '42501') {
+      refresh();
+      throw Error('Your account can no longer edit this profile. Your draft is still here.');
+    }
     if (reply.error || !Number.isInteger(reply.data)) throw Error('Could not save goals and limitations. Your draft is still here. Try again.');
-    setResult({ key: scope, data, version: reply.data, available: true, canEdit: current.canEdit });
+    const next = { key: scope, data, version: reply.data, available: true, canEdit: current.canEdit };
+    setResult(previous => previous?.key === scope && previous.version > next.version ? previous : next);
   };
   return { data: current?.data, version: current?.version, error: current?.error, available: !(supabase && legacyCoachPrograms) && current?.available !== false, canEdit: current?.canEdit, refresh, save };
 }

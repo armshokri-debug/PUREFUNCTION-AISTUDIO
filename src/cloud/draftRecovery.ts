@@ -208,7 +208,7 @@ export interface DraftSession {
 type DraftBody = Pick<PendingDrafts, 'clients' | 'workouts'>;
 const hasEntries = (body: DraftBody) => body.clients.length > 0 || body.workouts.length > 0;
 const distinct = <T>(entries: T[]) => [...new Map(entries.map(entry => [JSON.stringify(entry), entry])).values()];
-function browserLockRequest(): DraftLockRequest | null {
+export function browserLockRequest(): DraftLockRequest | null {
   try {
     if (typeof navigator === 'undefined' || !navigator.locks) return null;
     return (name, use, wait) => navigator.locks.request(name, { mode: 'exclusive', ifAvailable: !wait }, lock => use(Boolean(lock)));
@@ -218,7 +218,7 @@ function writerId(): string {
   try { return globalThis.crypto.randomUUID(); } catch { return ''; }
 }
 type ReleaseDraftLock = () => Promise<void>;
-function holdDraftLock(request: DraftLockRequest, key: string, wait = false): Promise<ReleaseDraftLock | null> {
+export function holdDraftLock(request: DraftLockRequest, key: string, wait = false): Promise<ReleaseDraftLock | null> {
   return new Promise(resolve => {
     let finish!: () => void;
     const finished = new Promise<void>(done => { finish = done; });
