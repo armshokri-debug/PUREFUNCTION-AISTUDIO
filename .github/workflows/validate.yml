@@ -96,6 +96,53 @@ jobs:
           path: ${{ runner.temp }}/pf-contabo-acceptance
           if-no-files-found: error
 
+  # Safari/WebKit is the engine behind every iPhone and iPad. The browser suites
+  # have always supported PF_BROWSER=webkit, but no workflow installed WebKit or
+  # set the flag, so Safari behaviour was never gated. This job runs the same
+  # suites against the same builds and changes no application code.
+  webkit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - run: npx playwright install --with-deps webkit
+      - name: Assert the WebKit engine actually launches
+        run: node -e 'require("playwright").webkit.launch().then(b=>b.version()).then(v=>{if(!v)throw Error("WebKit did not launch");console.log("WebKit",v)})'
+      - run: npm run build
+      - name: Demo workspace on WebKit (coach calendar and builder)
+        env:
+          PF_BROWSER: webkit
+        run: node e2e/weekly-workout-board.cjs dist
+      - name: Cloud coach/client flows on WebKit
+        env:
+          PF_BROWSER: webkit
+          VITE_SUPABASE_URL: https://mock.supabase.co
+          VITE_SUPABASE_ANON_KEY: anon
+        run: |
+          npx vite build --outDir dist-cloud --base=/
+          node e2e/cloud-flow.cjs dist-cloud
+      - name: Program templates and workout lifecycle on WebKit
+        env:
+          PF_BROWSER: webkit
+        run: node e2e/program-template-preview.cjs dist-cloud
+      - name: Telemetry delivery on WebKit
+        env:
+          PF_BROWSER: webkit
+          VITE_SUPABASE_URL: https://mock.supabase.co
+          VITE_SUPABASE_ANON_KEY: anon
+          VITE_ERROR_ENDPOINT: https://monitor.qa.invalid/events
+        run: |
+          npx vite build --outDir dist-monitor-webkit --base=/
+          node e2e/monitor-e2e.cjs dist-monitor-webkit
+
   validate:
     needs: [native-production-build, release-chain-rehearsal]
     runs-on: ubuntu-24.04
@@ -123,6 +170,14 @@ jobs:
           PF_TEST_PGLITE_MODULE="$RUNNER_TEMP/pf-phase1-db/node_modules/@electric-sql/pglite" node supabase/qa/tests/phase1-coach-acceptance.cjs
           PF_TEST_PGLITE_MODULE="$RUNNER_TEMP/pf-phase1-db/node_modules/@electric-sql/pglite" node supabase/qa/tests/coach-feedback-acceptance.cjs
       - run: node e2e/monitor-receiver.mjs
+      - name: Telemetry end-to-end against the real receiver
+        env:
+          VITE_SUPABASE_URL: https://mock.supabase.co
+          VITE_SUPABASE_ANON_KEY: anon
+          VITE_ERROR_ENDPOINT: https://monitor.qa.invalid/events
+        run: |
+          npx vite build --outDir dist-monitor --base=/
+          node e2e/monitor-e2e.cjs dist-monitor
       - run: npx vite build --outDir dist-base-cloud --base=/PUREFUNCTION-AISTUDIO/
         env:
           VITE_SUPABASE_URL: https://mock.supabase.co
