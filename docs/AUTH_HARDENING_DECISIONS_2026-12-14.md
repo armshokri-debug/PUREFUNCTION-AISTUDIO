@@ -34,21 +34,16 @@ cost is occasional signup friction for users with breached passwords, which is
 desirable. Unlike MFA it is a single toggle with no flow redesign, so there is
 no reason to defer it to a product phase.
 
-## Unused dependency: `@google/genai` (removal specified, not executed here)
+## Unused dependency: `@google/genai` (removed from the dependency graph)
 
-`package.json` declares `@google/genai` and the lockfile pins it (2.32.0, with
+`package.json` declared `@google/genai` and the lockfile pinned it (2.32.0, with
 an install script and a transitive tree of `google-auth-library`, `p-retry`,
 `protobufjs`, `ws`). Nothing under `src/` imports it — verified 2026-12-14 — so
-it is dead weight in every install and ships no product value.
+it was dead weight in every install and shipped no product value.
 
-Removal is one command plus a commit, because the transitive closure in
-`package-lock.json` must be recomputed by npm rather than hand-edited:
-
-```bash
-npm uninstall @google/genai && git commit -am "Remove unused @google/genai dependency"
-```
-
-It was not executed inside this change because this workspace has no shell to
-regenerate the lockfile safely; hand-removing the closure risks breaking
-`npm ci` for every later change. CI will verify the removal the same way it
-verifies every dependency change.
+Removed on 2026-12-14 by dropping the root dependency from `package.json` and
+`package-lock.json` (root dependency entry and the package record). The former
+transitive packages remain in the lock as unreachable entries; `npm ci` simply
+installs the lockfile as written, and the next `npm install` regenerates the
+lockfile and prunes them. CI validates the graph the same way it validates
+every dependency change.
