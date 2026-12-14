@@ -503,6 +503,7 @@ const today = iso(new Date());
   await C.getByRole('button', {name:'Complete set 2',exact:true}).first().click();
   const coachSet = C.getByRole('spinbutton', {name:'Set 2 reps',exact:true}).first();
   await coachSet.fill('9');
+  await C.getByLabel('Set 2 weight', { exact: true }).first().fill('40');
   await C.getByLabel('Set 2 duration', { exact: true }).first().fill('45s');
   await C.getByLabel('Set 2 duration', { exact: true }).first().blur();
   await C.getByRole('button', {name:'Mark workout complete',exact:true}).click();
@@ -639,6 +640,8 @@ const today = iso(new Date());
   const athleteAnalytics = R.getByRole('region', { name: 'Training analytics' });
   await athleteAnalytics.getByLabel('Exercise', { exact: true }).selectOption({ label: 'Goblet Squat' });
   await athleteAnalytics.getByRole('img', { name: 'Heaviest recorded set chart' }).waitFor();
+  await athleteAnalytics.getByLabel('Performance metric', { exact: true }).selectOption('seconds');
+  await athleteAnalytics.getByRole('img', { name: 'Longest recorded duration chart' }).waitFor();
   ok(await athleteAnalytics.getByText('Coach review', { exact: true }).count() === 0 &&
     await R.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'athlete analytics filters actual records and fits mobile without coach review');
   await athleteAnalytics.getByLabel('Date range').selectOption('custom');

@@ -59,13 +59,13 @@ export function AthleteAnalytics({ workouts, coach, history }: Props) {
     <h2 id={titleId} className="text-lg font-bold text-[#111827]">Training analytics</h2>
     <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
       <label className="min-w-0 text-sm font-semibold">Date range
-        <select className={fieldClass} value={rangeChoice} onChange={e => setRangeChoice(e.target.value)}>
+        <select className={fieldClass} aria-label="Date range" value={rangeChoice} onChange={e => setRangeChoice(e.target.value)}>
           <option value="7">Last 7 days</option><option value="28">Last 28 days</option>
           <option value="90">Last 90 days</option><option value="all">All history</option><option value="custom">Custom dates</option>
         </select>
       </label>
       <label className="min-w-0 text-sm font-semibold">Exercise
-        <select className={fieldClass} value={exerciseId ?? ''} onChange={e => { setExercise(e.target.value); setMetric('loadKg'); }}>
+        <select className={fieldClass} aria-label="Exercise" value={exerciseId ?? ''} onChange={e => { setExercise(e.target.value); setMetric('loadKg'); }}>
           <option value="">All exercises</option>
           {options.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
         </select>
@@ -121,7 +121,7 @@ export function AthleteAnalytics({ workouts, coach, history }: Props) {
       {exerciseId ? <div className="space-y-2 min-w-0">
         <h3 className="text-sm font-bold">Exercise performance</h3>
         {metric ? <>
-          <label className="block text-sm font-semibold sm:max-w-xs">Performance metric<select className={fieldClass} value={metric} onChange={e => setMetric(e.target.value as ExerciseMetric)}>
+          <label className="block text-sm font-semibold sm:max-w-xs">Performance metric<select className={fieldClass} aria-label="Performance metric" value={metric} onChange={e => setMetric(e.target.value as ExerciseMetric)}>
             {metrics.map(key => <option key={key} value={key}>{metricLabels[key][0]}</option>)}
           </select></label>
           <LineChart points={points} label={metricLabels[metric][0]} unit={metricLabels[metric][1]} />

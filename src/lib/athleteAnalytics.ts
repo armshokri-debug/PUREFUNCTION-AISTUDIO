@@ -7,7 +7,8 @@ export const positive = (value: number | null | undefined): value is number =>
 
 /** Legacy timed blocks used the reps field for elapsed seconds. */
 export function recordedReps(block: WorkoutBlock, set: SetLog): number | null {
-  return set.completed && parseReps(block.reps).kind !== 'time' && !hasSetDuration(set) &&
+  // Explicit duration and reps can coexist on a rep-based set.
+  return set.completed && parseReps(block.reps).kind !== 'time' &&
     positive(set.reps) && Number.isSafeInteger(set.reps) ? set.reps : null;
 }
 

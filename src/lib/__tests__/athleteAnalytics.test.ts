@@ -31,7 +31,7 @@ describe('athlete training analytics', () => {
 
   it('uses logged values only and keeps repetitions, weighted volume and timed results separate', () => {
     const rows = [workout('2026-03-02', [
-      block([set(4, 25), set(8, 0), set(6, null), set(null, 80), set(4, Infinity), set(4, 99, { completed: false }),
+      block([set(4, 25, { durationSec: 30 }), set(8, 0), set(6, null), set(null, 80), set(4, Infinity), set(4, 99, { completed: false }),
         set(2.5), set(0), set(-1), set(15, 30)]),
       block([set(60, 90), set(99, 44, { durationSec: 55 }), set(null, null, { durationLeftSec: 20 }),
         set(null, null, { durationRightSec: 25 })], { id: 'timed', reps: '30s' })
