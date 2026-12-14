@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { ClientProfile } from '../../types';
+import { AthleteAnalytics } from '../AthleteAnalytics';
+import { ClientProfile, Workout } from '../../types';
 import { effectiveStatus, formatDate, hasSetDuration, parseReps, todayISO } from '../../lib/workouts';
 import { formatWeight } from '../../lib/units';
 
@@ -13,14 +14,20 @@ const STATUS: Record<string, string> = {
 
 /** Past sessions with what the client actually logged. */
 export const WorkoutHistory: React.FC<{ client: ClientProfile }> = ({ client }) => {
+  return <AthleteAnalytics key={client.id} workouts={client.workouts ?? []} coach
+    history={(workouts, exercise) => <HistorySessions workouts={workouts} exercise={exercise} />} />;
+};
+
+function HistorySessions({ workouts, exercise }: { workouts: Workout[]; exercise?: string }) {
   const [limit,setLimit]=useState(10);
   const today = todayISO();
-  const past = (client.workouts ?? []).filter((w) => w.date <= today && w.blocks.length).sort((a, b) => b.date.localeCompare(a.date));
+  const past = [...workouts].sort((a, b) => b.date.localeCompare(a.date));
   if (!past.length) {
     return <div className="bg-white rounded-[28px] border border-gray-100 p-6 text-sm text-gray-500">No sessions yet.</div>;
   }
   return (
     <div className="space-y-2">
+      <h3 className="text-sm font-bold">Workout history</h3>
       {past.slice(0, limit).map((w) => {
         const st = effectiveStatus(w, today);
         return (
@@ -36,7 +43,7 @@ export const WorkoutHistory: React.FC<{ client: ClientProfile }> = ({ client }) 
               </div>
             </summary>
             <ul className="divide-y divide-gray-100 mt-2">
-              {w.blocks.map((b) => {
+              {w.blocks.filter(b => !exercise || b.exerciseId === exercise).map((b) => {
                 const done = b.loggedSets.filter((s) => s.completed || s.reps != null || hasSetDuration(s));
                 return (
                   <li key={b.id} className="py-2 flex items-center justify-between gap-3 text-sm">
@@ -44,7 +51,7 @@ export const WorkoutHistory: React.FC<{ client: ClientProfile }> = ({ client }) 
                     <span className="text-xs text-gray-500 tabular-nums text-right">
                       {done.length
                         ? done.map((s) => [
-                            s.kg ? formatWeight(s.kg) : 'BW',
+                            s.kg == null ? null : s.kg === 0 ? 'BW' : formatWeight(s.kg),
                             parseReps(b.reps).kind === 'time' && s.durationSec === undefined
                               ? (s.reps == null ? null : `${s.reps}s`) : (s.reps == null ? null : `${s.reps} reps`),
                             s.durationSec == null ? null : `${s.durationSec}s`,

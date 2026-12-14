@@ -121,3 +121,25 @@ application. The frontend is compatible with the current database, so the
 installed signed chain can prepare and seal its frontend-only increment.
 Owner approval for the database proposal and for production activation is
 tracked separately.
+
+## Phase 1 athlete analytics
+
+Coach Progression, athlete Progress and Workout History share a read-only
+analytics view over the client's already-loaded workout rows. A scheduled
+workout is one calendar row with exercises. Copied sessions in that row do
+not invent independent completion statuses. Explicit session completion and
+completed sets are counted separately. A same-day open workout is upcoming
+for adherence and dated status is reported independently from recorded sets.
+
+Volume sums completed weighted rep sets using the stored kg convention.
+The dashboard excludes timed values from rep-based metrics, separates
+left/right durations, and estimates 1RM only from observed 1–10 rep sets.
+The existing logging flow can store a prescription the athlete accepted
+when completing a set. Historical rows do not distinguish accepted defaults
+from individually entered values. Analytics uses whatever was persisted as
+a completed result and never fills in blank results. Current/previous
+comparisons use matching elapsed calendar days. No fatigue is inferred.
+
+Use the existing signed frontend prepare flow for the exact reviewed
+candidate. No SQL or changes to roles, persistence, or private data access
+are part of this phase.
