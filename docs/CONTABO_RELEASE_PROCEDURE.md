@@ -68,20 +68,21 @@ hotfix with one command and no configuration:
 bash PF-Contabo-P0-Hotfix.command
 ```
 
-It verifies the pinned commit `3e8639d` in a throwaway worktree, resolves the
-production connection values (owner file first, otherwise read back from the
-active release and checked with the recorded zero-row PostgREST probe plus the
-Auth settings/health probe — no OpenAPI root is required), builds twice and
-fails unless both builds are byte-identical, runs lint and the full unit suite,
-asserts the dist contract and the release stamp, confirms the pinned production
-predecessor `2f3134f`, generates the reviewed runner from the pinned sources,
-runs the signed prepare (encrypted-backup verification, isolated restore
-rehearsal, seal) and activate, then proves the served HTML, service worker,
-manifest and entry script match the artifact byte for byte.
-It records the release id/seal in `~/.pure-function-release/releases.log` and
-prints the exact rollback command for the release that is then live.
-`--prepare-only` stops at the seal; `--config-only` prints the resolved backend;
-`--self-test` runs the offline logic checks; `rollback` rolls back the live release.
+It verifies the pinned commit `3e8639d` in a throwaway worktree, confirms the
+signed production predecessor **through the installed host chain over SSH**
+(`contabo-chain-install.py inventory` prints the verified live commit, and the
+live pointer must name the same release; any mismatch, unreachable host or
+unreadable pointer fails closed before a build), resolves the production
+connection values (owner file first, otherwise read back from the active release
+and accepted only when exactly one base passes the recorded zero-row PostgREST
+probe plus the Auth settings/health probe — no OpenAPI root is required),
+builds twice and fails unless both builds are byte-identical, runs lint and the
+full unit suite, asserts the dist contract and the release stamp, generates the
+reviewed runner from the pinned sources, and runs the signed prepare (encrypted
+backup verification, isolated restore rehearsal, seal).
+`--prepare-only` is the delivered mode and stops at the seal.
+`--config-only` prints the verified backend; `--self-test` runs the offline
+logic checks; `rollback` rolls back the live release.
 
 ### Release A — P0 hotfix (frontend only, no SQL)
 

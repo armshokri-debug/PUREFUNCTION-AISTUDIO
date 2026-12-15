@@ -7,16 +7,18 @@
 # release chain. Application code is used exactly as reviewed at the pin.
 #
 # PIN      3e8639d11d3d9a3fcc99efa2c8dab0852fd5db34
-# PARENT   the release that is live when it runs (the chain reads the pointer)
+# PARENT   2f3134f425c4329e09fd2eeef19c1bdafc3ca7a4, verified through the host
 #
 #   bash PF-Contabo-P0-Hotfix.command                 build → prepare → ACTIVATE → verify
-#   bash PF-Contabo-P0-Hotfix.command --prepare-only  stop at the signed seal
-#   bash PF-Contabo-P0-Hotfix.command --config-only   show the resolved backend only
+#   bash PF-Contabo-P0-Hotfix.command --prepare-only  build → prepare → seal only (default delivery)
+#   bash PF-Contabo-P0-Hotfix.command --config-only   show the verified backend only
 #   bash PF-Contabo-P0-Hotfix.command --self-test     offline logic checks
 #   bash PF-Contabo-P0-Hotfix.command rollback        roll back the live release
 #
-# Nothing is activated without the chain's own typed ACTIVATE prompt, and no
-# database is written by this launcher.
+# The signed production predecessor is verified through the installed host chain
+# over SSH before anything is built; the backend endpoint must pass the recorded
+# zero-row and Auth probes. Any mismatch fails closed. Nothing is activated
+# without the chain's own typed ACTIVATE prompt, and no database is written here.
 set -euo pipefail
 
 PIN=3e8639d11d3d9a3fcc99efa2c8dab0852fd5db34
@@ -149,12 +151,12 @@ sys.exit(0 if isinstance(data, dict) and data else 1)' "$body" 2>/dev/null; then
   return 1
 }
 
-# <release stamp found in the served bundle> → which release is live.
-classify_live_stamp() {
+# <commit reported by the host for the live release> → 0 only for the pin,
+# this hotfix, or (defensively) the same release again.
+predecessor_ok() {
   case "$1" in
-    "$PREDECESSOR_SHORT"|"$PREDECESSOR") printf 'predecessor\n' ;;
-    "$STAMP"|"$PIN") printf 'this-release\n' ;;
-    *) printf 'unknown\n' ;;
+    "$PREDECESSOR"|"$PREDECESSOR_SHORT"|"$PIN"|"$STAMP") return 0 ;;
+    *) return 1 ;;
   esac
 }
 
@@ -198,14 +200,14 @@ self_test() {
   printf 'malformed line\n%s short seal\n' "$(hex e)" > "$WORKDIR/bad.log"
   check "a malformed receipt is ignored" "$(last_release "$WORKDIR/bad.log")" ""
 
-  check "the pinned production predecessor is recognised" \
-    "$(classify_live_stamp "$PREDECESSOR_SHORT")" "predecessor"
-  check "the full predecessor commit is recognised" \
-    "$(classify_live_stamp "$PREDECESSOR")" "predecessor"
-  check "this hotfix is recognised as already live" \
-    "$(classify_live_stamp "$STAMP")" "this-release"
-  check "an unlabelled build is not mistaken for the pin" \
-    "$(classify_live_stamp dev)" "unknown"
+  check "the pinned production predecessor is accepted" \
+    "$(predecessor_ok "$PREDECESSOR" && printf ok)" "ok"
+  check "the short predecessor form is accepted" \
+    "$(predecessor_ok "$PREDECESSOR_SHORT" && printf ok)" "ok"
+  check "this hotfix already live is accepted" \
+    "$(predecessor_ok "$PIN" && printf ok)" "ok"
+  if predecessor_ok "1caac7b"; then printf 'FAIL  an unexpected live release must be refused\n' >&2; failures=$((failures + 1)); else pass "unexpected live release refused"; fi
+  if predecessor_ok ""; then printf 'FAIL  an empty live commit must be refused\n' >&2; failures=$((failures + 1)); else pass "empty live commit refused"; fi
 
   check_true "a zero-row probe answers" zero_row_ok 200 '[]'
   if zero_row_ok 200 '[{"id":"row"}]'; then printf 'FAIL  a returned row must not count as zero rows\n' >&2; failures=$((failures + 1)); else pass "returned rows are rejected"; fi
@@ -359,26 +361,36 @@ for match in re.finditer(r'https://[A-Za-z0-9.-]+(?::[0-9]{2,5})?(?:/[A-Za-z0-9.
     base = match.group(0).rstrip('/')
     if base not in bases:
         bases.append(base)
+# The client is constructed as createClient(url, key), so the trusted endpoint
+# sits next to the anon key literal in the compiled module. Only that adjacency
+# is offered; without it the full candidate list is offered and the bash probe
+# still requires exactly one verified base.
+key = keys.pop()
+positions = [found.start() for found in re.finditer(re.escape(key), js)]
+near = [base for match in re.finditer(r'https://[A-Za-z0-9.-]+(?::[0-9]{2,5})?(?:/[A-Za-z0-9._~%-]{1,40})?', js)
+        if positions and min(abs(match.start() - position) for position in positions) <= 200
+        for base in [match.group(0).rstrip('/')]]
+ordered = list(dict.fromkeys(near)) if near else bases
 os.makedirs(out, exist_ok=True)
 with open(os.path.join(out, 'anon-key'), 'w') as handle:
-    handle.write(keys.pop())
+    handle.write(key)
 with open(os.path.join(out, 'candidates'), 'w') as handle:
-    handle.write('\n'.join(bases[:24]) + '\n')
+    handle.write('\n'.join(ordered[:24]) + '\n')
 PY
-  local base key verified=""
+  local base key verified="" count=0
   key=$(cat "$WORKDIR/anon-key")
   while read -r base; do
     [ -n "$base" ] || continue
     valid_endpoint "$base" || continue
     probe_zero_row "$base" "$key" || continue
     probe_auth "$base" "$key" || continue
-    if [ -n "$verified" ] && [ "$verified" != "$base" ]; then
-      note "More than one candidate answered; keeping the first verified base."
-      break
-    fi
+    count=$((count + 1))
     verified=$base
   done < "$WORKDIR/candidates"
-  [ -n "$verified" ] || return 1
+  # Exactly one trusted endpoint may answer; two is ambiguity and fails closed.
+  if [ "$count" -ne 1 ]; then
+    return 1
+  fi
   mkdir -p "$(dirname "$ENV_FILE")"
   printf 'VITE_SUPABASE_URL=%s\nVITE_SUPABASE_ANON_KEY=%s\n' "$verified" "$key" > "$ENV_FILE"
   chmod 600 "$ENV_FILE"
@@ -389,16 +401,22 @@ if [ -f "$ENV_FILE" ]; then
   . "$ENV_FILE"
 fi
 if [ -n "${VITE_SUPABASE_URL:-}" ] && [ -n "${VITE_SUPABASE_ANON_KEY:-}" ]; then
+  # A stored endpoint is re-verified every run: it must still be the trusted
+  # production API, and a mismatch fails closed rather than building against it.
   valid_endpoint "$VITE_SUPABASE_URL" || hold "The stored VITE_SUPABASE_URL is not an https base URL."
-  pass "Backend $VITE_SUPABASE_URL from $ENV_FILE"
+  probe_zero_row "$VITE_SUPABASE_URL" "$VITE_SUPABASE_ANON_KEY" \
+    || hold "The stored backend did not answer the zero-row probe; refusing to build against an unverified endpoint."
+  probe_auth "$VITE_SUPABASE_URL" "$VITE_SUPABASE_ANON_KEY" \
+    || hold "The stored backend did not answer the Auth probe; refusing to build against an unverified endpoint."
+  pass "Backend $VITE_SUPABASE_URL re-verified from $ENV_FILE"
 else
   if ! resolve_backend >/dev/null; then
-    hold "Could not verify a self-hosted Supabase endpoint in the live bundle. Create $ENV_FILE with VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY."
+    hold "Could not verify exactly one trusted Supabase endpoint in the live bundle. Create $ENV_FILE with VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY."
   fi
   # shellcheck disable=SC1090
   . "$ENV_FILE"
   valid_endpoint "$VITE_SUPABASE_URL" || hold "The discovered backend is not an https base URL."
-  pass "Backend $VITE_SUPABASE_URL verified against GoTrue and PostgREST"
+  pass "Backend $VITE_SUPABASE_URL verified with the zero-row and Auth probes"
 fi
 [ -n "${VITE_SUPABASE_ANON_KEY:-}" ] || hold "VITE_SUPABASE_ANON_KEY is empty."
 python3 - "$VITE_SUPABASE_ANON_KEY" <<'PY' || hold "VITE_SUPABASE_ANON_KEY is not an anon-role JWT."
@@ -423,46 +441,40 @@ if [ "${1:-}" = "--config-only" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 2b. Pinned production predecessor
-#    The release this hotfix replaces is fixed, not "whatever answers today".
-#    The launcher receipt is authoritative once one exists; before that the
-#    served build's release stamp confirms the pin. The chain independently
-#    binds the live pointer as the packet parent and refuses if it moved.
+# 2b. Signed production predecessor, verified through the installed host chain
+#    One read-only SSH call to the existing operator. release-chain.load()
+#    verifies the live release's signed manifest and monitor() re-verifies its
+#    bytes and the database contract, so the reported commit is the verified
+#    live release. The live pointer must name that same release. Any mismatch,
+#    unreachable host or unreadable pointer fails closed before any build.
 # ---------------------------------------------------------------------------
-section "Pinned production predecessor"
-RECEIPT=$(last_release "$LOG")
-LIVE_STAMP="unknown"
-if [ -n "$RECEIPT" ]; then
-  RECEIPT_COMMIT=${RECEIPT#* }
-  RECEIPT_COMMIT=${RECEIPT_COMMIT#* }
-  case "$RECEIPT_COMMIT" in
-    "$PREDECESSOR_SHORT"|"$PREDECESSOR"|"$STAMP"|"$PIN")
-      LIVE_STAMP=$(classify_live_stamp "$RECEIPT_COMMIT") ;;
-    *)
-      hold "The recorded live release is $RECEIPT_COMMIT, not the pinned predecessor $PREDECESSOR_SHORT. Refusing to replace an unexpected release." ;;
-  esac
-  pass "Receipt confirms the live release ($LIVE_STAMP)"
-else
-  note "No local receipt yet; confirming the pin from the served build."
-  if curl -q --fail --silent --show-error --compressed --max-time 30 -o "$WORKDIR/pin-index.html" "$ORIGIN/" \
-     && PIN_ENTRY=$(grep -o 'src="/assets/[A-Za-z0-9_.-]*\.js"' "$WORKDIR/pin-index.html" | head -n1 | sed 's|src="||;s|"||') \
-     && [ -n "$PIN_ENTRY" ] \
-     && curl -q --fail --silent --show-error --compressed --max-time 30 -o "$WORKDIR/pin-entry.js" "$ORIGIN$PIN_ENTRY"; then
-    if grep -q -- "$PREDECESSOR_SHORT" "$WORKDIR/pin-entry.js"; then
-      LIVE_STAMP="predecessor"
-    elif grep -q -- "$STAMP" "$WORKDIR/pin-entry.js"; then
-      LIVE_STAMP="this-release"
-    fi
-  else
-    note "The live build could not be read; the chain still binds the parent pointer."
-  fi
-  case "$LIVE_STAMP" in
-    predecessor) pass "Served build is the pinned predecessor $PREDECESSOR_SHORT" ;;
-    this-release) note "The pinned commit already appears to be the live build." ;;
-    *) note "The served build carries no release stamp this launcher can attribute; the chain binds and re-checks the live parent." ;;
-  esac
+section "Signed production predecessor (host chain)"
+HOST=armin@66.94.122.150
+STORE=/var/www/pf-release-chain
+INVENTORY="sudo /usr/bin/python3 -I -u /opt/purefunction/release-chain-v1/contabo-chain-install.py inventory"
+ssh_host() { # <remote command...>
+  ssh -i "$SSH_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 \
+      -o UserKnownHostsFile="$SSH_KNOWN" -o StrictHostKeyChecking=yes "$HOST" "$@" 2>"$WORKDIR/ssh.err"
+}
+if ! ssh_host "$INVENTORY" > "$WORKDIR/inventory.out"; then
+  hold "The host inventory could not be read ($(tr -d '\r' < "$WORKDIR/ssh.err" | tail -n1)). Nothing was changed; the installed chain operator is required."
 fi
-unset RECEIPT RECEIPT_COMMIT || true
+tr -d '\r' < "$WORKDIR/inventory.out" > "$WORKDIR/inventory.txt"
+LIVE_COMMIT=$(awk '$1=="RELEASE_HEALTH_PASS"{print $2}' "$WORKDIR/inventory.txt" | tail -n1)
+[ -n "$LIVE_COMMIT" ] || hold "The host did not report a verified live release. Nothing was changed."
+predecessor_ok "$LIVE_COMMIT" \
+  || hold "The live release is $LIVE_COMMIT, not the pinned predecessor $PREDECESSOR_SHORT. Refusing to replace an unexpected release."
+
+if ! ssh_host "readlink $STORE/live" > "$WORKDIR/live-link.out"; then
+  hold "The live release pointer could not be read on the host. Nothing was changed."
+fi
+LIVE_DIGEST=$(tr -d '\r' < "$WORKDIR/live-link.out" | sed 's|^releases/||; s|/web$||' | tail -n1)
+[ ${#LIVE_DIGEST} -eq 64 ] || hold "The live pointer does not name a signed release. Nothing was changed."
+case "$LIVE_DIGEST" in *[!0-9a-f]*) hold "The live pointer is not a release digest. Nothing was changed." ;; esac
+pass "Verified live release $LIVE_DIGEST (commit $LIVE_COMMIT)"
+# The packet the chain prepares binds this exact release as its parent, so the
+# recorded digest is what the signed predecessor identity is checked against.
+printf 'PREDECESSOR %s %s\n' "$LIVE_DIGEST" "$PREDECESSOR" > "$WORKDIR/predecessor.txt"
 
 # ---------------------------------------------------------------------------
 # 3. Build twice, run the suite, assert the artifact
@@ -563,9 +575,11 @@ if [ "${1:-}" = "--prepare-only" ]; then
   mkdir -p "$STATE"
   printf '%s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$RELEASE_ID" "$SEAL" "$PIN" >> "$LOG.prepared"
   chmod 600 "$LOG.prepared"
-  printf '\nPrepared and sealed, not activated. Recorded in %s.prepared\n' "$LOG"
-  printf 'Re-run without --prepare-only to activate; the chain reuses this seal\n'
-  printf 'while the backup and host policy are unchanged.\n'
+  cp "$WORKDIR/predecessor.txt" "$STATE/predecessor-$STAMP.txt" 2>/dev/null || true
+  printf '\nPREPARED %s\nSEAL     %s\nPARENT   %s\n' "$RELEASE_ID" "$SEAL" "$LIVE_DIGEST"
+  printf 'Prepared and sealed, not activated. Recorded in %s.prepared\n' "$LOG"
+  printf 'The signed predecessor above was verified through the host chain.\n'
+  printf 'Activation is a separate, explicit owner decision.\n'
   exit 0
 fi
 
