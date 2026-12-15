@@ -21,6 +21,11 @@ set -euo pipefail
 
 PIN=3e8639d11d3d9a3fcc99efa2c8dab0852fd5db34
 STAMP=${PIN:0:7}
+# The release this hotfix replaces. Recorded in every receipt and used to
+# confirm the live build; the chain independently binds the live pointer as the
+# packet parent and refuses if it moves.
+PREDECESSOR=2f3134f425c4329e09fd2eeef19c1bdafc3ca7a4
+PREDECESSOR_SHORT=${PREDECESSOR:0:7}
 ORIGIN=https://app.pure-function.com
 REPO_URL=https://github.com/armshokri-debug/PUREFUNCTION-AISTUDIO.git
 STATE="$HOME/.pure-function-release"
@@ -90,6 +95,8 @@ valid_endpoint() {
   python3 - "$1" <<'PY'
 import sys, urllib.parse
 url = sys.argv[1]
+if not url.startswith('https://'):
+    sys.exit(1)
 try:
     parts = urllib.parse.urlsplit(url)
 except ValueError:
@@ -99,6 +106,56 @@ ok = (parts.scheme == 'https' and bool(parts.hostname) and not parts.username
       and (parts.path in ('', '/') or parts.path.rstrip('/').count('/') <= 1))
 sys.exit(0 if ok else 1)
 PY
+}
+
+# <status> <body> → 0 when a PostgREST zero-row probe answered as recorded.
+# This is the probe the release evidence already uses: an empty selection with
+# the publishable key must return 200 and an empty JSON array. No OpenAPI root
+# is involved, so a deployment that disables it is still recognised.
+zero_row_ok() {
+  [ "$1" = "200" ] || return 1
+  printf '%s' "$2" | python3 -c 'import json,sys
+data = json.load(sys.stdin)
+sys.exit(0 if isinstance(data, list) and not data else 1)' 2>/dev/null
+}
+
+# <base> <key> → 0 when the recorded zero-row probe answers on this base.
+# profiles is the core table; clients is the fallback for older schemas.
+probe_zero_row() {
+  local base=$1 key=$2 table status body
+  for table in profiles clients; do
+    body="$WORKDIR/probe-$table.json"
+    status=$(curl -q --silent --show-error --max-time 20 -o "$body" -w '%{http_code}' \
+      -H "apikey: $key" -H "Authorization: Bearer $key" -H 'Accept: application/json' \
+      "$base/rest/v1/$table?select=id&limit=0") || continue
+    zero_row_ok "$status" "$(cat "$body")" && return 0
+  done
+  return 1
+}
+
+# <base> <key> → 0 when the Auth service answers with the publishable key.
+probe_auth() {
+  local base=$1 key=$2 api status body
+  for api in settings health; do
+    body="$WORKDIR/auth-$api.json"
+    status=$(curl -q --silent --show-error --max-time 20 -o "$body" -w '%{http_code}' \
+      -H "apikey: $key" -H 'Accept: application/json' "$base/auth/v1/$api") || continue
+    if [ "$status" = "200" ] && python3 -c 'import json,sys
+data = json.load(open(sys.argv[1]))
+sys.exit(0 if isinstance(data, dict) and data else 1)' "$body" 2>/dev/null; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# <release stamp found in the served bundle> → which release is live.
+classify_live_stamp() {
+  case "$1" in
+    "$PREDECESSOR_SHORT"|"$PREDECESSOR") printf 'predecessor\n' ;;
+    "$STAMP"|"$PIN") printf 'this-release\n' ;;
+    *) printf 'unknown\n' ;;
+  esac
 }
 
 # <bundle text> → candidate bases found in the compiled application.
@@ -129,7 +186,7 @@ self_test() {
   }
 
   local fixture="$WORKDIR/selftest.log"
-  printf '%s %s %s %s\n' '2026-12-15T10:00:00Z' "$(hex a)" "$(hex b)" '2f3134f' > "$fixture"
+  printf '%s %s %s %s\n' '2026-12-15T10:00:00Z' "$(hex a)" "$(hex b)" "$PREDECESSOR_SHORT" > "$fixture"
   printf '%s %s %s %s\n' '2026-12-16T10:00:00Z' "$(hex c)" "$(hex d)" "$STAMP" >> "$fixture"
 
   check "rollback targets the release that is live now" \
@@ -140,6 +197,20 @@ self_test() {
   check "an empty receipt has no rollback target" "$(last_release "$WORKDIR/missing.log")" ""
   printf 'malformed line\n%s short seal\n' "$(hex e)" > "$WORKDIR/bad.log"
   check "a malformed receipt is ignored" "$(last_release "$WORKDIR/bad.log")" ""
+
+  check "the pinned production predecessor is recognised" \
+    "$(classify_live_stamp "$PREDECESSOR_SHORT")" "predecessor"
+  check "the full predecessor commit is recognised" \
+    "$(classify_live_stamp "$PREDECESSOR")" "predecessor"
+  check "this hotfix is recognised as already live" \
+    "$(classify_live_stamp "$STAMP")" "this-release"
+  check "an unlabelled build is not mistaken for the pin" \
+    "$(classify_live_stamp dev)" "unknown"
+
+  check_true "a zero-row probe answers" zero_row_ok 200 '[]'
+  if zero_row_ok 200 '[{"id":"row"}]'; then printf 'FAIL  a returned row must not count as zero rows\n' >&2; failures=$((failures + 1)); else pass "returned rows are rejected"; fi
+  if zero_row_ok 401 '[]'; then printf 'FAIL  an unauthorized probe must be rejected\n' >&2; failures=$((failures + 1)); else pass "unauthorized probe rejected"; fi
+  if zero_row_ok 200 'not-json'; then printf 'FAIL  a non-JSON probe must be rejected\n' >&2; failures=$((failures + 1)); else pass "non-JSON probe rejected"; fi
 
   printf 'PF_PREPARED %s %s\n' "$(hex e)" "$(hex f)" > "$WORKDIR/prepared.out"
   check "prepare-only parses the reported seal" \
@@ -170,7 +241,7 @@ self_test() {
     "https://api.pure-function.com https://app.pure-function.com/supabase "
 
   [ "$failures" -eq 0 ] || hold "$failures launcher self-test case(s) failed."
-  pass "Launcher self-test: receipt, prepare, rollback and refusal handling"
+  pass "Launcher self-test: receipt, pin, probes, prepare and rollback logic"
 }
 
 # ---------------------------------------------------------------------------
@@ -258,19 +329,19 @@ resolve_backend() {
       return 0
     fi
   fi
-  # Otherwise read the live bundle and verify the GoTrue/PostgREST pair.
-  python3 - "$ORIGIN" "$ENV_FILE" <<'PY' || return 1
-import base64, json, os, re, sys, urllib.error, urllib.request
-origin, target = sys.argv[1], sys.argv[2]
-def get(url, headers):
-    request = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(request, timeout=20) as response:
-        return response.status, response.read()
-html = get(origin + '/', {'Accept': 'text/html'})[1].decode('utf8', 'replace')
+  # Otherwise read the live bundle for the anon key and every candidate base,
+  # then verify the pair with the recorded probes (no OpenAPI root).
+  python3 - "$ORIGIN" "$WORKDIR" <<'PY' || return 1
+import base64, json, os, re, sys, urllib.request
+origin, out = sys.argv[1], sys.argv[2]
+def get(path):
+    with urllib.request.urlopen(origin + path, timeout=25) as response:
+        return response.read()
+html = get('/').decode('utf8', 'replace')
 entry = re.findall(r'<script[^>]*\bsrc="(/assets/[A-Za-z0-9_.-]+\.js)"', html)
 if len(entry) != 1:
     sys.exit(1)
-js = get(origin + entry[0], {'Accept': '*/*'})[1].decode('utf8', 'replace')
+js = get(entry[0]).decode('utf8', 'replace')
 keys = set()
 for match in re.finditer(r'eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}', js):
     token = match.group(0)
@@ -283,46 +354,35 @@ for match in re.finditer(r'eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-
         keys.add(token)
 if len(keys) != 1:
     sys.exit(1)
-key = keys.pop()
 bases = []
 for match in re.finditer(r'https://[A-Za-z0-9.-]+(?::[0-9]{2,5})?(?:/[A-Za-z0-9._~%-]{1,40})?', js):
     base = match.group(0).rstrip('/')
     if base not in bases:
         bases.append(base)
-verified = []
-for base in bases[:24]:
-    headers = {'apikey': key, 'Authorization': 'Bearer ' + key, 'Accept': 'application/json'}
-    try:
-        status, body = get(base + '/auth/v1/health', headers)
-    except Exception:
-        continue
-    if status != 200:
-        continue
-    try:
-        health = json.loads(body.decode('utf8', 'replace'))
-    except Exception:
-        continue
-    if not isinstance(health, dict) or not ('version' in health or 'name' in health):
-        continue
-    try:
-        rest_status, rest_body = get(base + '/rest/v1/', headers)
-    except Exception:
-        continue
-    if rest_status != 200 or b'openapi' not in rest_body.lower():
-        continue
-    verified.append(base)
-if len(verified) != 1:
-    sys.exit(1)
-base = verified.pop()
-os.makedirs(os.path.dirname(target), exist_ok=True)
-with open(target, 'w') as handle:
-    handle.write('VITE_SUPABASE_URL=%s\nVITE_SUPABASE_ANON_KEY=%s\n' % (base, key))
-print(base)
+os.makedirs(out, exist_ok=True)
+with open(os.path.join(out, 'anon-key'), 'w') as handle:
+    handle.write(keys.pop())
+with open(os.path.join(out, 'candidates'), 'w') as handle:
+    handle.write('\n'.join(bases[:24]) + '\n')
 PY
-  chmod 600 "$ENV_FILE" 2>/dev/null || true
-  # shellcheck disable=SC1090
-  . "$ENV_FILE"
-  printf 'live\n'
+  local base key verified=""
+  key=$(cat "$WORKDIR/anon-key")
+  while read -r base; do
+    [ -n "$base" ] || continue
+    valid_endpoint "$base" || continue
+    probe_zero_row "$base" "$key" || continue
+    probe_auth "$base" "$key" || continue
+    if [ -n "$verified" ] && [ "$verified" != "$base" ]; then
+      note "More than one candidate answered; keeping the first verified base."
+      break
+    fi
+    verified=$base
+  done < "$WORKDIR/candidates"
+  [ -n "$verified" ] || return 1
+  mkdir -p "$(dirname "$ENV_FILE")"
+  printf 'VITE_SUPABASE_URL=%s\nVITE_SUPABASE_ANON_KEY=%s\n' "$verified" "$key" > "$ENV_FILE"
+  chmod 600 "$ENV_FILE"
+  return 0
 }
 if [ -f "$ENV_FILE" ]; then
   # shellcheck disable=SC1090
@@ -361,6 +421,48 @@ if [ "${1:-}" = "--config-only" ]; then
     "$VITE_SUPABASE_URL" "$(printf '%s' "$VITE_SUPABASE_ANON_KEY" | shasum -a 256 | cut -c1-12)" "$ENV_FILE"
   exit 0
 fi
+
+# ---------------------------------------------------------------------------
+# 2b. Pinned production predecessor
+#    The release this hotfix replaces is fixed, not "whatever answers today".
+#    The launcher receipt is authoritative once one exists; before that the
+#    served build's release stamp confirms the pin. The chain independently
+#    binds the live pointer as the packet parent and refuses if it moved.
+# ---------------------------------------------------------------------------
+section "Pinned production predecessor"
+RECEIPT=$(last_release "$LOG")
+LIVE_STAMP="unknown"
+if [ -n "$RECEIPT" ]; then
+  RECEIPT_COMMIT=${RECEIPT#* }
+  RECEIPT_COMMIT=${RECEIPT_COMMIT#* }
+  case "$RECEIPT_COMMIT" in
+    "$PREDECESSOR_SHORT"|"$PREDECESSOR"|"$STAMP"|"$PIN")
+      LIVE_STAMP=$(classify_live_stamp "$RECEIPT_COMMIT") ;;
+    *)
+      hold "The recorded live release is $RECEIPT_COMMIT, not the pinned predecessor $PREDECESSOR_SHORT. Refusing to replace an unexpected release." ;;
+  esac
+  pass "Receipt confirms the live release ($LIVE_STAMP)"
+else
+  note "No local receipt yet; confirming the pin from the served build."
+  if curl -q --fail --silent --show-error --compressed --max-time 30 -o "$WORKDIR/pin-index.html" "$ORIGIN/" \
+     && PIN_ENTRY=$(grep -o 'src="/assets/[A-Za-z0-9_.-]*\.js"' "$WORKDIR/pin-index.html" | head -n1 | sed 's|src="||;s|"||') \
+     && [ -n "$PIN_ENTRY" ] \
+     && curl -q --fail --silent --show-error --compressed --max-time 30 -o "$WORKDIR/pin-entry.js" "$ORIGIN$PIN_ENTRY"; then
+    if grep -q -- "$PREDECESSOR_SHORT" "$WORKDIR/pin-entry.js"; then
+      LIVE_STAMP="predecessor"
+    elif grep -q -- "$STAMP" "$WORKDIR/pin-entry.js"; then
+      LIVE_STAMP="this-release"
+    fi
+  else
+    note "The live build could not be read; the chain still binds the parent pointer."
+  fi
+  case "$LIVE_STAMP" in
+    predecessor) pass "Served build is the pinned predecessor $PREDECESSOR_SHORT" ;;
+    this-release) note "The pinned commit already appears to be the live build." ;;
+    *) note "The served build carries no release stamp this launcher can attribute; the chain binds and re-checks the live parent." ;;
+  esac
+fi
+unset RECEIPT RECEIPT_COMMIT || true
 
 # ---------------------------------------------------------------------------
 # 3. Build twice, run the suite, assert the artifact
