@@ -59,19 +59,48 @@ This writes the standalone `./pf-release` (mode `0755`, pinned operator bundle,
 SSH identity `~/.ssh/purefunction_contabo_v2`, enrolled signing key). It is the
 only file the owner needs on the Mac for either release.
 
+### Preferred: the self-contained hotfix launcher
+
+[`PF-Contabo-P0-Hotfix.command`](../PF-Contabo-P0-Hotfix.command) does the whole
+hotfix with one command and no configuration:
+
+```bash
+bash PF-Contabo-P0-Hotfix.command
+```
+
+It verifies the pinned commit `3e8639d` in a throwaway worktree, resolves the
+production connection values (owner file first, otherwise read back from the
+active release and cross-checked — they are public by design), builds twice and
+fails unless both builds are byte-identical, runs lint and the full unit suite,
+asserts the dist contract and the release stamp, generates the reviewed runner
+from the pinned sources, runs the signed prepare (encrypted-backup verification,
+isolated restore rehearsal, seal) and activate, then proves the served HTML,
+service worker, manifest and entry script match the artifact byte for byte.
+It records the release id/seal in `~/.pure-function-release/releases.log` and
+prints the exact rollback command for the preceding release.
+`--prepare-only` stops at the seal; `rollback <id> <seal>` rolls back.
+
 ### Release A — P0 hotfix (frontend only, no SQL)
+
+Preferred: `bash PF-Contabo-P0-Hotfix.command` (above). Manual equivalent, if
+the launcher is unavailable:
 
 ```bash
 git checkout 3e8639d11d3d9a3fcc99efa2c8dab0852fd5db34 && npm ci --legacy-peer-deps \
-  && npm run lint && npm test && VITE_SUPABASE_URL=<contabo url> VITE_SUPABASE_ANON_KEY=<publishable key> \
+  && npm run lint && npm test && GITHUB_SHA=3e8639d11d3d9a3fcc99efa2c8dab0852fd5db34 \
+     VITE_SUPABASE_URL=<contabo url> VITE_SUPABASE_ANON_KEY=<publishable key> \
   npm run build && ./pf-release release dist 3e8639d11d3d9a3fcc99efa2c8dab0852fd5db34
 ```
 
 ### Release B — consolidated PR #106 (read model applied first)
 
+The signed predecessor of this release is whichever release is live when it
+runs — after Release A that is the hotfix manifest, which the chain reads from
+the live pointer itself; nothing is configured by hand.
+
 ```bash
 git checkout 7074caf && npm ci --legacy-peer-deps && npm run lint && npm test \
-  && VITE_SUPABASE_URL=<contabo url> VITE_SUPABASE_ANON_KEY=<publishable key> \
+  && GITHUB_SHA=7074caf VITE_SUPABASE_URL=<contabo url> VITE_SUPABASE_ANON_KEY=<publishable key> \
      VITE_ERROR_ENDPOINT=https://<monitor-host>/events npm run build \
   && psql -X -v ON_ERROR_STOP=1 -f supabase/proposals/roster_read_model.sql \
   && ./pf-release release dist 7074caf

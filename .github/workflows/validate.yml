@@ -41,6 +41,8 @@ jobs:
         run: |
           python3 -I scripts/release/package-contabo-chain.py "$RUNNER_TEMP/pf.command"
           /bin/bash "$RUNNER_TEMP/pf.command" --help
+          # The owner launcher must stay syntactically valid under macOS bash 3.2.
+          /bin/bash -n PF-Contabo-P0-Hotfix.command
 
   roster-benchmark:
     name: Scoped data architecture (PostgreSQL 17 and PostgREST, 25 streams)
