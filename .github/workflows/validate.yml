@@ -102,7 +102,9 @@ jobs:
   # suites against the same builds and changes no application code.
   webkit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Measured on the first run: system deps + WebKit download alone take ~18
+    # minutes before any suite starts; the four suites need the rest.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
