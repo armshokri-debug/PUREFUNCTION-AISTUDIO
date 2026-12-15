@@ -42,7 +42,7 @@ function EntryRoute() {
   if (status === 'recovery-link') return <RecoveryLinkScreen />;
   if (status === 'reset') return <NewPasswordScreen />;
   if (status === 'reset-complete') return <ResetCompleteScreen />;
-  return <CloudApp key={profile!.id} profile={profile!} />;
+  return <CloudApp key={[profile!.id, profile!.role, profile!.clientId].join(':')} profile={profile!} />;
 }
 
 /** Invite links (?ref=CODE) show the referral form; everyone else sees sign-in. */

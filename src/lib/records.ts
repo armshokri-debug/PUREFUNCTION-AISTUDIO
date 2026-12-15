@@ -1,5 +1,6 @@
 import { ClientProfile } from '../types';
 import { estimated1RM } from './workouts';
+import { positive, recordedReps } from './athleteAnalytics';
 
 export interface PersonalRecord {
   /** grouping key: library id when known, else the lower-cased name */
@@ -38,14 +39,15 @@ export function personalRecords(client: ClientProfile, beforeDate?: string): Per
     if (beforeDate && w.date >= beforeDate) continue;
     for (const b of w.blocks) {
       for (const s of b.loggedSets) {
-        if (!s.completed || !s.kg || !s.reps || s.kg <= 0 || s.reps <= 0) continue;
+        const reps = recordedReps(b, s);
+        if (reps === null || !positive(s.kg)) continue;
         consider({
           key: keyOf(b.exerciseId, b.name),
           exerciseId: b.exerciseId,
           name: b.name,
-          best1RM: Math.round(estimated1RM(s.kg, s.reps) * 10) / 10,
+          best1RM: Math.round(estimated1RM(s.kg, reps) * 10) / 10,
           kg: s.kg,
-          reps: s.reps,
+          reps,
           date: w.date,
           source: 'logged'
         });

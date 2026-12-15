@@ -175,7 +175,7 @@ export function CloudApp({ profile }: { profile: Profile }) {
       )}
       {reviewDraft && <div className="max-w-5xl mx-auto px-4 pt-3">
         <button type="button" className="min-h-[44px] text-sm underline" onClick={() => {
-          const scopedClients = new Set(store.clients.map(client => client.id));
+          const scopedClients = new Set((store.rosterSummaries ?? store.clients).map(client => client.id));
           const visible = {
             clients: reviewDraft.clients.filter(entry => scopedClients.has(entry.id)),
             workouts: reviewDraft.workouts.filter(entry => scopedClients.has(entry.clientId)),
@@ -244,7 +244,30 @@ function writeSaved(key: string, value: string): void {
 
 export function Workspace({ store, profile }: { store: ClientsStore; profile: Profile | null }) {
   const { signOut } = useSession();
-  const { clients, setClients, sync } = store;
+  const { clients: hydratedClients, rosterSummaries, loadClient, setClients, sync } = store;
+  const fullClients = useMemo(() => new Map(hydratedClients.map(client => [client.id, client])), [hydratedClients]);
+  const clients = useMemo(() => {
+    if (!rosterSummaries) return hydratedClients;
+    const roster = new Map(rosterSummaries.map(summary => {
+      const projected = createClientProfile({
+        name: summary.name, email: summary.email,
+        phaseNumber: summary.phaseNumber as ClientProfile['phaseNumber'],
+        phaseName: summary.phaseName as ClientProfile['phaseName']
+      });
+      const client: ClientProfile = {
+        ...projected, id: summary.id, currentWeek: summary.currentWeek, avatarId: summary.avatarId,
+        photoUrl: summary.photoUrl, archived: summary.archived, invitedAt: summary.invitedAt,
+        isTestClient: summary.isTestClient, adherenceCompleted: summary.adherenceCompleted,
+        adherenceTotal: summary.adherenceTotal
+      };
+      return [client.id, fullClients.get(client.id) ?? client] as const;
+    }));
+    // Local creates are visible immediately while autosave acknowledges them.
+    for (const client of hydratedClients) if (!roster.has(client.id)) roster.set(client.id, client);
+    return [...roster.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [fullClients, hydratedClients, rosterSummaries]);
+  const dashboardProjections = useMemo(() => rosterSummaries && new Map(rosterSummaries
+    .filter(row => !fullClients.has(row.id)).map(row => [row.id, row])), [rosterSummaries, fullClients]);
   const isClientUser = profile?.role === 'client';
   const [roleState, setRole] = useState<Role>(isClientUser ? 'client' : 'coach');
   const role: Role = profile ? profile.role : roleState;
@@ -312,9 +335,9 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
           void sb.from('clients').select('id').eq('id', change.clientId).maybeSingle().then(({ data, error }) => {
             if (!active || error) return;
             if (!data) liveStore.current.forgetClient(change.clientId);
-            void liveStore.current.refreshRoster();
+            void liveStore.current.refreshRoster(change.clientId);
           });
-        } else if (refreshTarget(change) === 'roster') void liveStore.current.refreshRoster();
+        } else if (refreshTarget(change) === 'roster') void liveStore.current.refreshRoster(change.clientId);
         else publishWorkspaceChange(liveUserId, change);
       }
     });
@@ -342,8 +365,19 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
     }
   };
 
-  const selectedClient: ClientProfile | undefined =
-    clients.find((c) => c.id === selectedClientId) || (isClientUser ? undefined : clients[0]);
+  const selectedIdentity = clients.find(client => client.id === selectedClientId) || (isClientUser ? undefined : clients[0]);
+  const selectedClient = selectedIdentity && fullClients.get(selectedIdentity.id);
+  const [failedClient, setFailedClient] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const detailId = (isClientUser || clientOpen || coachTab === 'programs') ? selectedIdentity?.id : undefined;
+  const detailReady = detailId !== undefined && fullClients.has(detailId);
+  useEffect(() => {
+    if (!loadClient || !detailId || detailReady) return;
+    let active = true;
+    setFailedClient(null);
+    void loadClient(detailId).then(ok => { if (active && !ok) setFailedClient(detailId); });
+    return () => { active = false; };
+  }, [detailId, detailReady, loadClient, loadAttempt]);
   const canPreviewClient = !profile && !!selectedClient;
   const unreadCount = useUnreadCount(role, role === 'client' ? selectedClient?.id ?? null : null);
 
@@ -467,15 +501,25 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
   const handleDeleteClient = (id: string, confirmName: string) =>
     deleteClientRecord(id, { confirmName });
 
-  const handleApplyTemplate = (template: ProgramTemplate, ids: string[], start: string) => {
-    setClients((prev) => applyProgramTemplate(prev, template, ids, start).clients);
+  const handleApplyTemplate = async (template: ProgramTemplate, ids: string[], start: string) => {
+    for (const id of ids) {
+      if (loadClient && !(await loadClient(id))) throw Error('Unable to load the selected client. Try again.');
+    }
+    let applied: { copied: number; skipped: number } = { copied: 0, skipped: 0 };
+    setClients((prev) => {
+      const result = applyProgramTemplate(prev, template, ids, start);
+      applied = result;
+      return result.clients;
+    });
+    return applied;
   };
 
-  const handleAddExerciseToClientWorkout = (
+  const handleAddExerciseToClientWorkout = async (
     clientId: string,
     date: string,
     exercise: Exercise
   ) => {
+    if (loadClient && !(await loadClient(clientId))) throw Error('Unable to load the selected client. Try again.');
     setClients((prev) =>
       prev.map((c) => {
         if (c.id !== clientId) return c;
@@ -501,10 +545,23 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
     if (!showingRoster) return clients;
     const weekEnd = addDays(weekStart, 6);
     return clients.map((client) => {
+      if (!fullClients.has(client.id)) return client;
       const { completed, scheduled } = adherence(client, weekStart, weekEnd);
       return { ...client, adherenceCompleted: completed, adherenceTotal: scheduled };
     });
-  }, [clients, showingRoster, weekStart]);
+  }, [clients, fullClients, showingRoster, weekStart]);
+
+  const loadingClient = detailId && !detailReady && (
+    <div className="py-8 text-sm text-gray-500" role="status">
+      {failedClient === detailId ? <>
+        Unable to load the selected client.{' '}
+        <button className="min-h-[44px] underline" onClick={() => setLoadAttempt(attempt => attempt + 1)}>Try again</button>
+      </> : 'Loading client history…'}
+      {coachTab === 'clients' && clientOpen && (
+        <button className="block min-h-[44px] underline" onClick={() => setClientOpen(false)}>Back to clients</button>
+      )}
+    </div>
+  );
 
   return (
     <div
@@ -778,7 +835,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 </div>
               </div>
             )}
-            {coachTab === 'clients' && clientOpen && selectedClient ? (
+            {coachTab === 'clients' && clientOpen && detailId && !selectedClient ? loadingClient : coachTab === 'clients' && clientOpen && selectedClient ? (
               <ClientDetail
                 key={selectedClient.id}
                 client={selectedClient}
@@ -788,7 +845,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 onUpdateClient={handleUpdateClient}
                 syncState={profile ? store.sync : undefined}
                 onFlush={profile ? store.flush : undefined}
-                onAssigned={() => void store.refreshRoster()}
+                onAssigned={() => void store.refreshRoster(selectedClient.id)}
                 onAddExercise={handleAddExerciseToClientWorkout}
               />
             ) : (
@@ -796,6 +853,9 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 <>
                   <ClientsView
                     clients={clientsWithStats}
+                    fullClients={fullClients}
+                    loadClient={loadClient}
+                    dashboardProjections={dashboardProjections ?? undefined}
                     selectedClientId={selectedClientId}
                     onHighlightClient={setSelectedClientId}
                     onSelectClient={handleSelectClient}
@@ -825,11 +885,12 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                     setJoinedIds(prev => { if (!prev) return prev; const next = new Set(prev); next.delete(id); return next; });
                     if (selectedClientIdState === id) { setSelectedClientId(''); setClientOpen(false); }
                   }
-                  if (newOwner === profile?.id) void store.refreshRoster();
+                  if (newOwner === profile?.id) void store.refreshRoster(id);
                 }} />
             )}
             {coachTab === 'coaches' && !canManageCoaches && <p role="status" className="text-sm text-gray-500">Checking coach access…</p>}
-            {coachTab === 'programs' && !selectedClient && (
+            {coachTab === 'programs' && !!selectedIdentity && !selectedClient && loadingClient}
+            {coachTab === 'programs' && !selectedIdentity && (
               <div className="space-y-4">
                 <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight">Programs</h1>
                 <TrainerProgramLibrary clients={[]} fallback={<ProgramTemplates clients={[]} onApply={handleApplyTemplate} onFlush={profile ? store.flush : undefined} />} />
@@ -845,7 +906,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 syncState={profile ? store.sync : undefined}
                 onFlush={profile ? store.flush : undefined}
                 onApplyTemplate={handleApplyTemplate}
-                onAssigned={() => void store.refreshRoster()}
+                onAssigned={() => void store.refreshRoster(selectedClient.id)}
               />
             )}
 

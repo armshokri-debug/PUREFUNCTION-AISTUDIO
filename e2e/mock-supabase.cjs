@@ -5,6 +5,8 @@
 //  - coach reads/writes everything; a client only their own client row and workouts
 //  - clients can't delete workouts or write exercises; strangers see nothing
 const crypto = require('crypto');
+require('tsx/cjs');
+const { projectCoachDashboard } = require('../src/lib/coachDashboard.ts');
 
 module.exports = function createMock({ coachEmail = 'coach@example.com', otherCoachEmail = 'othercoach@example.com' } = {}) {
   const db = { users: [], profiles: [], clients: [], workouts: [], exercises: [], files: {}, clientFiles: {}, emails: [], resetTokens: {}, verificationTokens: {}, inviteTokens: {}, coach_messages: [], coach_notes_secure: [], food_entries: [], food_items: [], posture_public_reports: [], program_templates: [], deletionJobs: {} };
@@ -339,39 +341,42 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
     // summary ships exactly the closed field set the client transport validates.
     const canSeeClient = (profile, id) => !!id && db.clients.some(c => c.id === id &&
       (c.coach_id === profile?.id || profile?.client_id === id));
-    const summaryDateWindow = (days) => {
-      const cutoff = new Date(); cutoff.setUTCDate(cutoff.getUTCDate() - days);
+    const summaryDateWindow = (today, days) => {
+      const cutoff = new Date(today + 'T00:00:00Z'); cutoff.setUTCDate(cutoff.getUTCDate() - days);
       return cutoff.toISOString().slice(0, 10);
     };
     if (path === '/rest/v1/rpc/pf_roster_summaries') {
+      if (db.legacyRoster) return json(route, 404, { code: 'PGRST202' });
       const profile = profileOf(uidFrom(req));
       if (!profile) return json(route, 200, []);
-      const today = new Date().toISOString().slice(0, 10);
-      const painWindow = summaryDateWindow(28);
+      const today = url.searchParams.get('p_today') ?? new Date().toISOString().slice(0, 10);
+      const painWindow = summaryDateWindow(today, 13);
+      const missedWindow = summaryDateWindow(today, 27);
       const rows = db.clients.filter(c => canSeeClient(profile, c.id)).map((c) => {
         const mine = db.workouts.filter(w => w.client_id === c.id);
         const dates = mine.map(w => w.date);
-        const painRow = mine.filter(w => w.date >= painWindow)
+        const painRow = mine.filter(w => w.date >= painWindow && w.date <= today)
           .flatMap(w => (w.data.blocks ?? []).map(b => ({ date: w.date, pain: b.pain === true })))
           .filter(b => b.pain).sort((a, b) => b.date.localeCompare(a.date))[0];
         const futurePlanned = mine.filter(w => w.date >= today && w.data.status === 'planned')
           .map(w => w.date).sort()[0];
-        const recentMissed = mine.filter(w => w.date >= painWindow && w.data.status === 'missed')
+        const recentMissed = mine.filter(w => w.date >= missedWindow && w.date <= today && w.data.status === 'missed')
           .map(w => w.date).sort().at(-1);
         const assessments = (c.data.assessments ?? []).map(a => a.date)
-          .filter(d => typeof d === 'string').sort().at(-1);
+          .filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d) && d <= today).sort().at(-1);
+        const dashboard = projectCoachDashboard({ ...c.data, workouts: mine.map(w => ({ ...w.data, date: w.date })) }, today);
         const int = (v, fallback) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
         return {
           id: c.id, email: c.email ?? '', updatedAt: c.updated_at,
           name: c.data.name ?? '', avatarId: c.data.avatarId ?? 'a',
           photoUrl: c.data.photoUrl || undefined,
-          archived: c.data.archived === true, invitedAt: c.data.invitedAt || undefined,
+          archived: c.data.archived === true, isTestClient: c.data.isTestClient === true, dashboard, invitedAt: c.data.invitedAt || undefined,
           phaseNumber: int(c.data.phaseNumber, 1),
           phaseName: c.data.phaseName ?? 'Reposition',
           currentWeek: int(c.data.currentWeek, 0),
-          adherenceCompleted: int(c.data.adherenceCompleted, 0),
-          adherenceTotal: int(c.data.adherenceTotal, 0),
-          nextAssessmentDays: int(c.data.nextAssessmentDays, 0),
+          adherenceCompleted: dashboard.completed,
+          adherenceTotal: dashboard.scheduled,
+          nextAssessmentDays: 0,
           lastAssessmentDate: assessments,
           lastSessionDate: dates.length ? dates.sort().at(-1) : undefined,
           nextDueDate: futurePlanned,
@@ -387,6 +392,9 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
         ? { p_client: url.searchParams.get('p_client'), p_before_date: url.searchParams.get('p_before_date'), p_limit: url.searchParams.get('p_limit') }
         : JSON.parse(req.postData() || '{}');
       if (!canSeeClient(profile, args.p_client)) return json(route, 200, []);
+      if (args.p_before_date && db.failHistoryCursorFor === args.p_client) {
+        return json(route, 503, { code: 'PGRST002', message: 'Simulated later page failure' });
+      }
       const limit = Math.max(1, Math.min(Number(args.p_limit) || 60, 200));
       const rows = db.workouts
         .filter(w => w.client_id === args.p_client && (!args.p_before_date || w.date < args.p_before_date))

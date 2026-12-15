@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   fetchClientWorkoutsPage,
   fetchRosterSummaries,
-  HISTORY_MAX_LIMIT
+  HISTORY_MAX_LIMIT,
+  readClientSnapshot
 } from '../rosterReadModel';
 
 type RpcResult = { data?: unknown; error?: { code?: string; message?: string }; status?: number };
@@ -20,7 +21,9 @@ function fakeClient(result: RpcResult | ((fn: string, args: Record<string, unkno
 
 const summary = {
   id: 'client-1', email: 'a@b.c', updatedAt: '2026-12-14T00:00:00Z', name: 'One', avatarId: 'a',
-  archived: false, phaseNumber: 1, phaseName: 'Reposition', currentWeek: 2,
+  archived: false, isTestClient: false,
+  dashboard: { completed: 5, scheduled: 6, elapsed: 5, missed: 0, hasProgram: true, painName: null, strengthName: null, strengthDrop: null },
+  phaseNumber: 1, phaseName: 'Reposition', currentWeek: 2,
   adherenceCompleted: 5, adherenceTotal: 6, nextAssessmentDays: 3,
   lastAssessmentDate: '2026-10-30', lastSessionDate: '2026-12-14', nextDueDate: '2026-12-16'
 };
@@ -96,5 +99,48 @@ describe('roster read model transport', () => {
 
   it('requires a client for the history page', async () => {
     await expect(fetchClientWorkoutsPage(fakeClient({ data: [] }), '', null, 60)).rejects.toThrow('Client is required.');
+  });
+});
+
+describe('authoritative scoped hydration', () => {
+  const page = Array.from({ length: 60 }, (_, i) => ({
+    ...historyRow, id: 'w-' + i, date: new Date(Date.UTC(2026, 11, 14 - i)).toISOString().slice(0, 10)
+  }));
+  const tail = { ...historyRow, id: 'older', date: '2026-10-01' };
+  const clientRow = { id: 'client-1', email: 'a@b.c', data: {}, updated_at: '2026-12-14T00:00:00Z' };
+  function transport(respond: (args: Record<string, unknown>) => RpcResult) {
+    return {
+      ...(fakeClient((_, args) => respond(args)) as object),
+      from: () => ({ select: () => ({ eq: () => Promise.resolve({ data: [clientRow] }) }) })
+    } as never;
+  }
+
+  it('returns exact versions and workout rows only after walking the scoped keyset', async () => {
+    const result = await readClientSnapshot(transport(args => ({ data: args.p_before_date ? [tail] : page })),
+      'client-1', () => false);
+    expect(result?.client).toEqual(clientRow);
+    expect(result?.workouts.map(({ id }) => id)).toEqual([...page.map(({ id }) => id), tail.id]);
+    expect(result?.workouts.at(-1)?.updated_at).toBe(tail.updatedAt);
+  });
+
+  it('refuses partial baselines from failed, repeated, out-of-scope, or unordered later pages', async () => {
+    for (const response of [
+      { error: { code: 'PGRST202' }, status: 404 },
+      { data: [page[0]] },
+      { data: [{ ...tail, client_id: 'other' }] },
+      { data: [tail, { ...tail, id: 'out-of-order', date: '2026-10-02' }] }
+    ]) {
+      await expect(readClientSnapshot(transport(args => args.p_before_date ? response : { data: page }),
+        'client-1', () => false)).rejects.toThrow();
+    }
+  });
+
+  it('drops an in-flight read after its auth or scope was invalidated', async () => {
+    let cancelled = false;
+    const result = await readClientSnapshot(transport(() => {
+      cancelled = true;
+      return { data: [tail] };
+    }), 'client-1', () => cancelled);
+    expect(result).toBeNull();
   });
 });

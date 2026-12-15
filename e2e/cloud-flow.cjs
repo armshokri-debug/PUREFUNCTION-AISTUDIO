@@ -9,7 +9,7 @@ const createMock = require('./mock-supabase.cjs');
 
 const root = process.argv[2];
 const shots = process.argv[3];
-const PORT = 4193;
+const PORT = Number(process.env.PF_CLOUD_TEST_PORT ?? 4193);
 const srv = http
   .createServer((q, r) => {
     let f = path.join(root, decodeURIComponent(q.url.split('?')[0]));
@@ -503,6 +503,7 @@ const today = iso(new Date());
   await C.getByRole('button', {name:'Complete set 2',exact:true}).first().click();
   const coachSet = C.getByRole('spinbutton', {name:'Set 2 reps',exact:true}).first();
   await coachSet.fill('9');
+  await C.getByLabel('Set 2 weight', { exact: true }).first().fill('40');
   await C.getByLabel('Set 2 duration', { exact: true }).first().fill('45s');
   await C.getByLabel('Set 2 duration', { exact: true }).first().blur();
   await C.getByRole('button', {name:'Mark workout complete',exact:true}).click();
@@ -636,6 +637,30 @@ const today = iso(new Date());
   await C.getByRole('button', { name: 'Complete Assessment' }).click();
   await C.waitForTimeout(1500);
   await R.getByRole('button', { name: 'Progress', exact: true }).click();
+  const athleteAnalytics = R.getByRole('region', { name: 'Training analytics' });
+  await athleteAnalytics.getByLabel('Exercise', { exact: true }).selectOption({ label: 'Goblet Squat' });
+  await athleteAnalytics.getByRole('img', { name: 'Heaviest recorded set chart' }).waitFor();
+  await athleteAnalytics.getByLabel('Performance metric', { exact: true }).selectOption('seconds');
+  await athleteAnalytics.getByRole('img', { name: 'Longest recorded duration chart' }).waitFor();
+  ok(await athleteAnalytics.getByText('Coach review', { exact: true }).count() === 0 &&
+    await R.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'athlete analytics filters actual records and fits mobile without coach review');
+  await athleteAnalytics.getByLabel('Date range').selectOption('custom');
+  await athleteAnalytics.getByLabel('From date').fill('2000-01-01');
+  await athleteAnalytics.getByLabel('To date').fill('2000-01-02');
+  await athleteAnalytics.getByText('No scheduled workouts match these filters.').waitFor();
+  ok(await athleteAnalytics.getByRole('img', { name: /chart/ }).count() === 0, 'empty date range does not fabricate a performance chart');
+  await C.getByRole('button', { name: 'Progression', exact: true }).click();
+  const coachAnalytics = C.getByRole('region', { name: 'Training analytics' });
+  await coachAnalytics.getByText('Coach review', { exact: true }).waitFor();
+  await coachAnalytics.getByText('Weekly comparison', { exact: true }).waitFor();
+  await coachAnalytics.getByText('Monthly comparison', { exact: true }).waitFor();
+  ok(await coachAnalytics.getByText('Weighted volume', { exact: true }).isVisible(), 'coach analytics shows recorded volume and calendar comparisons');
+  await C.getByRole('button', { name: 'Exercises', exact: true }).click();
+  await C.getByRole('button', { name: 'History', exact: true }).click();
+  const historyAnalytics = C.getByRole('region', { name: 'Training analytics' });
+  await historyAnalytics.getByLabel('Exercise', { exact: true }).selectOption({ label: 'Goblet Squat' });
+  await historyAnalytics.getByText('Workout history', { exact: true }).waitFor();
+  ok(await historyAnalytics.locator('details').count() > 0, 'workout history uses the same exercise filter and keeps matching sessions');
   await R.locator('section', { hasText: 'Before / after' }).waitFor({ timeout: 8000 }).catch(() => {});
   ok(await R.locator('section', { hasText: 'Before / after' }).isVisible(), 'client sees their assessment video');
   ok(mock.log.some((l) => l.startsWith('POST /storage/v1/object/sign/client-videos/' + ryanRow.id)), 'client got a signed link to their own video');
@@ -1307,6 +1332,54 @@ const today = iso(new Date());
   RR.errors.forEach(e=>C.errors.push(e));
   RE.errors.forEach(e=>C.errors.push(e));
   await RE.close();
+
+  /* ---------------- scoped hydration and failed-page recovery ---------------- */
+  const oldCasey = Array.from({ length: 61 }, (_, i) => {
+    const day = new Date();
+    day.setDate(day.getDate() - 80 - i);
+    const date = iso(day);
+    const id = 'scoped-history-' + i;
+    return { id, client_id: caseyRow.id, date, updated_at: new Date().toISOString(),
+      data: { id, date, title: 'Scoped historical workout', focus: 'Synthetic', status: 'completed', blocks: [] } };
+  });
+  mock.db.workouts.push(...oldCasey);
+  const scopeStart = mock.log.length;
+  const scopedPage = await newRecoveryPage();
+  await scopedPage.goto(`http://localhost:${PORT}/`);
+  const scopeRoster = scopedPage.getByRole('region', { name: 'Client list' });
+  await scopeRoster.getByText('Ryan Lee', { exact: true }).first().waitFor();
+  const scopeRequests = mock.log.slice(scopeStart);
+  ok(scopeRequests.some(entry => entry.startsWith('GET /rest/v1/rpc/pf_roster_summaries')) &&
+    !scopeRequests.some(entry => entry.startsWith('GET /rest/v1/workouts?')),
+    'scoped roster never transports the whole roster workout table');
+  mock.db.failHistoryCursorFor = caseyRow.id;
+  await scopeRoster.getByText('Casey Pri', { exact: true }).first().dblclick();
+  await scopedPage.getByRole('button', { name: 'Try again', exact: true }).waitFor();
+  ok(await scopedPage.getByRole('heading', { name: 'Workout Builder' }).count() === 0,
+    'a failed later history page never enables editing from a partial baseline');
+  mock.db.failHistoryCursorFor = null;
+  await scopedPage.getByRole('button', { name: 'Try again', exact: true }).click();
+  await scopedPage.getByRole('heading', { name: 'Workout Builder' }).waitFor();
+  const selectedHistoryRequests = mock.log.slice(scopeStart).filter(entry =>
+    entry.startsWith('GET /rest/v1/rpc/pf_client_workouts?') && entry.includes(caseyRow.id));
+  ok(selectedHistoryRequests.filter(entry => entry.includes('p_before_date=')).length >= 2 &&
+    oldCasey.every(row => mock.db.workouts.some(actual => actual.id === row.id)),
+    'scoped retry follows the keyset and preserves all 61 history records');
+  scopedPage.errors.forEach(error => C.errors.push(error));
+  await scopedPage.close();
+
+  mock.db.legacyRoster = true;
+  const fallbackStart = mock.log.length;
+  const fallbackPage = await newRecoveryPage();
+  await fallbackPage.goto(`http://localhost:${PORT}/`);
+  await fallbackPage.getByRole('region', { name: 'Client list' }).getByText('Ryan Lee', { exact: true }).first().waitFor();
+  const fallbackRequests = mock.log.slice(fallbackStart);
+  ok(fallbackRequests.some(entry => entry.startsWith('GET /rest/v1/rpc/pf_roster_summaries')) &&
+    fallbackRequests.some(entry => entry.startsWith('GET /rest/v1/workouts?')),
+    'older schema still loads through the bounded legacy path when the summary RPC is absent');
+  fallbackPage.errors.forEach(error => C.errors.push(error));
+  await fallbackPage.close();
+  mock.db.legacyRoster = false;
 
   // layout
   for (const [n, p] of [['client', R], ['stranger', S], ['reset', F]]) {

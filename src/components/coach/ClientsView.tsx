@@ -16,6 +16,7 @@ import { ClientDeleteModal, type DeleteClientOutcome } from './ClientDeleteModal
 import { ClientProfile, ClientSection } from '../../types';
 import { ClientAvatar } from '../VisualAssets';
 import { CoachDashboard } from './CoachDashboard';
+import type { RosterDashboardProjection } from '../../lib/coachDashboard';
 import { ClientOverview } from './ClientOverview';
 import {
   duplicateClientEmailMessage,
@@ -26,6 +27,9 @@ import { addDays, startOfWeek, todayISO } from '../../lib/workouts';
 
 interface ClientsViewProps {
   clients: ClientProfile[];
+  fullClients: ReadonlyMap<string, ClientProfile>;
+  loadClient?: (id: string) => Promise<boolean>;
+  dashboardProjections?: ReadonlyMap<string, RosterDashboardProjection>;
   selectedClientId: string;
   onHighlightClient?: (clientId: string) => void;
   onSelectClient: (clientId: string, targetTab?: ClientSection) => void;
@@ -79,6 +83,9 @@ export function getClientStatus(
 
 export const ClientsView: React.FC<ClientsViewProps> = ({
   clients,
+  fullClients,
+  loadClient,
+  dashboardProjections,
   selectedClientId,
   onHighlightClient,
   onSelectClient,
@@ -109,7 +116,9 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   const [newPhase, setNewPhase] = useState<string>('1-Reposition');
   const [formError, setFormError] = useState<string | null>(null);
 
-  const modalClient = modalState ? clients.find((c) => c.id === modalState.clientId) : undefined;
+  const modalClient = modalState ? fullClients.get(modalState.clientId) : undefined;
+  const [failedLoad, setFailedLoad] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const deleteClientTarget = clients.find((c) => c.id === deleteTargetId);
 
   const activeClients = useMemo(() => clients.filter((c) => !c.archived), [clients]);
@@ -136,6 +145,24 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
     pool.find((c) => c.id === selectedClientId) ||
     filteredClients[0] ||
     pool[0];
+
+  const detailId = modalState?.clientId ?? activeSelection?.id;
+  const hasDetail = detailId !== undefined && fullClients.has(detailId);
+  useEffect(() => {
+    if (!detailId || hasDetail || !loadClient) return;
+    let active = true;
+    setFailedLoad(null);
+    void loadClient(detailId).then(ok => { if (active && !ok) setFailedLoad(detailId); });
+    return () => { active = false; };
+  }, [detailId, hasDetail, loadClient, loadAttempt]);
+  const detailStatus = <div className="p-6 text-sm text-gray-500" role="status">
+    {failedLoad === detailId ? <>
+      Unable to load the selected client.{' '}
+      <button className="min-h-[44px] underline" onClick={() => setLoadAttempt(attempt => attempt + 1)}>Try again</button>
+    </> : 'Loading client history…'}
+    {modalState && <button className="block min-h-[44px] underline" onClick={() => setModalState(null)}>Back to clients</button>}
+    {!modalState && mobileDetailOpen && <button className="block min-h-[44px] underline md:hidden" onClick={() => setMobileDetailOpen(false)}>Back to clients</button>}
+  </div>;
 
   // Keep mobile view on list when there is no selected client to display.
   useEffect(() => {
@@ -195,10 +222,11 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   };
 
   const handleToggleArchive = (client: ClientProfile) => {
-    if (!onUpdateClient || client.isTestClient) return;
-    const nextArchived = !client.archived;
+    const fullClient = fullClients.get(client.id);
+    if (!onUpdateClient || !fullClient || fullClient.isTestClient) return;
+    const nextArchived = !fullClient.archived;
     onUpdateClient({
-      ...client,
+      ...fullClient,
       archived: nextArchived,
       archivedAt: nextArchived ? new Date().toISOString() : undefined
     });
@@ -444,7 +472,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
               </div>
             </section>
 
-            <CoachDashboard part="attention" clients={clients} joinedIds={joinedIds} cloudMode={cloudMode} onSelect={onSelectClient} onAccess={onUpdateClient ? id=>setModalState({clientId:id,mode:'invite'}) : undefined}/>
+            <CoachDashboard part="attention" clients={clients} projections={dashboardProjections} joinedIds={joinedIds} cloudMode={cloudMode} onSelect={onSelectClient} onAccess={onUpdateClient ? id=>setModalState({clientId:id,mode:'invite'}) : undefined}/>
             {secondaryActions}
             </div>
             {/* RIGHT PANEL — SELECTED CLIENT DETAILS */}
@@ -454,7 +482,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                 mobileDetailOpen ? 'flex' : 'hidden md:flex'
               }`}
             >
-              {!activeSelection || !selectedSnapshot ? (
+              {activeSelection && !fullClients.has(activeSelection.id) ? detailStatus : !activeSelection || !selectedSnapshot ? (
                 <div className="py-16 px-6 text-center">
                   <p className="text-sm text-gray-500 max-w-sm mx-auto leading-relaxed">
                     {listFilter === 'archived' && archivedClients.length === 0
@@ -612,7 +640,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                       onSelect={(section) => onSelectClient(activeSelection.id, section)}
                     />
                   </div>
-                  <ClientOverview key={activeSelection.id} client={activeSelection} onSelect={section=>onSelectClient(activeSelection.id,section)} />
+                  <ClientOverview key={activeSelection.id} client={fullClients.get(activeSelection.id) ?? activeSelection} onSelect={section=>onSelectClient(activeSelection.id,section)} />
                 </div>
               )}
             </section>
@@ -620,6 +648,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         </>
       )}
 
+      {modalState && !modalClient && detailStatus}
       {/* Separated Edit Client / Invite Client Modal */}
       {modalState && modalClient && onUpdateClient && (
         <ClientInviteModal

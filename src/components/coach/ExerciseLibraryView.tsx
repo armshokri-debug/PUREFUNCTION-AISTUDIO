@@ -37,7 +37,7 @@ interface ExerciseLibraryViewProps {
     clientId: string,
     date: string,
     exercise: Exercise
-  ) => void;
+  ) => void | Promise<void>;
 }
 
 const PAGE = 48;
@@ -108,11 +108,15 @@ export const ExerciseLibraryView: React.FC<ExerciseLibraryViewProps> = ({
     setShown(PAGE);
   };
 
-  const quickAdd = (exercise: Exercise) => {
+  const quickAdd = async (exercise: Exercise) => {
     if (!targetClientId) return;
-    onAddExerciseToClientWorkout(targetClientId, targetDate, exercise);
-    setAdded(`${exercise.name} → ${targetClient?.name.split(' ')[0] ?? ''}, ${formatDate(targetDate, { weekday: true })}`);
-    window.setTimeout(() => setAdded(null), 2200);
+    try {
+      await onAddExerciseToClientWorkout(targetClientId, targetDate, exercise);
+      setAdded(`${exercise.name} → ${targetClient?.name.split(' ')[0] ?? ''}, ${formatDate(targetDate, { weekday: true })}`);
+      window.setTimeout(() => setAdded(null), 2200);
+    } catch (error) {
+      setAdded(error instanceof Error ? error.message : 'Unable to add exercise. Try again.');
+    }
   };
   const scopes: [NonNullable<SearchFilters['scope']>, string][] = [
     ['all', 'All'],

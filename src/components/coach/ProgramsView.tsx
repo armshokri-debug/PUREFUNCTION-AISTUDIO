@@ -16,7 +16,7 @@ interface ProgramsViewProps {
   onUpdateClient: (c: ClientProfile) => void;
   syncState?: SyncState;
   onFlush?: () => Promise<boolean>;
-  onApplyTemplate: (template: ProgramTemplate, ids: string[], start: string) => void;
+  onApplyTemplate: (template: ProgramTemplate, ids: string[], start: string) => Promise<{ copied: number; skipped: number }>;
   onAssigned?: () => void;
 }
 const LegacyProgramsView: React.FC<ProgramsViewProps> = ({ clients, client, onSelectClientId, onUpdateClient, onApplyTemplate, syncState, onFlush }) => {

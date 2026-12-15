@@ -89,3 +89,10 @@ One reproducible, review-only package: `scripts/migration/render-contabo-collabo
 ## Production consolidation candidate
 
 Use [the consolidation audit](docs/PRODUCTION_CONSOLIDATION.md) for the frontend-only operator and its acceptance gates. Live Contabo preparation and journal reconciliation require the exact installed operator, approved inputs and the trusted host. Any live activation or rollback requires separate owner approval.
+
+## Athlete analytics
+The shared Progression/Progress/History panel is read-only. Keep completed
+results separate from prescriptions, dates separate from recorded session
+status, and timed results out of strength estimates. See the Phase 1 notes
+in docs/PRODUCTION_STABILIZATION.md. Validate through the existing cloud
+browser flow and athlete analytics unit tests.

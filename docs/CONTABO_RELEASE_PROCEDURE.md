@@ -21,9 +21,8 @@ live host.
   read-only RPCs. Nothing previously applied is replayed; the proposal's
   preflight refuses to run on a schema it does not recognize (55000) and
   refuses a second application, which makes rehearsal and audit unambiguous.
-- Rollback path: `DROP FUNCTION public.pf_roster_summaries();
-  DROP FUNCTION public.pf_client_workouts(text, date, int);` — read-only
-  functions, no data touched, safe at any time.
+- Reviewed SQL rollback is `supabase/proposals/roster_read_model_rollback.sql`.
+  Keep the previous signed frontend active before removing the read path.
 
 ## 1. Encrypted backup verification (before anything else)
 
@@ -57,37 +56,35 @@ live host.
 
 ## 3. Read-model migration (owner-approved SQL window)
 
-1. Render nothing; the proposal is single-file and idempotent-guarded.
-2. Apply inside one transaction with stop-on-error, mirroring the
-   collaboration release convention:
-   `BEGIN; SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='60s';
-   \i supabase/proposals/roster_read_model.sql` then verify the post-conditions
-   (the two functions exist, executable by `authenticated`, not by `anon`;
-   `NOTIFY pgrst, 'reload schema'` has run).
+1. Verify the SHA-256 of both reviewed SQL files against the release package.
+2. The proposal owns its transaction and verifies privileges before commit.
+   With the approved operator connection, use
+   `psql -X -v ON_ERROR_STOP=1 -f supabase/proposals/roster_read_model.sql`.
+   Verify the read RPCs through PostgREST after the schema cache reloads.
 3. Run `supabase/qa/tests/roster-read-model-acceptance.cjs` against the
    production-shaped disposable stack used in rehearsal: it asserts RLS parity
    per role (the RPC returns exactly what a direct SELECT returns), the closed
    summary field set, keyset pagination, cross-client invisibility and the
    measured payload ratio (< 10% of the complete-load documents at 100
    clients × 50 workouts).
-4. Record the measured bytes and latency from the acceptance output in the
-   release log; that number is the baseline the Phase 1 cutover must beat.
+4. Record bytes and the 25-stream PostgREST latency comparison from the
+   isolated CI gate. The benchmark uses synthetic rows on loopback.
 
 ## 4. Frontend activation
 
-Use the existing frontend lifecycle (`scripts/release/frontend-lifecycle.py`,
-staged then atomically activated by the operator chain). No new procedure: the
-candidate is staged to the inactive slot, smoke-checked, and activated only
-after the migration in step 3 is verified. The app does not yet call the read
-model (the store cutover is a later reviewed change), so activation is safe
-independently of step 3 and rollback of the frontend never involves SQL.
+Use the installed signed chain and the existing Mac signing key for the
+incremental frontend. The prepare command checks the reviewed parent, verifies
+the package hashes and transfers only missing content objects. Preparation
+returns a seal. Apply the reviewed SQL and verify scope before separately
+authorizing activation of that seal. The manifest uses `database=retain`.
 
 ## 5. Safe rollback
 
 - Frontend: the existing atomic slot swap plus the journaled rollback of the
   release chain (verified in `frontend-lifecycle.py --rehearse`).
-- Read model: drop the two functions (step 0) — the app is not consuming them
-  yet, so this is zero-impact and reversible.
+- Read model: after frontend rollback, run the reviewed rollback SQL if the
+  migration itself needs reversal. The new frontend also supports startup on
+  the legacy schema while the summary RPC is absent.
 - Telemetry: unset `VITE_ERROR_ENDPOINT` and rebuild; the app silently keeps
   events in memory and never retries the dead endpoint beyond its existing
   bounded budget.

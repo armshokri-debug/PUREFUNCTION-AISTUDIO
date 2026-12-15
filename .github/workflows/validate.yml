@@ -42,6 +42,48 @@ jobs:
           python3 -I scripts/release/package-contabo-chain.py "$RUNNER_TEMP/pf.command"
           /bin/bash "$RUNNER_TEMP/pf.command" --help
 
+  roster-benchmark:
+    name: Scoped data architecture (PostgreSQL 17 and PostgREST, 25 streams)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17.9
+        env:
+          POSTGRES_PASSWORD: disposable-roster-test
+          POSTGRES_DB: pf_roster_benchmark
+        ports:
+          - 55437:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pf_roster_benchmark"
+          --health-interval 5s --health-timeout 3s --health-retries 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - name: Supply the pinned local PostgREST executable and test driver
+        run: |
+          mkdir -p "$RUNNER_TEMP/pf-roster"
+          npm install --prefix "$RUNNER_TEMP/pf-roster" --no-save --ignore-scripts pg@8.16.3
+          archive="$RUNNER_TEMP/pf-roster/postgrest.tar.xz"
+          curl --fail --silent --show-error --location --retry 2 \
+            https://github.com/PostgREST/postgrest/releases/download/v14.5/postgrest-v14.5-linux-static-x86-64.tar.xz \
+            -o "$archive"
+          echo "ab5cc7e974d4940447991804588cfb8b3f7b2c57b691f0905df04d51ede69470  $archive" | sha256sum --check
+          tar -xf "$archive" -C "$RUNNER_TEMP/pf-roster" postgrest
+      - name: Run the scoped data contract and the real 25-stream comparison
+        env:
+          PF_ROSTER_BENCHMARK_DB: postgresql://postgres:disposable-roster-test@127.0.0.1:55437/pf_roster_benchmark
+        run: |
+          PF_TEST_PG_MODULE="$RUNNER_TEMP/pf-roster/node_modules/pg" \
+          PF_ROSTER_POSTGREST="$RUNNER_TEMP/pf-roster/postgrest" \
+          node supabase/qa/tests/roster-read-model-acceptance.cjs
+
   release-chain-rehearsal:
     runs-on: ubuntu-24.04
     timeout-minutes: 8

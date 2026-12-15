@@ -4,12 +4,7 @@
  * Two additive, SECURITY INVOKER RPCs back the Phase 1 scoped read path:
  * `pf_roster_summaries()` — one bounded summary row per RLS-visible client —
  * and `pf_client_workouts(...)` — one client's history, newest first, keyset by
- * date. This module is transport only: it validates shapes, reports
- * availability and clamps its own inputs. It does not yet replace the store's
- * proven complete-load path; wiring it in is the reviewed P1-3 cutover, which
- * must first prove the offline/autosave parity invariants (pending-change
- * accounting, realtime reconciliation and draft recovery all assume a fully
- * hydrated roster today).
+ * date. This module validates the read contracts before hydrating the store.
  *
  * Availability follows the established additive-proposal contract
  * (`trainerPrograms.ts`, `secureNotes.ts`): a database without the proposal
@@ -18,6 +13,9 @@
  * Any other failure propagates: reads fail closed, never silently.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { DashboardProjection } from '../lib/coachDashboard';
+import { todayISO } from '../lib/workouts';
+import type { ClientRow, WorkoutRow } from './rows';
 
 export interface RosterSummary {
   id: string;
@@ -28,6 +26,8 @@ export interface RosterSummary {
   avatarId: string;
   photoUrl?: string;
   archived: boolean;
+  isTestClient: boolean;
+  dashboard: DashboardProjection;
   invitedAt?: string;
   phaseNumber: number;
   phaseName: string;
@@ -63,7 +63,7 @@ const SUMMARY_FIELDS = new Set([
   'id', 'email', 'updatedAt', 'name', 'avatarId', 'photoUrl', 'archived', 'invitedAt',
   'phaseNumber', 'phaseName', 'currentWeek', 'adherenceCompleted', 'adherenceTotal',
   'nextAssessmentDays', 'lastAssessmentDate', 'lastSessionDate', 'nextDueDate',
-  'lastPainDate', 'lastMissedDate'
+  'lastPainDate', 'lastMissedDate', 'isTestClient', 'dashboard'
 ]);
 
 /** A bounded, closed-shape summary; anything unexpected fails the whole load. */
@@ -85,7 +85,7 @@ function summaryOf(value: unknown): RosterSummary {
     if (typeof out !== 'number' || !Number.isSafeInteger(out)) throw Error('Malformed roster summary. Please reload.');
     return out;
   };
-  if (typeof row.archived !== 'boolean') throw Error('Malformed roster summary. Please reload.');
+  if (typeof row.archived !== 'boolean' || typeof row.isTestClient !== 'boolean') throw Error('Malformed roster summary. Please reload.');
   return {
     id: text('id'),
     email: text('email'),
@@ -94,6 +94,8 @@ function summaryOf(value: unknown): RosterSummary {
     avatarId: text('avatarId'),
     photoUrl: optionalText('photoUrl'),
     archived: row.archived,
+    isTestClient: row.isTestClient,
+    dashboard: dashboardOf(row.dashboard),
     invitedAt: optionalText('invitedAt'),
     phaseNumber: int('phaseNumber'),
     phaseName: text('phaseName'),
@@ -107,6 +109,21 @@ function summaryOf(value: unknown): RosterSummary {
     lastPainDate: optionalText('lastPainDate'),
     lastMissedDate: optionalText('lastMissedDate')
   };
+}
+
+function dashboardOf(value: unknown): DashboardProjection {
+  const keys = ['completed', 'scheduled', 'elapsed', 'missed', 'hasProgram', 'painName', 'strengthName', 'strengthDrop'] as const;
+  if (!value || typeof value !== 'object') throw Error('Malformed dashboard projection. Please reload.');
+  const row = value as Record<string, unknown>;
+  if (Object.keys(row).length !== keys.length ||
+    keys.slice(0,4).some(key => !Number.isSafeInteger(row[key]) || Number(row[key]) < 0) ||
+    typeof row.hasProgram !== 'boolean' ||
+    (row.painName !== null && typeof row.painName !== 'string') ||
+    (row.strengthName !== null && typeof row.strengthName !== 'string') ||
+    (row.strengthDrop !== null && (!Number.isSafeInteger(row.strengthDrop) || Number(row.strengthDrop) < 10))) {
+    throw Error('Malformed dashboard projection. Please reload.');
+  }
+  return row as unknown as DashboardProjection;
 }
 
 function historyRowOf(value: unknown): HistoryRow {
@@ -127,15 +144,17 @@ function historyRowOf(value: unknown): HistoryRow {
  * the complete load); throws on any other failure or malformed payload.
  */
 export async function fetchRosterSummaries(
-  client: SupabaseClient
+  client: SupabaseClient, today = todayISO()
 ): Promise<RosterSummary[] | null> {
-  const { data, error, status } = await client.rpc('pf_roster_summaries', {}, { get: true });
+  const { data, error, status } = await client.rpc('pf_roster_summaries', { p_today: today }, { get: true });
   if (error) {
     if (isUnavailable(error, status)) return null;
     throw error;
   }
   if (!Array.isArray(data)) throw Error('Malformed roster summary. Please reload.');
-  return data.map(summaryOf);
+  const rows = data.map(summaryOf);
+  if (new Set(rows.map(row => row.id)).size !== rows.length) throw Error('Duplicate roster records. Please reload.');
+  return rows;
 }
 
 /**
@@ -153,7 +172,7 @@ export async function fetchClientWorkoutsPage(
   if (!clientId) throw Error('Client is required.');
   const bounded = Math.max(1, Math.min(Math.trunc(limit) || HISTORY_PAGE_LIMIT, HISTORY_MAX_LIMIT));
   const { data, error, status } = await client.rpc('pf_client_workouts', {
-    p_client: clientId, p_before_date: beforeDate, p_limit: bounded
+    p_client: clientId, p_limit: bounded, ...(beforeDate ? { p_before_date: beforeDate } : {})
   }, { get: true });
   if (error) {
     if (isUnavailable(error, status)) return null;
@@ -161,4 +180,43 @@ export async function fetchClientWorkoutsPage(
   }
   if (!Array.isArray(data)) throw Error('Malformed workout history. Please reload.');
   return data.map(historyRowOf);
+}
+
+/** Publish a write baseline only after the complete scoped history arrives. */
+export async function readClientSnapshot(client: SupabaseClient, id: string, cancelled: () => boolean) {
+  const profile = await client.from('clients').select('id, email, data, updated_at').eq('id', id);
+  if (profile.error) throw profile.error;
+  if (cancelled() || !profile.data?.length) return null;
+  if (profile.data.length !== 1 || profile.data[0].id !== id || !profile.data[0].updated_at ||
+      !profile.data[0].data || typeof profile.data[0].data !== 'object') {
+    throw Error('Malformed client record. Please reload.');
+  }
+
+  const workouts: WorkoutRow[] = [];
+  const seen = new Set<string>();
+  let before: string | null = null;
+  while (!cancelled()) {
+    const page = await fetchClientWorkoutsPage(client, id, before, HISTORY_PAGE_LIMIT);
+    if (page === null || page.length > HISTORY_PAGE_LIMIT) throw Error('Unable to load complete workout history.');
+    for (const row of page) {
+      if (row.client_id !== id || seen.has(row.id) || (before !== null && row.date >= before) ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(row.date) || !Array.isArray((row.data as WorkoutRow['data']).blocks)) {
+        throw Error('Workout history changed while loading. Try again.');
+      }
+      seen.add(row.id);
+      before = row.date;
+      workouts.push({ id: row.id, client_id: row.client_id, date: row.date, data: row.data as WorkoutRow['data'], updated_at: row.updatedAt });
+    }
+    if (page.length < HISTORY_PAGE_LIMIT) {
+      if (cancelled()) return null;
+      const latest = await client.from('clients').select('updated_at').eq('id', id);
+      if (latest.error) throw latest.error;
+      if (cancelled() || !latest.data?.length) return null;
+      if (latest.data.length !== 1 || latest.data[0].updated_at !== profile.data[0].updated_at) {
+        throw Error('The client changed while history was loading. Try again.');
+      }
+      return { client: profile.data[0] as ClientRow, workouts };
+    }
+  }
+  return null;
 }
