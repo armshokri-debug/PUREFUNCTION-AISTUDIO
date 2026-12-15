@@ -159,7 +159,23 @@ jobs:
       - run: npm ci --legacy-peer-deps
       - run: npx playwright install --with-deps webkit
       - name: Assert the WebKit engine actually launches
-        run: node -e 'require("playwright").webkit.launch().then(b=>b.version()).then(v=>{if(!v)throw Error("WebKit did not launch");console.log("WebKit",v)})'
+        run: |
+          node <<'NODE'
+          const { webkit } = require('playwright');
+          (async () => {
+            const browser = await webkit.launch();
+            try {
+              const version = browser.version();
+              if (!version) throw Error('WebKit did not launch');
+              console.log('WebKit', version);
+            } finally {
+              await browser.close();
+            }
+          })().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          NODE
       - run: npm run build
       - name: Demo workspace on WebKit (coach calendar and builder)
         env:
