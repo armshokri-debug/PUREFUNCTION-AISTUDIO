@@ -58,6 +58,14 @@ const today = iso(new Date());
     await verify(p, email);
   };
   const shot = (p, n) => shots && p.screenshot({ path: `${shots}/${n}.png` });
+  const waitForSavedWorkout = async (id, field, value) => {
+    const stop = Date.now() + 10_000;
+    while (Date.now() < stop) {
+      if (mock.db.workouts.find(row => row.id === id)?.data.blocks[0][field] === value) return true;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return false;
+  };
 
   /* ---------------- stranger can't sign up ---------------- */
   const S = await open({ width: 390, height: 844 });
@@ -249,24 +257,20 @@ const today = iso(new Date());
   ok(await setsField.inputValue() === '', 'Sets field can be cleared while typing (no forced zero)');
   await setsField.fill('12');
   await setsField.blur();
-  await C.waitForTimeout(1000);
-  ok(mock.db.workouts.find(x => x.id === w.id)?.data.blocks[0].sets === 12, 'replacing Sets persists 12 in cloud mock');
+  ok(await waitForSavedWorkout(w.id, 'sets', 12), 'replacing Sets persists 12 in cloud mock');
   await setsField.fill('4');
   await setsField.blur();
-  await C.waitForTimeout(1000);
-  ok(mock.db.workouts.find(x => x.id === w.id)?.data.blocks[0].sets === 4, 'replacing Sets persists 4 in cloud mock');
+  ok(await waitForSavedWorkout(w.id, 'sets', 4), 'replacing Sets persists 4 in cloud mock');
 
   const repsField = C.getByLabel('Reps', { exact: true }).first();
   await repsField.fill('');
   ok(await repsField.inputValue() === '', 'Reps field can be cleared while typing');
   await repsField.fill('AMRAP');
   await repsField.blur();
-  await C.waitForTimeout(1000);
-  ok(mock.db.workouts.find(x => x.id === w.id)?.data.blocks[0].reps === 'AMRAP', 'repetition text AMRAP persists');
+  ok(await waitForSavedWorkout(w.id, 'reps', 'AMRAP'), 'repetition text AMRAP persists');
   await repsField.fill('8-10');
   await repsField.blur();
-  await C.waitForTimeout(1000);
-  ok(mock.db.workouts.find(x => x.id === w.id)?.data.blocks[0].reps === '8-10', 'repetition range persists');
+  ok(await waitForSavedWorkout(w.id, 'reps', '8-10'), 'repetition range persists');
 
   // Offline edits must remain local until reconnection, then persist without reload.
   await C.context().setOffline(true);

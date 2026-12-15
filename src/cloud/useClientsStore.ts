@@ -552,7 +552,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
       } finally {
         flushing.current = false;
         inflightFlush.current = null;
-      evictedWhileSaving.current = { clients: new Set(), workouts: new Set() };
+        evictedWhileSaving.current = { clients: new Set(), workouts: new Set() };
       }
       if (!mounted.current) return false;
       again.current = false;
