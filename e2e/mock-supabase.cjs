@@ -333,6 +333,69 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       return json(route, 200, []);
     }
 
+    // Roster read model (supabase/proposals/roster_read_model.sql): same scope
+    // contract as the SQL — a coach sees their own roster, a client their own
+    // row, and a non-visible client is an empty result, never an error. The
+    // summary ships exactly the closed field set the client transport validates.
+    const canSeeClient = (profile, id) => !!id && db.clients.some(c => c.id === id &&
+      (c.coach_id === profile?.id || profile?.client_id === id));
+    const summaryDateWindow = (days) => {
+      const cutoff = new Date(); cutoff.setUTCDate(cutoff.getUTCDate() - days);
+      return cutoff.toISOString().slice(0, 10);
+    };
+    if (path === '/rest/v1/rpc/pf_roster_summaries') {
+      const profile = profileOf(uidFrom(req));
+      if (!profile) return json(route, 200, []);
+      const today = new Date().toISOString().slice(0, 10);
+      const painWindow = summaryDateWindow(28);
+      const rows = db.clients.filter(c => canSeeClient(profile, c.id)).map((c) => {
+        const mine = db.workouts.filter(w => w.client_id === c.id);
+        const dates = mine.map(w => w.date);
+        const painRow = mine.filter(w => w.date >= painWindow)
+          .flatMap(w => (w.data.blocks ?? []).map(b => ({ date: w.date, pain: b.pain === true })))
+          .filter(b => b.pain).sort((a, b) => b.date.localeCompare(a.date))[0];
+        const futurePlanned = mine.filter(w => w.date >= today && w.data.status === 'planned')
+          .map(w => w.date).sort()[0];
+        const recentMissed = mine.filter(w => w.date >= painWindow && w.data.status === 'missed')
+          .map(w => w.date).sort().at(-1);
+        const assessments = (c.data.assessments ?? []).map(a => a.date)
+          .filter(d => typeof d === 'string').sort().at(-1);
+        const int = (v, fallback) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
+        return {
+          id: c.id, email: c.email ?? '', updatedAt: c.updated_at,
+          name: c.data.name ?? '', avatarId: c.data.avatarId ?? 'a',
+          photoUrl: c.data.photoUrl || undefined,
+          archived: c.data.archived === true, invitedAt: c.data.invitedAt || undefined,
+          phaseNumber: int(c.data.phaseNumber, 1),
+          phaseName: c.data.phaseName ?? 'Reposition',
+          currentWeek: int(c.data.currentWeek, 0),
+          adherenceCompleted: int(c.data.adherenceCompleted, 0),
+          adherenceTotal: int(c.data.adherenceTotal, 0),
+          nextAssessmentDays: int(c.data.nextAssessmentDays, 0),
+          lastAssessmentDate: assessments,
+          lastSessionDate: dates.length ? dates.sort().at(-1) : undefined,
+          nextDueDate: futurePlanned,
+          lastPainDate: painRow?.date,
+          lastMissedDate: recentMissed
+        };
+      });
+      return json(route, 200, rows.sort((a, b) => a.id.localeCompare(b.id)));
+    }
+    if (path === '/rest/v1/rpc/pf_client_workouts') {
+      const profile = profileOf(uidFrom(req));
+      const args = req.method() === 'GET'
+        ? { p_client: url.searchParams.get('p_client'), p_before_date: url.searchParams.get('p_before_date'), p_limit: url.searchParams.get('p_limit') }
+        : JSON.parse(req.postData() || '{}');
+      if (!canSeeClient(profile, args.p_client)) return json(route, 200, []);
+      const limit = Math.max(1, Math.min(Number(args.p_limit) || 60, 200));
+      const rows = db.workouts
+        .filter(w => w.client_id === args.p_client && (!args.p_before_date || w.date < args.p_before_date))
+        .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id))
+        .slice(0, limit)
+        .map(w => ({ id: w.id, client_id: w.client_id, date: w.date, data: w.data, updatedAt: w.updated_at }));
+      return json(route, 200, rows);
+    }
+
     if (path === '/rest/v1/rpc/pf_my_trainer_first_name') {
       const profile = profileOf(uidFrom(req));
       const assigned = profile?.role === 'client' && db.clients.find(row => row.id === profile.client_id);
