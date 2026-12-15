@@ -324,7 +324,8 @@ export async function syncRecords(input: RecordSyncInput): Promise<RecordSyncRes
     .filter((x) => maps.pushedWorkouts.get(x.row.id) !== x.json && !heldWorkouts?.has(x.row.id));
   // Workouts of a client whose create failed this round cannot insert yet
   // (foreign key): they wait for the next round instead of being failed.
-  const dueWorkouts = changedWorkouts.filter((x) => !deferredClients.has(x.row.client_id));
+  const dueWorkouts = changedWorkouts.filter((x) => !deferredClients.has(x.row.client_id) &&
+    !(heldClients?.has(x.row.client_id) && !maps.pushedClients.has(x.row.client_id)));
   const processedWorkouts = new Set<string>();
 
   if (isCoach && dueWorkouts.length > 1) {

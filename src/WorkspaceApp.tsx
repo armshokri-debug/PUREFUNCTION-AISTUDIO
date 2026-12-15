@@ -94,6 +94,15 @@ export function CloudApp({ profile }: { profile: Profile }) {
   const { signOut } = useSession();
   const store = useCloudClientsStore(profile);
   const reviewDraft = store.reviewDraft;
+  const [recoveryStatus, setRecoveryStatus] = useState('');
+  const [recovering, setRecovering] = useState(false);
+  const downloadPending = () => {
+    const data = store.exportPendingDrafts();
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ saved: false, ...data }, null, 2)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url; link.download = 'pure-function-unsaved-changes.json';
+    link.click(); URL.revokeObjectURL(url);
+  };
   if (!store.loaded) return <LoadingScreen label="Loading your data…" />;
   if (store.loadError) return <div className="max-w-md mx-auto p-6 break-words" role="alert">
     <h1 className="text-xl font-bold mb-3">Data needs a fresh load</h1>
@@ -116,24 +125,37 @@ export function CloudApp({ profile }: { profile: Profile }) {
               These records could not be confirmed saved. Nothing was overwritten and other records keep saving.
             </p>
             <ul className="list-disc pl-5 space-y-1">
-              {store.heldRecords.map((record) => (
-                <li key={`${record.kind}-${record.id}`} className="flex items-start justify-between gap-3">
-                  <span>{record.message}</span>
-                  <button
-                    className="shrink-0 min-h-[32px] underline"
-                    onClick={() => store.retryHeldRecord(record.kind, record.id)}
-                  >
+              {store.heldRecords.map(record => {
+                const duplicate = record.kind === 'client' && record.intent === 'create' && record.code === '23505';
+                const shadow = duplicate ? store.clients.find(client => client.id === record.id) : undefined;
+                return <li key={`${record.kind}-${record.id}`} className="min-w-0">
+                  <p>{record.message}</p>
+                  {Boolean(shadow?.workouts?.length) && store.recoverDuplicateWorkouts ? (
+                    <button type="button" disabled={recovering} className="min-h-[44px] underline" onClick={async () => {
+                      if (!window.confirm('Recover planned workouts to the existing client with the same email? Existing workouts are protected.')) return;
+                      setRecovering(true);
+                      setRecoveryStatus('');
+                      try {
+                        await store.recoverDuplicateWorkouts!(record.id);
+                        setRecoveryStatus('Planned workouts recovered to the existing client.');
+                      } catch (error) {
+                        setRecoveryStatus(error instanceof Error ? error.message : 'Unable to confirm recovery.');
+                      } finally { setRecovering(false); }
+                    }}>Recover planned workouts to existing client</button>
+                  ) : <button type="button" className="min-h-[44px] underline" onClick={() => store.retryHeldRecord(record.kind, record.id)}>
                     Retry this save
-                  </button>
-                </li>
-              ))}
+                  </button>}
+                </li>;
+              })}
             </ul>
+            <button type="button" className="block min-h-[44px] underline" onClick={downloadPending}>Download unsaved changes</button>
             <button className="mt-2 min-h-[32px] underline" onClick={() => window.location.reload()}>
               Reload latest data
             </button>
           </div>
         </div>
       )}
+      {recoveryStatus && <p role="status" className="mx-auto max-w-5xl px-4 py-2 text-sm">{recoveryStatus}</p>}
       {store.draftStorageWarning && (
         <div role="alert" className="max-w-5xl mx-auto px-4 pt-3">
           <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
@@ -819,14 +841,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
             {coachTab === 'coaches' && canManageCoaches && (
               <CoachAccounts onBeforeTransfer={store.flush}
                 onOpenTemplates={() => setCoachTab('programs')}
-                onTransferred={(id, oldOwner, newOwner) => {
-                  if (oldOwner === profile?.id) {
-                    store.forgetClient(id);
-                    setJoinedIds(prev => { if (!prev) return prev; const next = new Set(prev); next.delete(id); return next; });
-                    if (selectedClientIdState === id) { setSelectedClientId(''); setClientOpen(false); }
-                  }
-                  if (newOwner === profile?.id) void store.refreshRoster();
-                }} />
+                onTransferred={() => { void store.refreshRoster(); }} />
             )}
             {coachTab === 'coaches' && !canManageCoaches && <p role="status" className="text-sm text-gray-500">Checking coach access…</p>}
             {coachTab === 'programs' && !selectedClient && (

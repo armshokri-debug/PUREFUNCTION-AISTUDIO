@@ -101,7 +101,7 @@ export function CoachAccounts({ onBeforeTransfer, onTransferred, onOpenTemplates
     if (!transfer?.destination || busy) return;
     const t = transfer;
     const dest = targets.find(c => c.coach_id === t.destination);
-    if (!dest || !window.confirm('Transfer ' + t.name + ' to ' + labelFor(dest) + '? Training history and files stay with the client. The previous coach loses access.')) return;
+    if (!dest || !window.confirm('Transfer ' + t.name + ' to ' + labelFor(dest) + '? Training history and files stay with the client. Access follows team assignments and organization permissions.')) return;
     void run(async () => {
       if (onBeforeTransfer && !(await onBeforeTransfer())) throw new Error('Save recent changes before transferring a client.');
       const { data, error } = await supabase!.rpc('pf_transfer_team_client', { p_client_id: t.id, p_expected_coach_id: t.owner, p_new_coach_id: t.destination });
