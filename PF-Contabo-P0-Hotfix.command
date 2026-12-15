@@ -1,39 +1,34 @@
 #!/bin/bash
-# PF-Contabo-P0-Hotfix.command
+# PF-Contabo-P0-Hotfix.command  ·  Pure Function  ·  P0 Head Coach sync hotfix
 #
-# Self-contained macOS launcher for the P0 Head Coach synchronization hotfix.
-# Pinned source: 3e8639d11d3d9a3fcc99efa2c8dab0852fd5db34. Its parent is the
-# active release 2f3134f, which the signed chain reads from the live pointer.
+# Standalone macOS launcher. Runs from Downloads with no repository checkout:
+# it fetches the pinned commit from GitHub into a private scratch directory,
+# verifies the commit and tree, builds twice, and drives the installed signed
+# release chain. Application code is used exactly as reviewed at the pin.
 #
-# Order of work:
-#   1. verify the pinned commit, the installed signing key and the SSH trust
-#   2. resolve the existing production connection configuration with no prompts
-#   3. build the candidate twice and prove both builds are byte-identical
-#   4. run the full regression suite and assert the dist contract
-#   5. generate the reviewed signed-chain runner from the pinned sources
-#   6. run the signed prepare (encrypted-backup verification, isolated restore
-#      rehearsal, seal) and then activate, after the chain's typed ACTIVATE
-#   7. verify the served bytes against the built artifact, byte for byte
-#   8. record the release id/seal and print the exact rollback command
+# PIN      3e8639d11d3d9a3fcc99efa2c8dab0852fd5db34
+# PARENT   the release that is live when it runs (the chain reads the pointer)
 #
-# It never writes to a database, never merges, and activates nothing until the
-# chain itself asks you to type ACTIVATE.
+#   bash PF-Contabo-P0-Hotfix.command                 build → prepare → ACTIVATE → verify
+#   bash PF-Contabo-P0-Hotfix.command --prepare-only  stop at the signed seal
+#   bash PF-Contabo-P0-Hotfix.command --config-only   show the resolved backend only
+#   bash PF-Contabo-P0-Hotfix.command --self-test     offline logic checks
+#   bash PF-Contabo-P0-Hotfix.command rollback        roll back the live release
 #
-# Usage:
-#   bash PF-Contabo-P0-Hotfix.command                 # build, prepare, activate, verify
-#   bash PF-Contabo-P0-Hotfix.command --prepare-only  # stop at the signed seal
-#   bash PF-Contabo-P0-Hotfix.command rollback <release-id> <seal>
+# Nothing is activated without the chain's own typed ACTIVATE prompt, and no
+# database is written by this launcher.
 set -euo pipefail
 
 PIN=3e8639d11d3d9a3fcc99efa2c8dab0852fd5db34
 STAMP=${PIN:0:7}
 ORIGIN=https://app.pure-function.com
+REPO_URL=https://github.com/armshokri-debug/PUREFUNCTION-AISTUDIO.git
 STATE="$HOME/.pure-function-release"
 LOG="$STATE/releases.log"
 KEY="$STATE/owner-ed25519.pem"
-SSH_DIR="$HOME/.ssh"
-SSH_KEY="$SSH_DIR/purefunction_contabo_v2"
-SSH_KNOWN="$SSH_DIR/known_hosts"
+SSH_KEY="$HOME/.ssh/purefunction_contabo_v2"
+SSH_KNOWN="$HOME/.ssh/known_hosts"
+ENV_FILE="$STATE/frontend.env"
 
 pass() { printf 'PASS  %s\n' "$*"; }
 note() { printf 'NOTE  %s\n' "$*"; }
@@ -42,10 +37,159 @@ section() { printf '\n== %s\n' "$*"; }
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
 fail_with() { tail -n 40 "$1" 2>/dev/null || true; hold "$2"; }
 
-# ---------------------------------------------------------------- 0. platform
+# ---------------------------------------------------------------------------
+# Pure helpers. They are exercised by --self-test, so the receipt, rollback and
+# interrupted-state logic is checked without a network, a key or a host.
+# ---------------------------------------------------------------------------
+
+# The chain rolls back FROM the release that is live now, so the pair is the
+# currently activated release's manifest digest and its seal digest.
+rollback_line() { # <runner> <release-id> <seal>
+  printf '%s rollback %s %s\n' "$1" "$2" "$3"
+}
+
+# <log file> → newest recorded "id seal commit" triple, empty when none.
+# Avoids awk interval expressions: macOS awk does not support them.
+last_release() {
+  [ -f "$1" ] || return 0
+  awk 'NF==4 && length($2)==64 && $2 !~ /[^a-f0-9]/ && length($3)==64 && $3 !~ /[^a-f0-9]/ {
+         id=$2; seal=$3; commit=$4 }
+       END { if (id != "") printf "%s %s %s\n", id, seal, commit }' "$1"
+}
+
+# <runner output> → release id and seal reported by PF_PREPARED.
+parse_prepared() {
+  awk '$1=="PF_PREPARED" && length($2)==64 && $2 !~ /[^a-f0-9]/ && length($3)==64 && $3 !~ /[^a-f0-9]/ {
+         id=$2; seal=$3 }
+       END { if (id != "") printf "%s %s\n", id, seal }' "$1"
+}
+
+# Maps the chain's own refusal codes to what the owner must do next.
+hold_guidance() {
+  case "$1" in
+    *COMMIT_ALREADY_ACTIVE*)
+      echo "This commit is already the live release; nothing to do." ;;
+    *EXISTING_JOURNAL_NO_REPLAY*)
+      echo "An activation journal already exists for this release. Do not retry: the host health timer recovers pending journals within about five minutes. Re-run this launcher afterwards." ;;
+    *OTHER_RELEASE_RECOVERY_REQUIRED*)
+      echo "Another release has a pending journal. Let the host recover it (health timer, or the monitor operation) before preparing this one." ;;
+    *PREDECESSOR_OR_BOOTSTRAP*|*ACTIVE_CHAIN_POINTER*)
+      echo "The live pointer changed while this packet was built. Re-run this launcher so the packet binds the current release." ;;
+    *BACKUP_FRESHNESS_CHECK_FAILED*|*BACKUP_EVIDENCE_CHANGED*)
+      echo "Backup evidence failed. Take a fresh encrypted backup and re-run; do not activate on an unverified backup." ;;
+    *SEALED_POLICY_CHANGED*|*POLICY_EVIDENCE*|*HOST_POLICY_CHECK_FAILED*)
+      echo "The host policy refused the release. Keep the live release and ask the operator to review the host installation." ;;
+    *SIGNED_POINTER_DRIFT*|*LIVE_POINTER_DRIFT*|*LIVE_RELEASE_DRIFT*)
+      echo "The live pointer moved during the transaction. Inspect the host journal before any further attempt." ;;
+    *) echo "The chain refused. Keep the live release; read the HOLD line above before retrying." ;;
+  esac
+}
+
+# <endpoint> → 0 when it is an acceptable API base.
+valid_endpoint() {
+  python3 - "$1" <<'PY'
+import sys, urllib.parse
+url = sys.argv[1]
+try:
+    parts = urllib.parse.urlsplit(url)
+except ValueError:
+    sys.exit(1)
+ok = (parts.scheme == 'https' and bool(parts.hostname) and not parts.username
+      and not parts.password and not parts.query and not parts.fragment
+      and (parts.path in ('', '/') or parts.path.rstrip('/').count('/') <= 1))
+sys.exit(0 if ok else 1)
+PY
+}
+
+# <bundle text> → candidate bases found in the compiled application.
+bundle_candidates() {
+  python3 - "$1" <<'PY'
+import re, sys
+text = sys.stdin.read() if len(sys.argv) < 2 or sys.argv[1] == '-' else open(sys.argv[1], 'r', errors='replace').read()
+found = []
+for match in re.finditer(r'https://[A-Za-z0-9.-]+(?::[0-9]{2,5})?(?:/[A-Za-z0-9._~%-]{1,40})?', text):
+    url = match.group(0).rstrip('/')
+    if url not in found:
+        found.append(url)
+for url in found[:24]:
+    print(url)
+PY
+}
+
+self_test() {
+  local failures=0
+  hex() { printf "$1%.0s" {1..64}; }
+  check() { if [ "$2" = "$3" ]; then printf 'PASS  %s\n' "$1"; else printf 'FAIL  %s\n      got: %s\n' "$1" "$2" >&2; failures=$((failures + 1)); fi; }
+  has() { case "$1" in *"$2"*) return 0;; *) return 1;; esac; }
+  check_true() { if "$@"; then printf 'PASS  %s\n' "$1"; else printf 'FAIL  %s\n' "$1" >&2; failures=$((failures + 1)); fi; }
+
+  local fixture="$WORKDIR/selftest.log"
+  printf '%s %s %s %s\n' '2026-12-15T10:00:00Z' "$(hex a)" "$(hex b)" '2f3134f' > "$fixture"
+  printf '%s %s %s %s\n' '2026-12-16T10:00:00Z' "$(hex c)" "$(hex d)" "$STAMP" >> "$fixture"
+
+  check "rollback targets the release that is live now" \
+    "$(rollback_line runner "$(hex c)" "$(hex d)")" \
+    "runner rollback $(hex c) $(hex d)"
+  check "receipt exposes the newest release only" \
+    "$(last_release "$fixture")" "$(hex c) $(hex d) $STAMP"
+  check "an empty receipt has no rollback target" "$(last_release "$WORKDIR/missing.log")" ""
+  printf 'malformed line\n%s short seal\n' "$(hex e)" > "$WORKDIR/bad.log"
+  check "a malformed receipt is ignored" "$(last_release "$WORKDIR/bad.log")" ""
+
+  printf 'PF_PREPARED %s %s\n' "$(hex e)" "$(hex f)" > "$WORKDIR/prepared.out"
+  check "prepare-only parses the reported seal" \
+    "$(parse_prepared "$WORKDIR/prepared.out")" "$(hex e) $(hex f)"
+  printf 'noise\n' > "$WORKDIR/prepared.bad"
+  check "an unreported preparation is refused" "$(parse_prepared "$WORKDIR/prepared.bad")" ""
+
+  check_true "interrupted activation is never retried blindly" \
+    has "$(hold_guidance 'HOLD: EXISTING_JOURNAL_NO_REPLAY')" "Do not retry"
+  check_true "another release's journal is reported" \
+    has "$(hold_guidance 'HOLD: OTHER_RELEASE_RECOVERY_REQUIRED')" "pending journal"
+  check_true "an already-active commit is a no-op" \
+    has "$(hold_guidance 'HOLD: COMMIT_ALREADY_ACTIVE')" "already the live release"
+  check_true "a moved pointer asks for a rebuild" \
+    has "$(hold_guidance 'HOLD: PREDECESSOR_OR_BOOTSTRAP')" "Re-run this launcher"
+  check_true "a refused backup blocks activation" \
+    has "$(hold_guidance 'HOLD: BACKUP_FRESHNESS_CHECK_FAILED')" "fresh encrypted backup"
+
+  check_true "self-hosted API base accepted" valid_endpoint "https://api.pure-function.com"
+  check_true "self-hosted path base accepted" valid_endpoint "https://app.pure-function.com/supabase"
+  if valid_endpoint "http://api.pure-function.com"; then printf 'FAIL  plain http must be refused\n' >&2; failures=$((failures + 1)); else pass "plain http refused"; fi
+  if valid_endpoint "https://user:pw@api.example.com"; then printf 'FAIL  credentialed URL must be refused\n' >&2; failures=$((failures + 1)); else pass "credentialed URL refused"; fi
+  if valid_endpoint "https://api.example.com/?x=1"; then printf 'FAIL  query string must be refused\n' >&2; failures=$((failures + 1)); else pass "query string refused"; fi
+
+  printf '%s\n' 'const x="https://api.pure-function.com";const y="https://app.pure-function.com/supabase/"' > "$WORKDIR/bundle.js"
+  check "bundle extraction keeps self-hosted bases" \
+    "$(bundle_candidates "$WORKDIR/bundle.js" | tr '\n' ' ')" \
+    "https://api.pure-function.com https://app.pure-function.com/supabase "
+
+  [ "$failures" -eq 0 ] || hold "$failures launcher self-test case(s) failed."
+  pass "Launcher self-test: receipt, prepare, rollback and refusal handling"
+}
+
+# ---------------------------------------------------------------------------
+# 0. Platform, arguments and the installed signing infrastructure
+# ---------------------------------------------------------------------------
+case "${1:-}" in
+  rollback|--prepare-only|--config-only|--self-test|"") ;;
+  *) printf 'Usage: %s [--prepare-only|--config-only|--self-test|rollback]\n' "$0" >&2; exit 2 ;;
+esac
+
+WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/pf-p0.XXXXXX")
+cleanup() { rm -rf "$WORKDIR"; }
+trap cleanup EXIT
+
+if [ "${1:-}" = "--self-test" ]; then
+  section "Launcher self-test"
+  command -v python3 >/dev/null || hold "python3 is required to run the self-test."
+  self_test
+  exit 0
+fi
+
 section "Platform and tools"
 [ "$(uname -s)" = "Darwin" ] || hold "This launcher runs on macOS."
-for tool in git node npm python3 curl shasum openssl ssh ssh-keygen rsync; do
+for tool in git node npm npx python3 curl shasum openssl ssh ssh-keygen rsync awk; do
   command -v "$tool" >/dev/null || hold "Missing required tool: $tool"
 done
 [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 22 ] || hold "Node 22 or later is required (found $(node -v))."
@@ -53,72 +197,75 @@ python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' \
   || hold "Python 3.11 or later is required."
 pass "macOS, Node $(node -v), Python $(python3 -V 2>&1 | awk '{print $2}')"
 
-case "${1:-}" in
-  rollback) [ $# -eq 3 ] || hold "Usage: $0 rollback <release-id-sha256> <seal-sha256>" ;;
-  --prepare-only|"") ;;
-  *) hold "Unknown argument: ${1}" ;;
-esac
-
-# --------------------------------------------------- 1. signing + SSH identity
 section "Installed signing infrastructure"
-[ -f "$KEY" ] || hold "Missing enrolled signing key at $KEY (run PF-Contabo-Release-Setup.command first)."
+[ -f "$KEY" ] || hold "Missing enrolled signing key at $KEY (run the setup command first)."
 [ "$(stat -f '%Lp' "$KEY")" = "600" ] || hold "The signing key must be mode 0600."
 grep -q -- 'BEGIN ENCRYPTED PRIVATE KEY' "$KEY" || grep -q -- 'BEGIN PRIVATE KEY' "$KEY" \
   || hold "The signing key is not a PEM private key."
 [ -f "$SSH_KEY" ] || hold "Missing Contabo SSH identity at $SSH_KEY."
-[ "$(stat -f '%Lp' "$SSH_KEY")" != "644" ] || note "The SSH identity is world-readable; 0600 is recommended."
 [ -f "$SSH_KNOWN" ] || hold "Missing pinned known_hosts at $SSH_KNOWN."
 ssh-keygen -F 66.94.122.150 -f "$SSH_KNOWN" >/dev/null 2>&1 \
   || hold "The pinned Contabo host key is not in $SSH_KNOWN."
 pass "Owner key and pinned Contabo host key present"
 
-# --------------------------------------------------------------- 2. repository
+# ---------------------------------------------------------------------------
+# 1. Pinned source tree: a local checkout when it has the pin, else a clone.
+# ---------------------------------------------------------------------------
 section "Pinned source tree"
-REPO=$(cd "$(dirname "$0")" && pwd)
-git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1 || hold "Run this from the Pure Function checkout."
-if ! git -C "$REPO" cat-file -e "$PIN^{commit}" 2>/dev/null; then
-  git -C "$REPO" fetch --no-tags --quiet origin '+refs/heads/*:refs/remotes/origin/*' \
-    || hold "Cannot fetch the repository."
+SRC=""
+if git rev-parse --git-dir >/dev/null 2>&1 && git cat-file -e "$PIN^{commit}" 2>/dev/null; then
+  SRC=$(pwd -P)
+  note "Using the local checkout at $SRC"
+else
+  note "No local checkout with $STAMP; fetching the pinned commit from GitHub."
+  git init --quiet "$WORKDIR/repo"
+  git -C "$WORKDIR/repo" remote add origin "$REPO_URL"
+  if ! git -C "$WORKDIR/repo" fetch --quiet --depth 1 origin "$PIN" 2>/dev/null; then
+    git -C "$WORKDIR/repo" fetch --quiet --depth 1 origin '+refs/heads/*:refs/remotes/origin/*' \
+      || hold "Cannot reach GitHub to fetch the pinned source."
+  fi
+  git -C "$WORKDIR/repo" cat-file -e "$PIN^{commit}" 2>/dev/null \
+    || hold "Commit $STAMP is not reachable from the remote branches."
+  # A shallow fetch brings the commit and its tree; check out and, when the
+  # worktree lacks blobs, fetch them on demand for exactly this commit.
+  git -C "$WORKDIR/repo" checkout --quiet --detach "$PIN" 2>/dev/null \
+    || git -C "$WORKDIR/repo" fetch --quiet --depth 1 origin "$PIN" \
+    || hold "Cannot check out the pinned commit."
+  SRC="$WORKDIR/repo"
 fi
-[ "$(git -C "$REPO" rev-parse "$PIN^{commit}")" = "$PIN" ] || hold "Pinned commit $PIN is not available."
-git -C "$REPO" worktree prune
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/pf-p0-hotfix.XXXXXX")
-cleanup() {
-  git -C "$REPO" worktree remove --force "$WORK/src" >/dev/null 2>&1 || true
-  rm -rf "$WORK"
-}
-trap cleanup EXIT
-git -C "$REPO" worktree add --detach --quiet "$WORK/src" "$PIN" || hold "Cannot create the pinned worktree."
-SRC="$WORK/src"
-[ "$(git -C "$SRC" rev-parse HEAD)" = "$PIN" ] || hold "The worktree is not at the pinned commit."
-[ -z "$(git -C "$SRC" status --porcelain)" ] || hold "The pinned worktree is not clean."
+[ "$(git -C "$SRC" rev-parse HEAD)" = "$PIN" ] || hold "The source tree is not at the pinned commit."
+[ -z "$(git -C "$SRC" status --porcelain)" ] || hold "The source tree is not clean."
 TREE=$(git -C "$SRC" rev-parse 'HEAD^{tree}')
 pass "Checkout $PIN (tree $TREE)"
+cd "$SRC"
 
-# -------------------------------------------- 3. production connection config
-section "Production connection configuration"
-# These publishable values are public by design and already ship in every
-# browser bundle, so they are resolved without prompts: an owner-maintained file
-# wins, otherwise they are read back from the active release and cross-checked.
-# The error endpoint stays unset: the receiver is not part of this hotfix.
-ENV_FILE="$STATE/frontend.env"
-if [ -f "$ENV_FILE" ]; then
-  # shellcheck disable=SC1090
-  . "$ENV_FILE"
-fi
-if [ -z "${VITE_SUPABASE_URL:-}" ] || [ -z "${VITE_SUPABASE_ANON_KEY:-}" ]; then
-  python3 - "$ORIGIN" "$WORK/live" <<'PY' || hold "Could not resolve the production connection configuration; write $ENV_FILE with VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY."
-import base64, json, os, re, sys, urllib.request
-origin, out = sys.argv[1], sys.argv[2]
-os.makedirs(out, exist_ok=True)
-def get(path):
-    with urllib.request.urlopen(origin + path, timeout=25) as response:
-        return response.read()
-entry = re.findall(r'<script[^>]*\bsrc="(/assets/[A-Za-z0-9_.-]+\.js)"', get('/').decode('utf8', 'replace'))
+# ---------------------------------------------------------------------------
+# 2. Backend configuration: self-hosted, discovered and verified.
+# ---------------------------------------------------------------------------
+section "Production backend configuration"
+resolve_backend() {
+  # An owner-maintained file always wins; it is validated before use.
+  if [ -f "$ENV_FILE" ]; then
+    # shellcheck disable=SC1090
+    . "$ENV_FILE"
+    if [ -n "${VITE_SUPABASE_URL:-}" ] && [ -n "${VITE_SUPABASE_ANON_KEY:-}" ]; then
+      valid_endpoint "$VITE_SUPABASE_URL" || return 1
+      return 0
+    fi
+  fi
+  # Otherwise read the live bundle and verify the GoTrue/PostgREST pair.
+  python3 - "$ORIGIN" "$ENV_FILE" <<'PY' || return 1
+import base64, json, os, re, sys, urllib.error, urllib.request
+origin, target = sys.argv[1], sys.argv[2]
+def get(url, headers):
+    request = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return response.status, response.read()
+html = get(origin + '/', {'Accept': 'text/html'})[1].decode('utf8', 'replace')
+entry = re.findall(r'<script[^>]*\bsrc="(/assets/[A-Za-z0-9_.-]+\.js)"', html)
 if len(entry) != 1:
     sys.exit(1)
-js = get(entry[0]).decode('utf8', 'replace')
-urls = {m.group(0) for m in re.finditer(r'https://[a-z0-9]{15,}\.supabase\.co', js)}
+js = get(origin + entry[0], {'Accept': '*/*'})[1].decode('utf8', 'replace')
 keys = set()
 for match in re.finditer(r'eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}', js):
     token = match.group(0)
@@ -129,53 +276,108 @@ for match in re.finditer(r'eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-
         continue
     if claims.get('role') == 'anon':
         keys.add(token)
-if len(urls) != 1 or len(keys) != 1:
+if len(keys) != 1:
     sys.exit(1)
-url, key = urls.pop(), keys.pop()
-with open(os.path.join(out, 'frontend.env'), 'w') as handle:
-    handle.write('VITE_SUPABASE_URL=%s\nVITE_SUPABASE_ANON_KEY=%s\n' % (url, key))
+key = keys.pop()
+bases = []
+for match in re.finditer(r'https://[A-Za-z0-9.-]+(?::[0-9]{2,5})?(?:/[A-Za-z0-9._~%-]{1,40})?', js):
+    base = match.group(0).rstrip('/')
+    if base not in bases:
+        bases.append(base)
+verified = []
+for base in bases[:24]:
+    headers = {'apikey': key, 'Authorization': 'Bearer ' + key, 'Accept': 'application/json'}
+    try:
+        status, body = get(base + '/auth/v1/health', headers)
+    except Exception:
+        continue
+    if status != 200:
+        continue
+    try:
+        health = json.loads(body.decode('utf8', 'replace'))
+    except Exception:
+        continue
+    if not isinstance(health, dict) or not ('version' in health or 'name' in health):
+        continue
+    try:
+        rest_status, rest_body = get(base + '/rest/v1/', headers)
+    except Exception:
+        continue
+    if rest_status != 200 or b'openapi' not in rest_body.lower():
+        continue
+    verified.append(base)
+if len(verified) != 1:
+    sys.exit(1)
+base = verified.pop()
+os.makedirs(os.path.dirname(target), exist_ok=True)
+with open(target, 'w') as handle:
+    handle.write('VITE_SUPABASE_URL=%s\nVITE_SUPABASE_ANON_KEY=%s\n' % (base, key))
+print(base)
 PY
-  mkdir -p "$STATE"
-  cp "$WORK/live/frontend.env" "$ENV_FILE"
-  chmod 600 "$ENV_FILE"
+  chmod 600 "$ENV_FILE" 2>/dev/null || true
+  # shellcheck disable=SC1090
+  . "$ENV_FILE"
+  printf 'live\n'
+}
+if [ -f "$ENV_FILE" ]; then
   # shellcheck disable=SC1090
   . "$ENV_FILE"
 fi
-case "${VITE_SUPABASE_URL:-}" in
-  https://*.supabase.co) ;;
-  *) hold "VITE_SUPABASE_URL must be the https project URL (found ${VITE_SUPABASE_URL:-empty})." ;;
-esac
+if [ -n "${VITE_SUPABASE_URL:-}" ] && [ -n "${VITE_SUPABASE_ANON_KEY:-}" ]; then
+  valid_endpoint "$VITE_SUPABASE_URL" || hold "The stored VITE_SUPABASE_URL is not an https base URL."
+  pass "Backend $VITE_SUPABASE_URL from $ENV_FILE"
+else
+  if ! resolve_backend >/dev/null; then
+    hold "Could not verify a self-hosted Supabase endpoint in the live bundle. Create $ENV_FILE with VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY."
+  fi
+  # shellcheck disable=SC1090
+  . "$ENV_FILE"
+  valid_endpoint "$VITE_SUPABASE_URL" || hold "The discovered backend is not an https base URL."
+  pass "Backend $VITE_SUPABASE_URL verified against GoTrue and PostgREST"
+fi
 [ -n "${VITE_SUPABASE_ANON_KEY:-}" ] || hold "VITE_SUPABASE_ANON_KEY is empty."
+python3 - "$VITE_SUPABASE_ANON_KEY" <<'PY' || hold "VITE_SUPABASE_ANON_KEY is not an anon-role JWT."
+import base64, json, sys
+token = sys.argv[1]
+try:
+    payload = token.split('.')[1]
+    claims = json.loads(base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4)))
+except Exception:
+    sys.exit(1)
+sys.exit(0 if claims.get('role') == 'anon' else 1)
+PY
 unset VITE_ERROR_ENDPOINT || true
 export VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY
-export GITHUB_SHA="$PIN"   # deterministic build stamp for this exact commit
-pass "Connection ${VITE_SUPABASE_URL} (key fingerprint $(printf '%s' "$VITE_SUPABASE_ANON_KEY" | shasum -a 256 | cut -c1-12))"
+export GITHUB_SHA="$PIN"
+pass "Anon key fingerprint $(printf '%s' "$VITE_SUPABASE_ANON_KEY" | shasum -a 256 | cut -c1-12)"
 
-# ---------------------------------------------------- 4. build and reproduce
+if [ "${1:-}" = "--config-only" ]; then
+  printf '\nBackend %s\nKey fingerprint %s\nStored in %s\n' \
+    "$VITE_SUPABASE_URL" "$(printf '%s' "$VITE_SUPABASE_ANON_KEY" | shasum -a 256 | cut -c1-12)" "$ENV_FILE"
+  exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# 3. Build twice, run the suite, assert the artifact
+# ---------------------------------------------------------------------------
 section "Build, regression suite and reproducible artifact"
-cd "$SRC"
-npm ci --legacy-peer-deps --include=optional --no-audit --no-fund --silent > "$WORK/ci.log" 2>&1 \
-  || fail_with "$WORK/ci.log" "npm ci failed."
-npm run lint > "$WORK/lint.log" 2>&1 || fail_with "$WORK/lint.log" "TypeScript lint failed."
-npm test > "$WORK/test.log" 2>&1 || fail_with "$WORK/test.log" "The unit suite failed."
+npm ci --legacy-peer-deps --include=optional --no-audit --no-fund --silent > "$WORKDIR/ci.log" 2>&1 \
+  || fail_with "$WORKDIR/ci.log" "npm ci failed."
+npm run lint > "$WORKDIR/lint.log" 2>&1 || fail_with "$WORKDIR/lint.log" "TypeScript lint failed."
+npm test > "$WORKDIR/test.log" 2>&1 || fail_with "$WORKDIR/test.log" "The unit suite failed."
 pass "Lint and unit tests"
-
-npx vite build --outDir dist-a --base=/ --emptyOutDir > "$WORK/build-a.log" 2>&1 \
-  || fail_with "$WORK/build-a.log" "First build failed."
-npx vite build --outDir dist-b --base=/ --emptyOutDir > "$WORK/build-b.log" 2>&1 \
-  || fail_with "$WORK/build-b.log" "Second build failed."
-# backup-tool is served from a separate, separately maintained webroot.
+npx vite build --outDir dist-a --base=/ --emptyOutDir > "$WORKDIR/build-a.log" 2>&1 \
+  || fail_with "$WORKDIR/build-a.log" "First build failed."
+npx vite build --outDir dist-b --base=/ --emptyOutDir > "$WORKDIR/build-b.log" 2>&1 \
+  || fail_with "$WORKDIR/build-b.log" "Second build failed."
 rm -rf dist-a/backup-tool dist-b/backup-tool
-inventory() {
-  (cd "$1" && find . -type f | sort | while read -r f; do printf '%s  %s\n' "$(sha "$f")" "$f"; done)
-}
-inventory dist-a > "$WORK/inv-a.txt"
-inventory dist-b > "$WORK/inv-b.txt"
-cmp -s "$WORK/inv-a.txt" "$WORK/inv-b.txt" || hold "Two clean builds produced different bytes."
+inventory() { (cd "$1" && find . -type f | sort | while read -r f; do printf '%s  %s\n' "$(sha "$f")" "$f"; done); }
+inventory dist-a > "$WORKDIR/inv-a.txt"
+inventory dist-b > "$WORKDIR/inv-b.txt"
+cmp -s "$WORKDIR/inv-a.txt" "$WORKDIR/inv-b.txt" || hold "Two clean builds produced different bytes."
 DIST="$SRC/dist-a"
-ARTIFACT=$(sha "$WORK/inv-a.txt")
-pass "Reproducible artifact ($(wc -l < "$WORK/inv-a.txt" | tr -d ' ') files, inventory $ARTIFACT)"
-
+ARTIFACT=$(sha "$WORKDIR/inv-a.txt")
+pass "Reproducible artifact ($(wc -l < "$WORKDIR/inv-a.txt" | tr -d ' ') files, inventory $ARTIFACT)"
 for required in index.html sw.js manifest.webmanifest; do
   [ -f "$DIST/$required" ] || hold "dist is missing $required"
 done
@@ -188,90 +390,112 @@ ENTRY=$(grep -o 'src="/assets/[A-Za-z0-9_.-]*\.js"' "$DIST/index.html" | head -n
 grep -q -- "$STAMP" "$DIST$ENTRY" || hold "The entry script does not carry the release stamp $STAMP."
 pass "Dist contract, entry $ENTRY, stamped $STAMP"
 
-# ------------------------------------------------- 5. reviewed chain runner
+# ---------------------------------------------------------------------------
+# 4. Reviewed signed-chain runner, kept outside the scratch tree
+# ---------------------------------------------------------------------------
 section "Reviewed signed-chain runner"
-python3 -I scripts/release/package-contabo-chain.py "$WORK/pf-release" \
+python3 -I scripts/release/package-contabo-chain.py "$WORKDIR/pf-release" \
   || hold "Cannot generate the signed-chain runner."
-chmod 0755 "$WORK/pf-release"
 mkdir -p "$STATE"
 RUNNER_FILE="$STATE/pf-release-$STAMP.command"
-cp "$WORK/pf-release" "$RUNNER_FILE"
+cp "$WORKDIR/pf-release" "$RUNNER_FILE"
 chmod 0700 "$RUNNER_FILE"
 pass "Runner $(sha "$RUNNER_FILE") at $RUNNER_FILE"
 
-if [ "${1:-}" = "rollback" ]; then
-  section "Requested rollback"
-  exec "$RUNNER_FILE" rollback "$2" "$3"
-fi
-
-# ------------------------------------------------------------ 6. signed release
+# ---------------------------------------------------------------------------
+# 5. Signed prepare, then activation, with precise interrupted-state handling
+# ---------------------------------------------------------------------------
 section "Signed prepare: backup verification, isolated restore rehearsal, seal"
-PREV_ID=""
-PREV_SEAL=""
-if [ -f "$LOG" ]; then
-  PREV_ID=$(awk 'NF==4{print $2}' "$LOG" | tail -n1)
-  PREV_SEAL=$(awk 'NF==4{print $3}' "$LOG" | tail -n1)
-fi
-if [ ${#PREV_ID} -eq 64 ] && [ ${#PREV_SEAL} -eq 64 ]; then
-  pass "Recorded predecessor $PREV_ID"
+PREVIOUS=$(last_release "$LOG")
+if [ -n "$PREVIOUS" ]; then
+  pass "Live receipt recorded: $PREVIOUS"
 else
-  note "No predecessor in $LOG; keep the previous release's exit receipt for rollback."
+  note "No receipt in $LOG yet; this launcher will start the record."
 fi
 
-if [ "${1:-}" = "--prepare-only" ]; then
-  "$RUNNER_FILE" prepare "$DIST" "$PIN" | tee "$WORK/release.out"
-else
-  printf '\nThe chain verifies the encrypted backup and rehearses the restore\n'
-  printf 'before it asks you to type ACTIVATE. Nothing is activated without it.\n\n'
-  "$RUNNER_FILE" release "$DIST" "$PIN" | tee "$WORK/release.out"
-fi
-RELEASE_ID=$(awk '$1=="PF_PREPARED"{print $2}' "$WORK/release.out" | tail -n1)
-SEAL=$(awk '$1=="PF_PREPARED"{print $3}' "$WORK/release.out" | tail -n1)
-[ ${#RELEASE_ID} -eq 64 ] && [ ${#SEAL} -eq 64 ] || hold "The chain did not report a release id and seal."
-pass "Release $RELEASE_ID seal $SEAL"
-
-if [ "${1:-}" = "--prepare-only" ]; then
-  printf '\nPrepared only. Re-run this launcher without --prepare-only to activate:\n'
-  printf 'the chain reuses the prepared seal while the backup and policy are unchanged.\n'
+if [ "${1:-}" = "rollback" ]; then
+  [ -n "$PREVIOUS" ] || hold "No recorded release to roll back from. Pass the live release id and seal explicitly: $RUNNER_FILE rollback <id> <seal>"
+  RB_ID=${PREVIOUS%% *}
+  RB_REST=${PREVIOUS#* }
+  RB_SEAL=${RB_REST%% *}
+  RB_COMMIT=${RB_REST#* }
+  section "Rollback of the live release"
+  printf 'Rolling back %s (commit %s) to its signed predecessor.\n' "$RB_ID" "$RB_COMMIT"
+  if ! "$RUNNER_FILE" rollback "$RB_ID" "$RB_SEAL" 2>&1 | tee "$WORKDIR/chain.out"; then
+    hold "$(hold_guidance "$(cat "$WORKDIR/chain.out")")"
+  fi
+  printf '\nRolled back. The live pointer now selects the signed predecessor;\n'
+  printf 'every release tree, seal and the encrypted backup are retained.\n'
   exit 0
 fi
 
-# --------------------------------------------------------------- 7. health gate
-section "Live verification of the served artifact"
-fetch() { curl -q --fail --silent --show-error --compressed --connect-timeout 8 --max-time 30 -o "$2" "$ORIGIN$1"; }
-fetch "/" "$WORK/live-index.html" || hold "The public entry page did not respond."
-fetch "/sw.js" "$WORK/live-sw.js" || hold "The served service worker did not respond."
-fetch "/manifest.webmanifest" "$WORK/live-manifest" || hold "The served web manifest did not respond."
-fetch "$ENTRY" "$WORK/live-entry.js" || hold "The served entry script did not respond."
+run_chain() {
+  if [ "$1" = "--prepare-only" ]; then
+    "$RUNNER_FILE" prepare "$DIST" "$PIN" 2>&1 | tee "$WORKDIR/chain.out"
+  else
+    printf '\nThe chain verifies the encrypted backup and rehearses the restore\n'
+    printf 'before it asks you to type ACTIVATE. Nothing is activated without it.\n\n'
+    "$RUNNER_FILE" release "$DIST" "$PIN" 2>&1 | tee "$WORKDIR/chain.out"
+  fi
+}
+if ! run_chain "${1:-}"; then
+  # An idempotent re-run is not a failure: the pin is already live.
+  if grep -q 'COMMIT_ALREADY_ACTIVE' "$WORKDIR/chain.out"; then
+    pass "The pinned commit is already the live release; nothing changed."
+    exit 0
+  fi
+  hold "$(hold_guidance "$(cat "$WORKDIR/chain.out")")"
+fi
+PREPARED=$(parse_prepared "$WORKDIR/chain.out")
+[ -n "$PREPARED" ] || hold "The chain did not report a release id and seal."
+RELEASE_ID=${PREPARED% *}
+SEAL=${PREPARED#* }
+pass "Release $RELEASE_ID seal $SEAL"
 
-[ "$(sha "$DIST/index.html")" = "$(sha "$WORK/live-index.html")" ] || hold "The served index.html does not match the build."
-[ "$(sha "$DIST/sw.js")" = "$(sha "$WORK/live-sw.js")" ] || hold "The served service worker does not match the build."
-[ "$(sha "$DIST/manifest.webmanifest")" = "$(sha "$WORK/live-manifest")" ] || hold "The served manifest does not match the build."
-[ "$(sha "$DIST$ENTRY")" = "$(sha "$WORK/live-entry.js")" ] || hold "The served entry script does not match the build."
-grep -q -- "$STAMP" "$WORK/live-entry.js" || hold "The live entry script is not stamped $STAMP."
-pass "Live HTML, service worker, manifest and entry script match the artifact byte for byte"
-
-if curl -q --fail --silent --show-error --connect-timeout 8 --max-time 20 -o /dev/null "$ORIGIN/auth/v1/health"; then
-  pass "Auth boundary reachable"
-else
-  note "The unauthenticated Auth probe did not return 200; the host health timer still verifies the API and database contract."
+if [ "${1:-}" = "--prepare-only" ]; then
+  mkdir -p "$STATE"
+  printf '%s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$RELEASE_ID" "$SEAL" "$PIN" >> "$LOG.prepared"
+  chmod 600 "$LOG.prepared"
+  printf '\nPrepared and sealed, not activated. Recorded in %s.prepared\n' "$LOG"
+  printf 'Re-run without --prepare-only to activate; the chain reuses this seal\n'
+  printf 'while the backup and host policy are unchanged.\n'
+  exit 0
 fi
 
-# ------------------------------------------------------------ 8. receipt + exit
+# ---------------------------------------------------------------------------
+# 6. Live verification of the served artifact
+# ---------------------------------------------------------------------------
+section "Live verification of the served artifact"
+fetch() { curl -q --fail --silent --show-error --compressed --connect-timeout 8 --max-time 30 -o "$2" "$ORIGIN$1"; }
+fetch "/" "$WORKDIR/live-index.html" || hold "The served entry page did not respond."
+fetch "/sw.js" "$WORKDIR/live-sw.js" || hold "The served service worker did not respond."
+fetch "/manifest.webmanifest" "$WORKDIR/live-manifest" || hold "The served manifest did not respond."
+fetch "$ENTRY" "$WORKDIR/live-entry.js" || hold "The served entry script did not respond."
+[ "$(sha "$DIST/index.html")" = "$(sha "$WORKDIR/live-index.html")" ] || hold "The served index.html does not match the build."
+[ "$(sha "$DIST/sw.js")" = "$(sha "$WORKDIR/live-sw.js")" ] || hold "The served service worker does not match the build."
+[ "$(sha "$DIST/manifest.webmanifest")" = "$(sha "$WORKDIR/live-manifest")" ] || hold "The served manifest does not match the build."
+[ "$(sha "$DIST$ENTRY")" = "$(sha "$WORKDIR/live-entry.js")" ] || hold "The served entry script does not match the build."
+grep -q -- "$STAMP" "$WORKDIR/live-entry.js" || hold "The live entry script is not stamped $STAMP."
+pass "Live HTML, service worker, manifest and entry script match the artifact byte for byte"
+if curl -q --fail --silent --show-error --connect-timeout 8 --max-time 20 -o /dev/null \
+    -H "apikey: $VITE_SUPABASE_ANON_KEY" "$VITE_SUPABASE_URL/auth/v1/health"; then
+  pass "Live Auth health reachable at the release backend"
+else
+  note "The Auth probe did not return 200; the host health timer still verifies the API and database contract."
+fi
+
+# ---------------------------------------------------------------------------
+# 7. Receipt and the exact rollback command for THIS release
+# ---------------------------------------------------------------------------
 section "Release receipt"
 mkdir -p "$STATE"
 printf '%s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$RELEASE_ID" "$SEAL" "$PIN" >> "$LOG"
 chmod 600 "$LOG"
-cp "$WORK/inv-a.txt" "$STATE/artifact-$STAMP.txt"
+cp "$WORKDIR/inv-a.txt" "$STATE/artifact-$STAMP.txt"
 pass "Recorded in $LOG"
 
 printf '\nACTIVE   %s\nCOMMIT   %s\nARTIFACT %s\n' "$RELEASE_ID" "$PIN" "$ARTIFACT"
-printf 'ROLLBACK if ever needed:\n'
-if [ ${#PREV_SEAL} -eq 64 ]; then
-  printf '  %s rollback %s %s\n' "$RUNNER_FILE" "$PREV_ID" "$PREV_SEAL"
-else
-  printf '  %s rollback <predecessor-release-id> <predecessor-seal>\n' "$RUNNER_FILE"
-  printf '  Both values are in the exit receipt of the release this hotfix replaced.\n'
-fi
-printf '\nThe signed chain keeps the previous release tree, its seal and the\n'
-printf 'encrypted backup; a rollback moves the pointer only.\n'
+printf 'ROLLBACK (rolls this release back to its signed predecessor):\n'
+printf '  %s\n' "$(rollback_line "$RUNNER_FILE" "$RELEASE_ID" "$SEAL")"
+printf '\nThe chain keeps the previous release tree, its seal and the encrypted\n'
+printf 'backup; a rollback moves the pointer only and deletes no data.\n'

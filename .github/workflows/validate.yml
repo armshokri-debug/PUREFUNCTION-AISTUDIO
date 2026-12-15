@@ -41,8 +41,10 @@ jobs:
         run: |
           python3 -I scripts/release/package-contabo-chain.py "$RUNNER_TEMP/pf.command"
           /bin/bash "$RUNNER_TEMP/pf.command" --help
-          # The owner launcher must stay syntactically valid under macOS bash 3.2.
+          # The owner launcher must stay valid under macOS bash 3.2 and pass its
+          # own offline logic checks (receipt, prepare parsing, rollback target).
           /bin/bash -n PF-Contabo-P0-Hotfix.command
+          /bin/bash PF-Contabo-P0-Hotfix.command --self-test
 
   roster-benchmark:
     name: Scoped data architecture (PostgreSQL 17 and PostgREST, 25 streams)
