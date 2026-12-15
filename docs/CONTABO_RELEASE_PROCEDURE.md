@@ -10,6 +10,88 @@ Everything here is owner action: no step runs unattended, no step touches
 production without the owner's hand, and no step is executed by CI against the
 live host.
 
+## P0 closure — Head Coach synchronization (2026-12-15)
+
+Independent review of the hotfix `3e8639d` (parent: active release `2f3134f`)
+and of the same change carried in PR #106 at `7074caf`. Verified in code, in the
+isolated PostgreSQL gate (`supabase/qa/tests/head-coach-incident.cjs`) and in the
+browser regression (`e2e/head-coach-incident.cjs`, which first reproduces the
+defect with `PF_INCIDENT_BASELINE=1`):
+
+| Guarantee | Evidence |
+| --- | --- |
+| A held duplicate create never sends its workouts. `dueWorkouts` excludes a workout only when its parent is held **and** has no acknowledged baseline, so a held *update* of an existing client still saves. | `src/cloud/recordSync.ts`; unit case "never writes workouts for a previously held duplicate and still saves other clients" |
+| A transfer no longer evicts a client the organization owner can still read; the roster follows RLS. | `src/WorkspaceApp.tsx` (`onTransferred` now only refreshes), verified by the browser transfer journey |
+| Canonical identity is matched by the database's `lower(email)` under the caller's own RLS, and only when exactly one visible client matches. | `recoverDuplicateWorkouts` (`ilike` with escaped wildcards + exact compare, `limit(2)`) |
+| Recovery is insert-only and atomic: `save_coach_workout_batch` with `expected_version: null`; an occupied date aborts the whole batch with no partial rows; a repeat call is idempotent. | SQL gate: `23505` rollback, repeated acknowledgement equality |
+| No overwrite: an existing row is never updated by recovery (`40001` on any versioned payload); only new, planned, never-acknowledged workouts are eligible. | SQL gate; `pushedWorkouts`/`workoutVersions` guards |
+| Permissions: a coach without access is refused (`42501`) before and after transfer; a client cannot forge; a foreign-org owner sees nothing; the private Realtime audience is exactly head, trainer and client with identifier-only payloads. | SQL gate assertions; native stack (`isolated` job) |
+
+Two follow-ups found in review, neither a data-safety defect and neither a
+release blocker: a held duplicate create **without** workouts still offers a
+"Retry this save" control that can only fail again (a "discard duplicate draft"
+action is the right affordance), and a successful recovery leaves a review copy
+of the just-resolved shadow because `forgetClient` preserves pending drafts.
+Both are cosmetic/residue items for the next cycle.
+
+## Two sequenced releases
+
+The signed chain deliberately refuses a candidate whose *repository* diff adds
+SQL (`scripts/release/frontend-plan.mjs`: proposals/migrations must be empty
+against the pinned baseline) and its stage contract requires
+`database: { mode: 'retain' }`. The signed runner itself
+(`scripts/release/contabo-mac-release.py`) builds the manifest with
+`database="retain"` and requires only the dist contract. Consequences, by
+design:
+
+- the **hotfix carries no SQL at all** — release it first;
+- the **read model is applied separately** with `psql` (below), and the new
+  frontend is backward compatible while it is absent (`rosterReadModel` returns
+  null on `PGRST202`/`42883` and the store keeps the bounded complete-load path).
+
+### Prepare the Mac runner once
+
+```bash
+python3 scripts/release/package-contabo-chain.py ./pf-release
+```
+
+This writes the standalone `./pf-release` (mode `0755`, pinned operator bundle,
+SSH identity `~/.ssh/purefunction_contabo_v2`, enrolled signing key). It is the
+only file the owner needs on the Mac for either release.
+
+### Release A — P0 hotfix (frontend only, no SQL)
+
+```bash
+git checkout 3e8639d11d3d9a3fcc99efa2c8dab0852fd5db34 && npm ci --legacy-peer-deps \
+  && npm run lint && npm test && VITE_SUPABASE_URL=<contabo url> VITE_SUPABASE_ANON_KEY=<publishable key> \
+  npm run build && ./pf-release release dist 3e8639d11d3d9a3fcc99efa2c8dab0852fd5db34
+```
+
+### Release B — consolidated PR #106 (read model applied first)
+
+```bash
+git checkout 7074caf && npm ci --legacy-peer-deps && npm run lint && npm test \
+  && VITE_SUPABASE_URL=<contabo url> VITE_SUPABASE_ANON_KEY=<publishable key> \
+     VITE_ERROR_ENDPOINT=https://<monitor-host>/events npm run build \
+  && psql -X -v ON_ERROR_STOP=1 -f supabase/proposals/roster_read_model.sql \
+  && ./pf-release release dist 7074caf
+```
+
+Apply the read model only in the approved SQL window, after the backup receipt
+in §1. If the SQL window is not approved, release B may also ship frontend-only
+first and the SQL may follow — the fallback keeps working.
+
+### Rollback (either release)
+
+```bash
+./pf-release rollback <release-id-sha256> <seal-sha256>
+```
+
+`release-id` and `seal` are printed by the prepare step (`PF_PREPARED <id>
+<seal>`); record both with the backup hashes in the exit receipt. Read-model
+reversal, if required, is `supabase/proposals/roster_read_model_rollback.sql`
+(two `DROP FUNCTION`s; no row is touched).
+
 ## 0. Preconditions
 
 - Verified frontend candidate: the reviewed commit's checks green on GitHub,

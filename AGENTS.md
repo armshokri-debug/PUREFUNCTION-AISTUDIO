@@ -96,3 +96,16 @@ results separate from prescriptions, dates separate from recorded session
 status, and timed results out of strength estimates. See the Phase 1 notes
 in docs/PRODUCTION_STABILIZATION.md. Validate through the existing cloud
 browser flow and athlete analytics unit tests.
+
+
+## P0 closure — Head Coach synchronization, 2026-12-15
+
+Independently reviewed hotfix `3e8639d` (parent: active release `2f3134f`) and
+the same change in PR #106 at `7074caf`. A held duplicate create no longer sends
+its workouts, a transfer follows RLS instead of evicting an authorized Head
+Coach, and recovery into the canonical client is insert-only, atomic and
+no-overwrite. Two sequenced releases with one command each are recorded in
+[the release procedure](docs/CONTABO_RELEASE_PROCEDURE.md): the frontend-only
+hotfix first, then the consolidated release after the read-model SQL. Two
+cosmetic follow-ups (dead-end retry on a duplicate without workouts; a residual
+review copy after successful recovery) are noted there for the next cycle.
