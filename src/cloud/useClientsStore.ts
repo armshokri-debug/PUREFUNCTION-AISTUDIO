@@ -48,6 +48,7 @@ export interface HeldRecord {
   clientId?: string;
   intent: RecordIntent;
   message: string;
+  code?: string;
 }
 
 export interface ClientsStore {
@@ -74,6 +75,7 @@ export interface ClientsStore {
   draftStorageWarning: string | null;
   exportPendingDrafts: () => Pick<PendingDrafts, 'clients' | 'workouts'>;
   /** Applies the stored draft's version-matched entries as local edits (explicit user action). */
+  recoverDuplicateWorkouts?: (shadowId: string) => Promise<void>;
   restoreDrafts: () => void;
   /** Deletes the stored draft without applying anything. */
   discardDrafts: () => void;
@@ -197,7 +199,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     held.add(failure.id);
     const record: HeldRecord = {
       kind: failure.kind, id: failure.id, clientId: failure.clientId,
-      intent: failure.intent, message: failure.message
+      intent: failure.intent, message: failure.message, code: failure.code
     };
     setHeldRecords((prev) => prev.some((r) => r.kind === record.kind && r.id === record.id)
       ? prev.map((r) => (r.kind === record.kind && r.id === record.id ? record : r))
@@ -1031,7 +1033,61 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     };
   }, [profile, loaded, isCoach, reconcileRosterIds, markHeld, refreshRoster]);
 
+  const recoverDuplicateWorkouts = async (shadowId: string) => {
+    const sb = supabase;
+    const actor = profile?.id;
+    const owned = draftSession.current;
+    const shadow = current.current.find(client => client.id === shadowId);
+    const held = heldRecords.some(record =>
+      record.id === shadowId && record.kind === 'client' && record.intent === 'create' && record.code === '23505');
+    if (!sb || !actor || !isCoach || !owned || !shadow || !held ||
+      pushedClients.current.has(shadowId) || loadedFor.current !== actor) {
+      throw Error('The local client draft is no longer eligible for recovery.');
+    }
+    const generation = monitorSessionGeneration();
+    const stillActive = () => mounted.current && loadedFor.current === actor && generation === monitorSessionGeneration();
+    const email = shadow.email?.trim().toLowerCase();
+    if (!email || email.includes('*')) throw Error('This draft needs manual identity review.');
+    // Match the database's lower(email) identity using the caller's ordinary RLS.
+    const pattern = email.replace(/[\\%_]/g, character => '\\' + character);
+    const { data, error } = await sb.from('clients').select('id,email').ilike('email', pattern).limit(2);
+    const matches = (data ?? []).filter(row => row.email?.trim().toLowerCase() === email);
+    if (error || matches.length !== 1 || matches[0].id === shadowId || !stillActive()) {
+      throw Error('A team administrator must give this trainer access to the existing client before recovery.');
+    }
+    const canonicalId = matches[0].id;
+    const workouts = shadow.workouts ?? [];
+    if (!workouts.length || workouts.some(workout =>
+      workout.status !== 'planned' || pushedWorkouts.current.has(workout.id) || workoutVersions.current.has(workout.id))) {
+      throw Error('Only new, planned workouts can be recovered automatically. Download the draft for review.');
+    }
+    const draft = exportPendingDrafts();
+    const backup = {
+      clients: draft.clients.filter(entry => entry.id === shadowId),
+      workouts: draft.workouts.filter(entry => entry.clientId === shadowId)
+    };
+    if (!preserveDraftReview(actor, backup, owned.storage)) {
+      throw Error('The draft backup could not be written. Download the draft before proceeding.');
+    }
+    // NULL versions make this an atomic insert-only recovery. The server checks
+    // write access, the canonical client, occupied dates and idempotent retries.
+    const changes = workouts.map(workout => ({ ...workoutRow(canonicalId, workout), expected_version: null }));
+    const { data: saved, error: saveError } = await sb.rpc('save_coach_workout_batch', { p_changes: changes });
+    const confirmed = new Set(((saved ?? []) as BatchAcknowledgement[])
+      .filter(result => result.updated_version).map(result => result.workout_id));
+    if (saveError || confirmed.size !== workouts.length || workouts.some(workout => !confirmed.has(workout.id))) {
+      throw Error('Recovery was not confirmed. Check trainer access and whether the dates are already scheduled. The draft is still available.');
+    }
+    if (!stillActive()) throw Error('The account changed while saving. Review the recovered workouts before retrying.');
+    if (current.current.find(client => client.id === shadowId) !== shadow) {
+      throw Error('The draft changed during recovery. Saved workouts and newer local edits need review.');
+    }
+    forgetClient(shadowId);
+    if (!pendingStrict()) setSync('saved');
+    await refreshRoster(canonicalId);
+  };
+
   const reviewDraft = loaded && profile && loadedFor.current === profile.id
     ? readDraftReview(profile.id, draftSession.current?.storage ?? null) : null;
-  return { clients, rosterSummaries, loadClient, setClients, forgetClient, loaded, sync, loadError, flush, refreshRoster, heldRecords, retryHeldRecord, recoverableDraft, reviewDraft, draftStorageWarning, exportPendingDrafts, restoreDrafts, discardDrafts };
+  return { clients, rosterSummaries, loadClient, setClients, forgetClient, loaded, sync, loadError, flush, refreshRoster, heldRecords, retryHeldRecord, recoverableDraft, reviewDraft, draftStorageWarning, exportPendingDrafts, recoverDuplicateWorkouts, restoreDrafts, discardDrafts };
 }

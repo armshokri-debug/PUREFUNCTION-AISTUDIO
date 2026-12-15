@@ -78,6 +78,25 @@ describe('isolated client creation', () => {
     expect(m.clientVersions.get(b.id)).toBe('v1');
   });
 
+  it('never writes workouts for a previously held duplicate and still saves other clients', async () => {
+    const duplicate = profile('Duplicate');
+    const canonical = profile('Canonical');
+    duplicate.workouts = [workout('draft', '2026-12-14')];
+    canonical.workouts = [workout('legitimate', '2026-12-14')];
+    const m = maps();
+    seedClient(m, canonical);
+    const t = transport();
+    const result = await syncRecords({
+      getList: () => [duplicate, canonical], maps: m, isCoach: true, heldClients: new Set([duplicate.id]),
+      actor: { id: 'trainer', clientId: null }, transport: t, requireActive: active
+    });
+    expect(result.failures).toEqual([]);
+    expect(t.insertClient).not.toHaveBeenCalled();
+    expect(t.saveWorkoutBatch).not.toHaveBeenCalled();
+    expect(t.insertWorkout).toHaveBeenCalledExactlyOnceWith(workoutRow(canonical.id, canonical.workouts[0]));
+    expect(m.pushedWorkouts.has('draft')).toBe(false);
+  });
+
   it('recognizes an already-committed create by exact readback without inserting twice', async () => {
     const a = profile('A');
     const m = maps();

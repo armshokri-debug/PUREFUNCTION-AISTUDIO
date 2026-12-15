@@ -228,6 +228,7 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/pf-phase1-db" --no-save --ignore-scripts @electric-sql/pglite@0.6.2
           PF_TEST_PGLITE_MODULE="$RUNNER_TEMP/pf-phase1-db/node_modules/@electric-sql/pglite" node supabase/qa/tests/phase1-coach-acceptance.cjs
+          PF_TEST_PGLITE_MODULE="$RUNNER_TEMP/pf-phase1-db/node_modules/@electric-sql/pglite" node supabase/qa/tests/head-coach-incident.cjs
           PF_TEST_PGLITE_MODULE="$RUNNER_TEMP/pf-phase1-db/node_modules/@electric-sql/pglite" node supabase/qa/tests/coach-feedback-acceptance.cjs
           PF_TEST_PGLITE_MODULE="$RUNNER_TEMP/pf-phase1-db/node_modules/@electric-sql/pglite" node supabase/qa/tests/roster-read-model-acceptance.cjs
       - run: node e2e/monitor-receiver.mjs
@@ -301,6 +302,7 @@ jobs:
           VITE_SUPABASE_URL: https://mock.supabase.co
           VITE_SUPABASE_ANON_KEY: anon
       - run: node e2e/cloud-flow.cjs dist-cloud
+      - run: node e2e/head-coach-incident.cjs dist-cloud
       - run: node e2e/program-template-preview.cjs dist-cloud
       - name: Verify review-only cloud transition against pinned baseline
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'feat/production-consolidation' || github.head_ref == 'feat/production-motion-health')

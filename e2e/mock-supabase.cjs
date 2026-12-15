@@ -44,14 +44,19 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
     if (c) db.profiles.push({ id: u.id, role: 'client', display_name: c.data.name, client_id: c.id });
   }
 
+  const ownsTestOrganization = (prof, client) => !!client && client.organization_id &&
+    db.orgOwners?.[client.organization_id] === prof?.id;
+  const mayReadClient = (prof, client) => !!client && (prof?.role === 'coach'
+    ? client.coach_id === prof.id || ownsTestOrganization(prof, client)
+    : client.id === prof?.client_id);
   const canRead = (prof, table, row) => {
     if (!prof) return false;
     if (prof.role === 'coach') {
-      if (table === 'clients') return row.coach_id === prof.id;
+      if (table === 'clients') return mayReadClient(prof, row);
       if (table === 'profiles') return row.id === prof.id || db.clients.some(c => c.id === row.client_id && c.coach_id === prof.id);
       if (table === 'exercises') return true;
       if (table === 'program_templates') return row.owner_id === prof.id;
-      return db.clients.some(c => c.id === row.client_id && c.coach_id === prof.id);
+      return db.clients.some(c => c.id === row.client_id && mayReadClient(prof, c));
     }
     if (table === 'profiles') return row.id === prof.id;
     if (table === 'clients') return row.id === prof.client_id;
@@ -80,6 +85,8 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       if (['select', 'order', 'on_conflict', 'limit', 'columns'].includes(k)) continue;
       let m = v.match(/^eq\.(.*)$/);
       if (m && String(row[k]) !== m[1]) return false;
+      m = v.match(/^ilike\.(.*)$/);
+      if (m && String(row[k]).toLowerCase() !== m[1].replace(/\\([\\%_])/g, '$1')) return false;
       m = v.match(/^in\.\((.*)\)$/);
       if (m) {
         const list = m[1].split(',').map((x) => x.replace(/^"|"$/g, ''));
@@ -340,7 +347,7 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
     // row, and a non-visible client is an empty result, never an error. The
     // summary ships exactly the closed field set the client transport validates.
     const canSeeClient = (profile, id) => !!id && db.clients.some(c => c.id === id &&
-      (c.coach_id === profile?.id || profile?.client_id === id));
+      mayReadClient(profile, c));
     const summaryDateWindow = (today, days) => {
       const cutoff = new Date(today + 'T00:00:00Z'); cutoff.setUTCDate(cutoff.getUTCDate() - days);
       return cutoff.toISOString().slice(0, 10);
@@ -488,7 +495,36 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       const args=JSON.parse(req.postData()||'{}'), c=db.clients.find(c=>c.id===args.p_client_id&&c.coach_id===args.p_expected_coach_id);
       if(!c||profileOf(args.p_new_coach_id)?.role!=='coach') return json(route,409,{message:'Assignment changed'});
       c.coach_id=args.p_new_coach_id; c.updated_at=new Date().toISOString();
+      if (c.organization_id) broadcast('clients', 'UPDATE', c);
       return json(route,200,true);
+    }
+    if (db.orgOwners && path === '/rest/v1/rpc/save_coach_workout_batch') {
+      const prof = profileOf(uidFrom(req));
+      const batch = JSON.parse(req.postData() || '{}').p_changes;
+      const staged = [];
+      const ack = [];
+      for (const { expected_version, ...row } of batch) {
+        if (prof?.role !== 'coach' || !db.clients.some(client => client.id === row.client_id && mayReadClient(prof, client))) {
+          return json(route, 403, { code: '42501' });
+        }
+        const found = db.workouts.find(existing => existing.id === row.id);
+        if (found) {
+          if (found.client_id !== row.client_id || found.date !== row.date || JSON.stringify(found.data) !== JSON.stringify(row.data))
+            return json(route, 409, { code: '40001' });
+          ack.push({ workout_id: found.id, updated_version: found.updated_at });
+          continue;
+        }
+        if (expected_version || [...db.workouts, ...staged].some(existing => existing.client_id === row.client_id && existing.date === row.date))
+          return json(route, 409, { code: '23505' });
+        const created = { ...row, updated_at: new Date().toISOString() };
+        staged.push(created);
+        ack.push({ workout_id: created.id, updated_version: created.updated_at });
+      }
+      for (const workout of staged) {
+        db.workouts.push(workout);
+        broadcast('workouts', 'INSERT', workout);
+      }
+      return json(route, 200, ack);
     }
     if (path === '/rest/v1/rpc/save_workout_results_secure') {
       const prof = profileOf(uidFrom(req)); const x = JSON.parse(req.postData() || '{}');
@@ -563,6 +599,10 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
               return json(route, 403, { code: '42501', message: 'Cannot assign exercise to another coach' });
           }
           if (!canWrite(prof, table, r)) return json(route, 403, { code: '42501', message: `new row violates row-level security policy for table "${table}"` });
+          if (table === 'clients' && r.email && rows.some(existing => existing.id !== r.id &&
+              existing.email?.toLowerCase() === r.email.toLowerCase())) {
+            return json(route, 409, { code: '23505', message: 'Client email unique constraint' });
+          }
           if (table === 'clients' && prof.role !== 'coach') {
             // Real database: INSERT ... ON CONFLICT also checks the INSERT policy (coach only), so a client can never POST here.
             return json(route, 403, { code: '42501', message: 'new row violates row-level security policy for table "clients"' });
