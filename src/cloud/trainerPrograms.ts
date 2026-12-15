@@ -31,7 +31,22 @@ export function useTrainerPrograms() {
 export async function saveTrainerProgram(program: TrainerProgram, revision: number | null) {
   if (!supabase) throw Error('Program Library is unavailable.');
   const { error } = await supabase.rpc('pf_save_trainer_program', { p_id: program.id, p_version: revision, p_data: program });
-  if (error) throw Error(error.code === '40001' ? 'Program changed or is unavailable. Reload programs before editing again.' : 'Could not save the program. Review the schedule and permissions.');
+  if (!error) return;
+  // The draft is never discarded: the editor keeps it and only shows the error.
+  if (error.code === '40001' || error.code === 'PT409') {
+    throw Error('Program changed or is unavailable. Reload programs before editing again. Your draft is still here.');
+  }
+  // Server messages are our own controlled sentences, so they are safe to show
+  // and make a permission or validation refusal diagnosable without a console.
+  const detail = typeof error.message === 'string' && /^[A-Za-z][A-Za-z ,.'-]{3,120}$/.test(error.message.trim())
+    ? error.message.trim() : '';
+  if (error.code === '42501') {
+    throw Error(`Your account cannot save programs${detail ? ` (${detail})` : ''}. Ask the Head Coach to confirm your trainer access. Your draft is still here.`);
+  }
+  if (error.code === '22023') {
+    throw Error(`The server rejected this program${detail ? `: ${detail}` : ''}. Your draft is still here.`);
+  }
+  throw Error(`Could not save the program${error.code ? ` (${error.code})` : ''}. Review the schedule and permissions. Your draft is still here.`);
 }
 
 export async function assignTrainerProgram(row: ProgramLibraryRow, clientId: string, selection: AssignmentSelection,
