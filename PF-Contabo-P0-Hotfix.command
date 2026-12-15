@@ -121,7 +121,12 @@ self_test() {
   hex() { printf "$1%.0s" {1..64}; }
   check() { if [ "$2" = "$3" ]; then printf 'PASS  %s\n' "$1"; else printf 'FAIL  %s\n      got: %s\n' "$1" "$2" >&2; failures=$((failures + 1)); fi; }
   has() { case "$1" in *"$2"*) return 0;; *) return 1;; esac; }
-  check_true() { if "$@"; then printf 'PASS  %s\n' "$1"; else printf 'FAIL  %s\n' "$1" >&2; failures=$((failures + 1)); fi; }
+  check_true() {
+    local label=$1
+    shift
+    if "$@"; then printf 'PASS  %s\n' "$label"
+    else printf 'FAIL  %s\n' "$label" >&2; failures=$((failures + 1)); fi
+  }
 
   local fixture="$WORKDIR/selftest.log"
   printf '%s %s %s %s\n' '2026-12-15T10:00:00Z' "$(hex a)" "$(hex b)" '2f3134f' > "$fixture"
