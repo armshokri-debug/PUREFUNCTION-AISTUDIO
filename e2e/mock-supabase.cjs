@@ -14,8 +14,7 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
   const realtimeLog = [];
   const cors = {
     'access-control-allow-origin': '*',
-    'access-control-allow-headers': '*',
-    'access-control-allow-methods': '*',
+    'access-control-allow-methods': 'GET, HEAD, POST, PATCH, DELETE, OPTIONS',
     'access-control-expose-headers': '*'
   };
   const json = (route, status, body) =>
@@ -101,7 +100,13 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
     const url = new URL(req.url());
     const path = url.pathname;
     const method = req.method();
-    if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    if (method === 'OPTIONS') {
+      // Authorization is a CORS non-wildcard request header. Mirror the
+      // preflight's explicit list for this browser-only synthetic origin.
+      return route.fulfill({ status: 204, headers: { ...cors,
+        'access-control-allow-headers': req.headers()['access-control-request-headers'] || 'authorization, apikey'
+      } });
+    }
     log.push(`${method} ${path}${url.search.slice(0, 100)}`);
 
     // ---------------- Edge Function: sign-up ----------------
