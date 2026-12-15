@@ -135,6 +135,20 @@ describe('authoritative scoped hydration', () => {
     }
   });
 
+  it('rechecks authorization and the profile write version before publishing a paginated snapshot', async () => {
+    for (const latest of [[], [{ updated_at: 'newer-version' }]]) {
+      const api = {
+        ...(fakeClient(() => ({ data: [tail] })) as object),
+        from: () => ({ select: (columns: string) => ({
+          eq: () => Promise.resolve({ data: columns === 'updated_at' ? latest : [clientRow] })
+        }) })
+      } as never;
+      const snapshot = readClientSnapshot(api, clientRow.id, () => false);
+      if (latest.length) await expect(snapshot).rejects.toThrow('The client changed while history was loading');
+      else await expect(snapshot).resolves.toBeNull();
+    }
+  });
+
   it('drops an in-flight read after its auth or scope was invalidated', async () => {
     let cancelled = false;
     const result = await readClientSnapshot(transport(() => {

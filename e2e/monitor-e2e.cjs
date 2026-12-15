@@ -73,12 +73,6 @@ const ALLOWED_KEYS = new Set([
   const { createMonitorReceiver, MONITOR_VERSION } = await import(
     `file://${RECEIVER.replace(/\\/g, '/')}`
   );
-  const receiver = createMonitorReceiver({
-    adminToken: 'synthetic-admin-token-0123456789',
-    allowedOrigins: ['https://monitor.qa.invalid']
-  });
-  const { url, port } = await receiver.listen(0, '127.0.0.1');
-
   const server = http.createServer((request, response) => {
     const uri = decodeURIComponent(request.url.split('?')[0]);
     let file = path.join(root, uri);
@@ -92,6 +86,11 @@ const ALLOWED_KEYS = new Set([
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
+  const receiver = createMonitorReceiver({
+    adminToken: 'synthetic-admin-token-0123456789',
+    allowedOrigins: [origin]
+  });
+  const { url, port } = await receiver.listen(0, '127.0.0.1');
 
   let browser;
   try {
@@ -102,30 +101,55 @@ const ALLOWED_KEYS = new Set([
       : [];
     const code = scripts.map((name) => fs.readFileSync(path.join(assets, name), 'utf8')).join('\n');
     ok(code.includes('monitor.qa.invalid'), 'the built bundle carries the configured monitoring endpoint');
-    ok(!/sb_secret_|SUPABASE_SERVICE_ROLE_KEY/.test(code), 'no privileged key is present in the bundle');
+    // Supabase's browser SDK contains the credential type prefixes. Check
+    // for an actual secret value or a JWT with a privileged role.
+    const jwtRole = token => {
+      try {
+        return JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).role;
+      } catch {
+        return undefined;
+      }
+    };
+    const bundledJwt = code.match(/eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g) ?? [];
+    ok(!/sb_secret_[A-Za-z0-9_-]{20,}/.test(code) &&
+      !bundledJwt.some(token => jwtRole(token) === 'service_role'), 'no privileged key is present in the bundle');
 
-    browser = await engine.launch();
+    browser = await engine.launch(engine === chromium && process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+      ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
+      : {});
     const context = await browser.newContext({ serviceWorkers: 'block' });
     const page = await context.newPage();
 
     // The app's real request is forwarded, byte for byte, to the real receiver.
     const delivered = [];
     await context.route(ENDPOINT, async (route) => {
-      const body = route.request().postData() ?? '';
-      delivered.push(body);
+      const request = route.request();
+      const method = request.method();
+      const body = request.postData() ?? '';
+      const headers = { origin };
+      if (method === 'OPTIONS') headers['access-control-request-method'] = 'POST';
+      if (method === 'POST') {
+        headers['content-type'] = 'application/json';
+        delivered.push(body);
+      }
       const forwarded = await fetch(`http://127.0.0.1:${port}/events`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body
+        method,
+        headers,
+        ...(method === 'POST' ? { body } : {})
       });
+      const cors = Object.fromEntries([...forwarded.headers].filter(([name]) => name.startsWith('access-control-')));
       await route.fulfill({
         status: forwarded.status,
-        headers: { 'access-control-allow-origin': origin },
+        headers: cors,
         body: forwarded.status === 204 ? '' : await forwarded.text()
       });
     });
 
     await page.goto(origin);
+    // Wait for receiver acknowledgement, since a browser request can be
+    // visible before its route callback has forwarded the POST.
+    const acknowledged = page.waitForResponse(response =>
+      response.url() === ENDPOINT && response.request().method() === 'POST', { timeout: 20000 }).catch(() => null);
     // A genuine application failure, raised through the app's installed handler.
     await page.evaluate(() => {
       setTimeout(() => {
@@ -133,10 +157,8 @@ const ALLOWED_KEYS = new Set([
       }, 0);
     });
 
-    const sent = await page
-      .waitForRequest((request) => request.url() === ENDPOINT, { timeout: 20000 })
-      .catch(() => null);
-    ok(Boolean(sent), 'a real page failure produced a delivery to the receiver');
+    const sent = await acknowledged;
+    ok(sent?.status() === 204, 'a real page failure produced an acknowledged delivery to the receiver');
 
     /* ---------- 3. payload shape ---------- */
     const raw = delivered.at(-1) ?? '';
