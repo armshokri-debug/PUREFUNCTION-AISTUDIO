@@ -88,7 +88,7 @@ describe('roster read model transport', () => {
     expect(calls[0]).toEqual({ fn: 'pf_client_workouts', args: { p_client: 'client-1', p_before_date: '2026-12-14', p_limit: 25 } });
     calls.length = 0;
     await fetchClientWorkoutsPage(fakeClient({ data: [] }), 'client-2', null, 0);
-    expect(calls[0].args.p_limit).toBe(60, 'a non-positive limit falls back to the default');
+    expect(calls[0].args.p_limit).toBe(60);
     calls.length = 0;
     await fetchClientWorkoutsPage(fakeClient({ data: [] }), 'client-2', null, 10_000);
     expect(calls[0].args.p_limit).toBe(HISTORY_MAX_LIMIT);
