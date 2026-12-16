@@ -20,11 +20,12 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
   const requestedHeaders = request =>
     request.headers()['access-control-request-headers'] || 'authorization, apikey, content-type, accept, x-client-info';
   const corsFor = request => ({
-    'access-control-allow-origin': '*',
+    'access-control-allow-origin': /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(request.headers().origin)
+      ? request.headers().origin : '*',
     'access-control-allow-methods': 'GET, HEAD, POST, PATCH, DELETE, OPTIONS',
     'access-control-allow-headers': requestedHeaders(request),
     'access-control-max-age': '600',
-    'access-control-expose-headers': '*',
+    'access-control-expose-headers': 'content-range, range, location, content-location, x-supabase-api-version',
     vary: 'Origin, Access-Control-Request-Headers, Access-Control-Request-Method'
   });
   const json = (route, status, body) =>

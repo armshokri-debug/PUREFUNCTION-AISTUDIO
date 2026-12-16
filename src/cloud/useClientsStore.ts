@@ -821,7 +821,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
    * Reconcile scoped IDs on focus and periodically, and reload complete workouts
    * when a new client enters this roster. Never replace unsaved local edits. */
   const reconcileRosterIds = useCallback(async (): Promise<boolean> => {
-    if (!supabase || !profile || !isCoach || !loaded || rosterChecking.current) return false;
+    if (navigator.onLine === false || !supabase || !profile || !isCoach || !loaded || rosterChecking.current) return false;
     if (summaries.current) return refreshRoster();
     if (inflightFlush.current || timer.current || pendingStrict()) return false;
     rosterChecking.current = true;
@@ -861,7 +861,9 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
   }, [isCoach, loaded, reconcileRosterIds]);
 
   useEffect(() => {
-    if (!supabase || !refreshRequest || refreshRequest.userId !== userId ||
+    // Focus, Realtime and the periodic check can run in a sibling tab
+    // while offline. The online handler requests a complete reconciliation.
+    if (navigator.onLine === false || !supabase || !refreshRequest || refreshRequest.userId !== userId ||
         completedRefresh.current === refreshRequest || !loaded || sync !== 'saved') return;
     const canApply = () => mounted.current && loadedFor.current === userId &&
       !inflightFlush.current && timer.current === null && !pendingStrict();

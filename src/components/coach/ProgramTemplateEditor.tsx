@@ -124,9 +124,13 @@ export const ProgramTemplateEditor: React.FC<{
   const [week, setWeek] = useState(1);
   const [exerciseQuery, setExerciseQuery] = useState('');
   const [reviewed, setReviewed] = useState('');
+  const initialDraft = React.useRef(draft);
   const modified = !!onDraft && JSON.stringify(snapshot) !== JSON.stringify(draft);
   React.useEffect(() => {
-    if (!modified) return;
+    if (!modified) {
+      if (onDraft && draft !== initialDraft.current) onDraft(draft);
+      return;
+    }
     onDraft?.(draft);
     const protect = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
     window.addEventListener('beforeunload', protect);

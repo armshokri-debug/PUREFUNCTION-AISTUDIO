@@ -1628,8 +1628,10 @@ async function measureOverflow(page) {
   await page.getByRole('button', {name:'Programs', exact:true}).first().click();
   await library.getByRole('button', {name:'Recover draft · Recovery rehearsal'}).click();
   ok(await draftName.inputValue() === 'Recovery rehearsal', 'trainer draft survives reload without a server write');
+  page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await library.waitFor();
+  ok(await library.getByRole('button', {name:/Recover draft/}).count() === 0, 'confirmed discard removes the recovered journal');
   const calendarSummary = page.locator('summary').filter({ hasText: 'Client calendar ·' });
   await calendarSummary.waitFor();
   const calendarDetails = calendarSummary.locator('..');

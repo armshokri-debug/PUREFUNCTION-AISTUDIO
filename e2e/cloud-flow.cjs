@@ -32,13 +32,22 @@ const today = iso(new Date());
 (async () => {
   const mock = createMock({ coachEmail: 'coach@example.com' });
   const b = await engine.launch(engine === chromium && process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {});
+  // Switching connectivity affects every page in this browser context.
+  // Drain previously issued reads before cutting the network. WebKit otherwise
+  // reports the interrupted preflight as an access-control page error.
+  const goOffline = async page => {
+    const context = page.context();
+    await Promise.all(context.pages().map(p => p.waitForLoadState('networkidle')));
+    await context.setOffline(true);
+    await Promise.all(context.pages().map(p => p.waitForFunction(() => !navigator.onLine)));
+  };
   const open = async (viewport) => {
     const ctx = await b.newContext({ viewport, serviceWorkers: 'block' });
     await ctx.route('https://mock.supabase.co/**', mock.handler);
     await ctx.routeWebSocket(/wss:\/\/mock\.supabase\.co\/.*/, mock.wsHandler);
     const p = await ctx.newPage();
     p.errors = [];
-    p.on('pageerror', (e) => p.errors.push(e.message));
+    p.on('pageerror', (e) => { console.error('page error at request', mock.log.length, e.message); p.errors.push(e.message); });
     await p.goto(`http://localhost:${PORT}/`);
     return p;
   };
@@ -58,6 +67,16 @@ const today = iso(new Date());
     await verify(p, email);
   };
   const shot = (p, n) => shots && p.screenshot({ path: `${shots}/${n}.png` });
+  // Wait for the persisted row, not a fixed delay after a keypress.
+  // Keep every subsequent data, ordering and isolation assertion.
+  const persistedClient = async (matches) => {
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      if (mock.db.clients.some(matches)) return;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    throw Error('Expected client change was not persisted within 10 seconds');
+  };
   const waitForSavedWorkout = async (id, field, value) => {
     const stop = Date.now() + 10_000;
     while (Date.now() < stop) {
@@ -205,7 +224,7 @@ const today = iso(new Date());
   const emailBox = C.locator('input[type=email]');
   await emailBox.fill('Ryan@Example.com');
   await C.getByRole('button', { name: 'Save changes' }).click();
-  await C.waitForTimeout(1500);
+  await persistedClient(c => c.email === 'ryan@example.com');
   const ryanRow = mock.db.clients.find((c) => c.email === 'ryan@example.com');
   ok(!!ryanRow, 'coach corrected the email; saved lower-cased');
   ok(ryanRow && ryanRow.data && ryanRow.data.inBody.weight === 0, 'new client has empty assessment data (no sample numbers)');
@@ -221,7 +240,7 @@ const today = iso(new Date());
   await C.getByRole('button', { name: 'Edit Client', exact: true }).click();
   await C.getByLabel('Morning email on workout days').uncheck();
   await C.getByRole('button', { name: 'Save changes' }).click();
-  await C.waitForTimeout(1200);
+  await persistedClient(c => c.id === ryanRow.id && c.data.emailReminders === false);
   ok(mock.db.clients.find((c) => c.id === ryanRow.id).data.emailReminders === false, 'coach can turn off morning emails for a client');
 
   // build a workout for today
@@ -273,7 +292,7 @@ const today = iso(new Date());
   ok(await waitForSavedWorkout(w.id, 'reps', '8-10'), 'repetition range persists');
 
   // Offline edits must remain local until reconnection, then persist without reload.
-  await C.context().setOffline(true);
+  await goOffline(C);
   await setsField.fill('5');
   await setsField.blur();
   await C.waitForTimeout(1200);
@@ -343,7 +362,7 @@ const today = iso(new Date());
   ok(context.limitationsText === newLimits && context.limitations[0].kind === 'equipment',
     'limitations autosave preserves existing equipment rules');
 
-  await C.context().setOffline(true);
+  await goOffline(C);
   await C.evaluate(() => window.dispatchEvent(new Event('offline')));
   const offlineGoals = newGoals + '\n\nOffline follow-up';
   await goalText.fill(offlineGoals);
@@ -876,7 +895,7 @@ const today = iso(new Date());
   await C.locator('form button[type=submit]').click();
   await C.waitForTimeout(800);
   await C.getByRole('button', { name: 'Close', exact: true }).last().click();
-  await C.waitForTimeout(800);
+  await persistedClient(c => c.email === 'casey.pri@example.invalid');
   const caseyRow = mock.db.clients.find((c) => c.email === 'casey.pri@example.invalid');
   ok(!!caseyRow, 'pri: created second synthetic client for isolation check');
 
@@ -904,8 +923,7 @@ const today = iso(new Date());
   await C.keyboard.type('Casey baseline note');
   await C.keyboard.press('Enter');
   await C.keyboard.type('Line two');
-  await C.waitForTimeout(1200);
-
+  await persistedClient(c => c.id === caseyRow.id && c.data.priTests?.[0]?.notes === 'Casey baseline note\nLine two');
   const savedCasey = mock.db.clients.find((c) => c.id === caseyRow.id);
   ok(
     savedCasey &&
@@ -969,7 +987,7 @@ const today = iso(new Date());
 
   // Edit ONLY ADT notes and preserve all other tests/fields
   await ryanAdtNotes.fill('Updated line 1\nUpdated line 2\nUpdated line 3');
-  await C.waitForTimeout(1200);
+  await persistedClient(c => c.id === ryanRow.id && c.data.priTests?.[0]?.notes === 'Updated line 1\nUpdated line 2\nUpdated line 3');
   const ryanAfterEdit = mock.db.clients.find((c) => c.id === ryanRow.id);
   ok(
     ryanAfterEdit.data.priTests[0].notes === 'Updated line 1\nUpdated line 2\nUpdated line 3' &&
@@ -986,7 +1004,7 @@ const today = iso(new Date());
   // Create snapshot via Complete Assessment and confirm snapshot retains PRI notes while earlier snapshot is untouched
   await C.getByRole('button', { name: /6\. Video/ }).click();
   await C.getByRole('button', { name: 'Complete Assessment' }).click();
-  await C.waitForTimeout(1200);
+  await persistedClient(c => c.id === ryanRow.id && c.data.assessments?.some(a => a.date === today));
   const ryanAfterSnap = mock.db.clients.find((c) => c.id === ryanRow.id);
   const snapOlder = ryanAfterSnap.data.assessments.find((a) => a.date === '2026-10-01');
   const snapToday = ryanAfterSnap.data.assessments.find((a) => a.date === today);
@@ -1015,7 +1033,7 @@ const today = iso(new Date());
 
   // Clearing notes persists empty string and does NOT mutate earlier snapshots
   await ryanAdtNotes.fill('');
-  await C.waitForTimeout(1200);
+  await persistedClient(c => c.id === ryanRow.id && c.data.priTests?.[0]?.notes === '');
   await C.reload();
   await goToClientsList();
   await C.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
@@ -1084,7 +1102,7 @@ const today = iso(new Date());
   await C.getByPlaceholder('jordan.taylor@example.com').fill('alias.guard@gmail.com');
   await C.locator('form').getByRole('button', { name: 'Add client', exact: true }).click();
   await C.getByRole('button', { name: 'Close', exact: true }).last().click();
-  await C.waitForTimeout(1000);
+  await persistedClient(c => c.email === 'alias.guard@gmail.com');
   const aliasRow = mock.db.clients.find((c) => c.email === 'alias.guard@gmail.com');
   ok(Boolean(aliasRow), 'clients safety: created Gmail client saved to cloud');
 
@@ -1112,7 +1130,7 @@ const today = iso(new Date());
 
   // Archive works without deleting DB record, Auth account, or storage files, and persists after refresh
   await C.getByRole('menuitem', { name: 'Archive', exact: true }).click();
-  await C.waitForTimeout(800);
+  await persistedClient(c => c.id === aliasRow.id && c.data.archived === true);
   const archivedAlias = mock.db.clients.find((c) => c.id === aliasRow.id);
   ok(Boolean(archivedAlias && archivedAlias.data.archived === true), 'clients safety: Archive marks client archived without deleting row');
   ok(mock.db.users.some((u) => u.id === aliasAuthId) && mock.db.profiles.some((p) => p.id === aliasAuthId), 'clients safety: Archive preserves linked Auth account and profile');
@@ -1126,7 +1144,7 @@ const today = iso(new Date());
   await C.getByRole('tab', { name: 'Archived (1)', exact: true }).click();
   await C.locator('section[aria-label="Client list"]').getByText('Alias Guard', { exact: true }).first().waitFor();
   await C.getByRole('button', { name: 'Restore Client', exact: true }).click();
-  await C.waitForTimeout(800);
+  await persistedClient(c => c.id === aliasRow.id && !c.data.archived);
   const restoredAlias = mock.db.clients.find((c) => c.id === aliasRow.id);
   ok(Boolean(restoredAlias && !restoredAlias.data.archived), 'clients safety: Restore returns archived client to active list intact');
 
@@ -1157,7 +1175,7 @@ const today = iso(new Date());
   await C.getByPlaceholder('jordan.taylor@example.com').fill('isolation.guard@example.com');
   await C.locator('form').getByRole('button', { name: 'Add client', exact: true }).click();
   await C.getByRole('button', { name: 'Close', exact: true }).last().click();
-  await C.waitForTimeout(1200);
+  await persistedClient(c => c.email === 'isolation.guard@example.com');
   ok(Boolean(mock.db.clients.find(c => c.email === 'isolation.guard@example.com')),
     'conflict isolation: unrelated client creation still saves while another record is held');
   ok(await C.getByRole('heading', { name: 'Some changes need review', exact: true }).isVisible(),
@@ -1271,7 +1289,7 @@ const today = iso(new Date());
   const newRecoveryPage = async () => {
     const page = await C.context().newPage();
     page.errors = [];
-    page.on('pageerror', (e) => page.errors.push(e.message));
+    page.on('pageerror', (e) => { console.error('recovery page error at request', mock.log.length, e.message); page.errors.push(e.message); });
     // Start every recovery page from the default workspace view: persisted UI
     // state (last tab, last open client, last section) must not decide where
     // the page lands. Only UI keys are cleared — the stored account draft is
@@ -1296,7 +1314,7 @@ const today = iso(new Date());
   const RC = await newRecoveryPage();
   const setsRC = await openRecoveryBuilder(RC);
   // Offline makes the interrupted session deterministic: no request can save it.
-  await RC.context().setOffline(true);
+  await goOffline(RC);
   await setsRC.fill('13');
   await setsRC.blur();
   const rcJournal = await RC.evaluate(() => Object.keys(localStorage).filter(key => key.includes('pf.cloud.pending.v1.') && key.includes('.tab.') && !key.endsWith('.review')).find(key => {
@@ -1322,7 +1340,7 @@ const today = iso(new Date());
   // must not write anything to the server.
   const RD = await newRecoveryPage();
   const setsRD = await openRecoveryBuilder(RD);
-  await RD.context().setOffline(true);
+  await goOffline(RD);
   await setsRD.fill('9');
   await setsRD.blur();
   await RD.close();
