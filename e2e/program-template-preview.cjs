@@ -5,6 +5,7 @@ const engine = process.env.PF_BROWSER === 'webkit' ? webkit : chromium;
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const { trackRequests, reloadSettled, settle } = require('./cloud-boundaries.cjs');
 const createMock = require('./mock-supabase.cjs');
 
 const root = process.argv[2];
@@ -254,6 +255,7 @@ async function measureOverflow(page) {
       viewport: { width: 1440, height: 900 },
       serviceWorkers: 'block'
     });
+    trackRequests(context);
     await context.route('**/*', (route) =>
       new URL(route.request().url()).origin === new URL(appUrl).origin ? route.continue() : route.abort()
     );
@@ -478,7 +480,7 @@ async function measureOverflow(page) {
 
   if (process.env.PF_COACH_ROLLBACK_SMOKE === '1') {
     trainerLibrary = true; // the upgraded backend advertises the new library
-    await page.reload();
+    await reloadSettled(page);
     await page.getByRole('button', {name:'Programs', exact:true}).first().click();
     await page.getByLabel('Saved template').waitFor();
     ok(await page.getByRole('region', {name:'Trainer Program Library'}).count() === 0,
@@ -496,7 +498,7 @@ async function measureOverflow(page) {
   const retryClientsBefore = JSON.stringify(mock.db.clients);
   const retryTemplatesBefore = JSON.stringify(mock.db.program_templates);
 
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: 'Programs' }).first().click();
 
   const retryBtn = page.getByRole('button', { name: /Retry|Retrying/ });
@@ -892,7 +894,7 @@ async function measureOverflow(page) {
   );
 
   // 1. Create and save a template from synthetic client workouts
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: 'Programs' }).first().click();
   await page.getByLabel('Program for client').selectOption('client-syn-1');
   await page.getByRole('button', { name: 'Create template', exact: true }).click();
@@ -906,7 +908,7 @@ async function measureOverflow(page) {
   ok(!!savedTplRow && savedTplRow.data.days.length === 2, 'lifecycle: saved template persisted in mock program_templates');
 
   // 2. Reload and verify saved template and prescriptions remain
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: 'Programs' }).first().click();
   await page.getByLabel('Program for client').selectOption('client-syn-1');
   const savedSelect = page.getByLabel('Saved template');
@@ -985,6 +987,7 @@ async function measureOverflow(page) {
   ok(JSON.stringify(mock.db.workouts) === beforeRetry, 'duplicate assignment does not write or add blocks');
 
   // Sign in from a clean browser context to verify persistence without a cached session.
+  await settle(page.context());
   await page.context().close();
   page = await openSession();
   await page.getByRole('tab', { name: 'I’m the coach' }).click();
@@ -1195,7 +1198,7 @@ async function measureOverflow(page) {
 
   // 8d. Reload and verify edited template + unit round-trip persist
   templateUpdateRpcMode = 'ok';
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: 'Programs' }).first().click();
   await page.getByLabel('Program for client').selectOption('client-syn-1');
   await page.getByLabel('Saved template').selectOption(savedTplRow.id);
@@ -1307,7 +1310,7 @@ async function measureOverflow(page) {
     { id: 'tpl-other-owner', owner_id: otherCoachUuid, data: { ...weekTemplate, id: 'tpl-other-owner', name: 'Other Coach Template' }, created_at: '2026-11-02T10:00:00.000Z' },
     { id: 'tpl-no-owner', owner_id: null, data: { ...weekTemplate, id: 'tpl-no-owner', name: 'Unowned Template' }, created_at: '2026-11-03T10:00:00.000Z' }
   ];
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: 'Programs' }).first().click();
   await page.getByLabel('Program for client').selectOption('client-syn-1');
   const attrSelect = page.getByLabel('Saved template');
@@ -1335,7 +1338,7 @@ async function measureOverflow(page) {
 
   // 9c. Empty display_name on signed-in profile falls back honestly without leaking email/UUID
   coachProfile.display_name = '';
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: 'Programs' }).first().click();
   await page.getByLabel('Program for client').selectOption('client-syn-1');
   await page.getByLabel('Saved template').selectOption('tpl-week');
@@ -1350,7 +1353,7 @@ async function measureOverflow(page) {
   // 9d. Long unbroken designer name wraps cleanly with zero horizontal overflow/clipping at 375, 768, 1024, 1440px
   const longDesignerName = 'CoachSuperLongUnbrokenDesignerAttributionNameForResponsiveWrappingCheck_0123456789ABCDEF';
   coachProfile.display_name = longDesignerName;
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: 'Programs' }).first().click();
   await page.getByLabel('Program for client').selectOption('client-syn-1');
   await page.getByLabel('Saved template').selectOption('tpl-week');
@@ -1403,7 +1406,7 @@ async function measureOverflow(page) {
 
   // ---------------- Template Duplication ----------------
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: 'Programs' }).first().click();
   await page.getByLabel('Program for client').selectOption('client-syn-1');
   const dupSelect = page.getByLabel('Saved template');
@@ -1533,7 +1536,7 @@ async function measureOverflow(page) {
   );
 
   // 10e. Persists across reload and edits independently from source template
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: 'Programs' }).first().click();
   await page.getByLabel('Program for client').selectOption('client-syn-1');
   await dupSelect.selectOption(dupRow.id);
@@ -1545,7 +1548,7 @@ async function measureOverflow(page) {
   await editor.getByRole('button', { name: 'Save changes' }).click();
   await page.getByText('Updated template Independent Edited Copy.').waitFor();
 
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: 'Programs' }).first().click();
   await page.getByLabel('Program for client').selectOption('client-syn-1');
   await dupSelect.selectOption(dupRow.id);
@@ -1618,13 +1621,13 @@ async function measureOverflow(page) {
   }
 
   trainerLibrary = true;
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', {name:'Programs', exact:true}).first().click();
   const library = page.getByRole('region', { name: 'Trainer Program Library' });
   await library.getByRole('button', { name: 'New Program' }).click();
   const draftName = page.getByLabel('Edit template name');
   await draftName.fill('Recovery rehearsal');
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', {name:'Programs', exact:true}).first().click();
   await library.getByRole('button', {name:'Recover draft · Recovery rehearsal'}).click();
   ok(await draftName.inputValue() === 'Recovery rehearsal', 'trainer draft survives reload without a server write');
@@ -1671,7 +1674,7 @@ async function measureOverflow(page) {
     data: { id: 'occupied-assistant-slot', date: '2027-03-01', title: 'Keep this workout', status: 'planned', focus: '', blocks: [] },
     updated_at: new Date().toISOString(),
   });
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', {name:'Programs', exact:true}).first().click();
   await page.getByText('Assignment assistant', {exact:true}).click();
   const request = page.getByLabel('Assignment request');
@@ -1715,7 +1718,7 @@ async function measureOverflow(page) {
     Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: LocalSpeech });
   });
   assignedRequest = undefined;
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', {name:'Programs', exact:true}).first().click();
   await page.getByText('Assignment assistant', {exact:true}).click();
   await page.getByRole('button', {name:'Dictate on device'}).click();

@@ -5,6 +5,7 @@ const engine = process.env.PF_BROWSER === 'webkit' ? webkit : chromium;
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const { trackRequests, reloadSettled, goOffline } = require('./cloud-boundaries.cjs');
 const createMock = require('./mock-supabase.cjs');
 
 const root = process.argv[2];
@@ -32,40 +33,6 @@ const today = iso(new Date());
 (async () => {
   const mock = createMock({ coachEmail: 'coach@example.com' });
   const b = await engine.launch(engine === chromium && process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {});
-  // Updating the mock row precedes delivery of the response and any
-  // Realtime-triggered read. Reloading in that window aborts WebKit fetches.
-  // Track the whole context, including sibling tabs sharing connectivity.
-  const drains = new WeakMap();
-  const trackRequests = context => {
-    const active = new Set();
-    let changed = Date.now();
-    context.on('request', request => {
-      if (request.url().startsWith('https://mock.supabase.co/')) {
-        active.add(request);
-        changed = Date.now();
-      }
-    });
-    const done = request => { if (active.delete(request)) changed = Date.now(); };
-    context.on('requestfinished', done);
-    context.on('requestfailed', done);
-    drains.set(context, async () => {
-      const start = Date.now();
-      while (active.size || Date.now() - Math.max(start, changed) < 350) {
-        if (Date.now() - start > 15000) throw Error('Cloud requests did not settle before navigation');
-        await new Promise(resolve => setTimeout(resolve, 25));
-      }
-    });
-  };
-  const reloadSettled = async page => {
-    await drains.get(page.context())();
-    await page.reload();
-  };
-  const goOffline = async page => {
-    const context = page.context();
-    await drains.get(context)();
-    await context.setOffline(true);
-    await Promise.all(context.pages().map(p => p.waitForFunction(() => !navigator.onLine, null, {polling: 50})));
-  };
   const open = async (viewport) => {
     const ctx = await b.newContext({ viewport, serviceWorkers: 'block' });
     trackRequests(ctx);
