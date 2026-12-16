@@ -1,19 +1,19 @@
 #!/bin/bash
-# PF-Contabo-P0-Hotfix.command  ·  Pure Function  ·  P0 Head Coach sync hotfix
+# PF-Contabo-Program-Release.command  ·  Pure Function
 #
 # Standalone macOS launcher. Runs from Downloads with no repository checkout:
 # it fetches the pinned commit from GitHub into a private scratch directory,
 # verifies the commit and tree, builds twice, and drives the installed signed
 # release chain. Application code is used exactly as reviewed at the pin.
 #
-# PIN      3e8639d11d3d9a3fcc99efa2c8dab0852fd5db34
-# PARENT   2f3134f425c4329e09fd2eeef19c1bdafc3ca7a4, verified through the host
+# PIN      918c86e-via-branch head, i.e. the reviewed program-persistence release
+# PARENT   3e8639d11d3d9a3fcc99efa2c8dab0852fd5db34, verified through the host
 #
-#   bash PF-Contabo-P0-Hotfix.command                 build → prepare → ACTIVATE → verify
-#   bash PF-Contabo-P0-Hotfix.command --prepare-only  build → prepare → seal only (default delivery)
-#   bash PF-Contabo-P0-Hotfix.command --config-only   show the verified backend only
-#   bash PF-Contabo-P0-Hotfix.command --self-test     offline logic checks
-#   bash PF-Contabo-P0-Hotfix.command rollback        roll back the live release
+#   bash PF-Contabo-Program-Release.command                 build → prepare → ACTIVATE → verify
+#   bash PF-Contabo-Program-Release.command --prepare-only  build → prepare → seal only (default)
+#   bash PF-Contabo-Program-Release.command --config-only   show the verified backend only
+#   bash PF-Contabo-Program-Release.command --self-test     offline logic checks
+#   bash PF-Contabo-Program-Release.command rollback        roll back the live release
 #
 # The signed production predecessor is verified through the installed host chain
 # over SSH before anything is built; the backend endpoint must pass the recorded
@@ -21,12 +21,11 @@
 # without the chain's own typed ACTIVATE prompt, and no database is written here.
 set -euo pipefail
 
-PIN=3e8639d11d3d9a3fcc99efa2c8dab0852fd5db34
+PIN=918c86e
 STAMP=${PIN:0:7}
-# The release this hotfix replaces. Recorded in every receipt and used to
-# confirm the live build; the chain independently binds the live pointer as the
-# packet parent and refuses if it moves.
-PREDECESSOR=2f3134f425c4329e09fd2eeef19c1bdafc3ca7a4
+# The release this candidate replaces: the P0 Head Coach synchronization hotfix.
+# Recorded in every receipt and confirmed against the host before any build.
+PREDECESSOR=3e8639d11d3d9a3fcc99efa2c8dab0852fd5db34
 PREDECESSOR_SHORT=${PREDECESSOR:0:7}
 ORIGIN=https://app.pure-function.com
 REPO_URL=https://github.com/armshokri-debug/PUREFUNCTION-AISTUDIO.git
