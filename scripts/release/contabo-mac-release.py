@@ -99,13 +99,19 @@ def remote(args, *, interactive=False, payload=None, capture=False):
         markers = []
         print("Contabo: enter the existing sudo password if requested.", file=sys.stderr, flush=True)
         with subprocess.Popen(command, stdout=subprocess.PIPE) as connection:
-            for line in connection.stdout:
-                match = re.search(rb"PF_(?:INVENTORY |PREPARED |ALREADY_READY)[ -~]*", line)
-                if match:
-                    markers.append(match[0].decode().strip())
-                else:
-                    sys.stderr.buffer.write(line)
-                    sys.stderr.buffer.flush()
+            # sudo prompts have no terminating newline. Forward bytes as
+            # they arrive, keeping only one bounded line for marker parsing.
+            line = b""
+            while chunk := connection.stdout.read1(4096):
+                sys.stderr.buffer.write(chunk)
+                sys.stderr.buffer.flush()
+                line += chunk
+                parts = line.split(b"\n")
+                line = parts.pop()[-4096:]
+                for complete in parts:
+                    match = re.search(rb"PF_(?:INVENTORY |PREPARED |ALREADY_READY)[ -~]*", complete)
+                    if match:
+                        markers.append(match[0].decode().strip())
             need(connection.wait() == 0, "REMOTE_HOLD")
         return markers
     return run(command, input=payload, stdout=subprocess.PIPE if capture else None).stdout
@@ -264,12 +270,13 @@ def packet(directory, dist, commit, parent):
     return hashlib.sha256(raw).hexdigest(), sizes
 
 
-def release(directory, args):
+def release(directory, args, *, expected_parent=None):
     binary = openssl()
     secret = open_key(binary, create=False)
     parent = remote(["/usr/bin/readlink", STORE + "/live"], capture=True).decode().strip().split("/")
     need(len(parent) == 3 and parent[0] == "releases" and parent[2] == "web" and
          bool(HEX64.fullmatch(parent[1])), "ACTIVE_CHAIN_POINTER")
+    need(expected_parent is None or parent[1] == expected_parent, "ACTIVE_POINTER_CHANGED")
     release_id, sizes = packet(directory, args.dist, args.commit, parent[1])
     sign(binary, secret, directory / "manifest.json", directory / "manifest.sig")
     sealed = intake(release_id)
@@ -282,6 +289,8 @@ def release(directory, args):
     need(len(marker) == 1 and re.fullmatch("PF_PREPARED " + release_id + r" [a-f0-9]{64}", marker[0]),
          "RELEASE_SEAL")
     print(marker[0], flush=True)
+    if args.mode == "prepare":
+        return marker[0].split()[-1]
     if args.mode == "release" and input("Activate this reviewed release? Type ACTIVATE: ") == "ACTIVATE":
         seal = marker[0].split()[-1]
         approve(binary, secret, directory, "ACTIVATE " + release_id + " " + seal)

@@ -73,7 +73,15 @@ async function measureOverflow(page) {
   let templateGetOverride = null;
   let templateGetCount = 0;
   let failNextTemplateSave = false;
-  let delayNextTemplateSaveMs = 0;
+  // Keep mock responses pending until the browser has attempted both
+  // submissions. Fixed delays race WebKit on slower hosts.
+  const holdResponse = () => {
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    return { pending, release };
+  };
+  const retryGate = holdResponse(), editGate = holdResponse(), copyGate = holdResponse();
+  let delayNextTemplateSave = false;
   const templatePostCalls = [];
   let templateUpdateRpcMode = 'ok';
   const templateRpcCalls = [];
@@ -140,7 +148,7 @@ async function measureOverflow(page) {
       const body = JSON.parse(req.postData() || '{}');
       templateRpcCalls.push(body);
       if (templateUpdateRpcMode === 'delay-ok') {
-        await new Promise((r) => setTimeout(r, 300));
+        await editGate.pending;
       }
       if (templateUpdateRpcMode === 'conflict') {
         return route.fulfill({
@@ -204,10 +212,9 @@ async function measureOverflow(page) {
     }
     if (req.method() === 'POST' && url.pathname === '/rest/v1/program_templates') {
       templatePostCalls.push(JSON.parse(req.postData() || '{}'));
-      if (delayNextTemplateSaveMs > 0) {
-        const delayMs = delayNextTemplateSaveMs;
-        delayNextTemplateSaveMs = 0;
-        await new Promise((r) => setTimeout(r, delayMs));
+      if (delayNextTemplateSave) {
+        delayNextTemplateSave = false;
+        await copyGate.pending;
       }
       if (failNextTemplateSave) {
         failNextTemplateSave = false;
@@ -228,7 +235,7 @@ async function measureOverflow(page) {
         });
       }
       if (templateGetMode === 'delay-ok') {
-        await new Promise((r) => setTimeout(r, 300));
+        await retryGate.pending;
       }
       if (templateGetOverride) {
         return route.fulfill({
@@ -520,10 +527,11 @@ async function measureOverflow(page) {
   templateGetCount = 0;
   await retryBtn.focus();
   await page.keyboard.press('Space');
-  await page.waitForTimeout(50);
+  await page.getByText('Loading program templates…').waitFor();
   ok(await page.getByText('Loading program templates…').isVisible(), 'pending retry shows loading feedback');
   ok(await retryBtn.isDisabled(), 'Retry button is disabled while request is pending');
   await retryBtn.click({ force: true });
+  retryGate.release();
   await page.getByLabel('Saved template').waitFor();
   ok(templateGetCount === 1, `pending retry prevents duplicate requests (count=${templateGetCount})`);
   ok((await page.getByText('Program templates could not load.').count()) === 0, 'loading error clears after successful retry');
@@ -1157,6 +1165,7 @@ async function measureOverflow(page) {
   await page.waitForTimeout(40);
   ok(await saveChangesBtn.isDisabled(), 'edit: save button disabled while request is pending');
   await saveChangesBtn.click({ force: true });
+  editGate.release();
   await page.getByText('Updated template Edited Week Template.').waitFor();
 
   ok(templateRpcCalls.length - rpcStart === 1, `edit: duplicate submission prevented (rpcCount=${templateRpcCalls.length - rpcStart})`);
@@ -1470,7 +1479,7 @@ async function measureOverflow(page) {
 
   // 10d. Double-submission prevention, DB-default owner, selection after save, fresh IDs & cleared results
   const postStartDup = templatePostCalls.length;
-  delayNextTemplateSaveMs = 300;
+  delayNextTemplateSave = true;
   const createCopyBtn = dupForm.getByRole('button', { name: /Create copy|Creating copy/ });
   await createCopyBtn.click();
   await page.waitForTimeout(40);
@@ -1480,6 +1489,7 @@ async function measureOverflow(page) {
     'duplicate: Cancel disabled while saving'
   );
   await createCopyBtn.click({ force: true });
+  copyGate.release();
   await page.getByText('Created template copy Retryable Copy.').waitFor();
 
   ok(
@@ -1611,6 +1621,15 @@ async function measureOverflow(page) {
   await page.reload();
   await page.getByRole('button', {name:'Programs', exact:true}).first().click();
   const library = page.getByRole('region', { name: 'Trainer Program Library' });
+  await library.getByRole('button', { name: 'New Program' }).click();
+  const draftName = page.getByLabel('Edit template name');
+  await draftName.fill('Recovery rehearsal');
+  await page.reload();
+  await page.getByRole('button', {name:'Programs', exact:true}).first().click();
+  await library.getByRole('button', {name:'Recover draft · Recovery rehearsal'}).click();
+  ok(await draftName.inputValue() === 'Recovery rehearsal', 'trainer draft survives reload without a server write');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await library.waitFor();
   const calendarSummary = page.locator('summary').filter({ hasText: 'Client calendar ·' });
   await calendarSummary.waitFor();
   const calendarDetails = calendarSummary.locator('..');

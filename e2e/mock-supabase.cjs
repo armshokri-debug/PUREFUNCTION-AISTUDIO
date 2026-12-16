@@ -107,13 +107,14 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
 
   async function handler(route) {
     const req = route.request();
+    const cors = corsFor(req);
     const url = new URL(req.url());
     const path = url.pathname;
     const method = req.method();
     if (method === 'OPTIONS') {
       // Authorization is a CORS non-wildcard request header. Mirror the
       // preflight's explicit list for this browser-only synthetic origin.
-      return route.fulfill({ status: 204, headers: corsFor(req) });
+      return route.fulfill({ status: 204, headers: cors });
     }
     log.push(`${method} ${path}${url.search.slice(0, 100)}`);
 
@@ -286,7 +287,7 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       }
       return json(route, 400, { error: 'unsupported' });
     }
-    if (path === '/auth/v1/logout') return route.fulfill({ status: 204, headers: corsFor(req) });
+    if (path === '/auth/v1/logout') return route.fulfill({ status: 204, headers: cors });
     if (path === '/auth/v1/user') {
       const u = db.users.find((u) => u.id === uidFrom(req));
       return u ? json(route, 200, sessionFor(u).user) : json(route, 401, {});

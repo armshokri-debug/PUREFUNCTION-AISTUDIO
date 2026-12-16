@@ -1,5 +1,6 @@
+import { DRAFT_MAX_AGE_MS } from '../../cloud/draftRecovery';
 import { trainingContextText } from '../../lib/trainingContextText';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Plus } from 'lucide-react';
 import { assignTrainerProgram, saveTrainerProgram, useTrainerPrograms, useTrainingContext } from '../../cloud/trainerPrograms';
 import { useSession } from '../../cloud/Session';
@@ -146,7 +147,32 @@ function ClientAssignment({ row, clients, initialClient, intent, onFlush, onAssi
   </section>;
 }
 
-export function TrainerProgramLibrary({ clients, client, onFlush, onAssigned, fallback, footer, assignmentOnly = false }: {
+// One key per editor, so separate tabs cannot overwrite one another.
+function pendingPrograms(prefix: string) {
+  const found: { key: string; template: TrainerProgram; revision: number | null }[] = [];
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(prefix)) continue;
+      try {
+        const entry = JSON.parse(localStorage.getItem(key) ?? 'null');
+        if (!Number.isFinite(entry?.at) || entry.at > Date.now()) continue;
+        if (Date.now() - entry.at > DRAFT_MAX_AGE_MS) { localStorage.removeItem(key); continue; }
+        if (typeof entry.template?.id === 'string' && typeof entry.template.name === 'string' &&
+            entry.template.library?.duration && Array.isArray(entry.template.days) &&
+            (entry.revision === null || Number.isSafeInteger(entry.revision)))
+          found.push({ ...entry, key });
+      } catch { /* Leave unreadable entries intact. */ }
+    }
+  } catch { /* The editor warns if storage is unavailable. */ }
+  return found;
+}
+
+export function TrainerProgramLibrary(props: Parameters<typeof ScopedProgramLibrary>[0]) {
+  const { profile } = useSession();
+  return <ScopedProgramLibrary key={JSON.stringify([profile?.id, props.client?.id])} {...props} />;
+}
+
+function ScopedProgramLibrary({ clients, client, onFlush, onAssigned, fallback, footer, assignmentOnly = false }: {
   clients: ClientProfile[]; client?: ClientProfile; onFlush?: () => Promise<boolean>;
   onAssigned?: () => void; fallback?: ReactNode; footer?: ReactNode; assignmentOnly?: boolean;
 }) {
@@ -169,6 +195,25 @@ export function TrainerProgramLibrary({ clients, client, onFlush, onAssigned, fa
   const readyPrograms = rows.filter(isReady);
   const activeClients = clients.filter(person => !person.archived);
   const [editing, setEditing] = useState<{ template: TrainerProgram; row?: ProgramLibraryRow }>();
+  const scope = 'pf.program.v1.' + JSON.stringify([profile?.id, client?.id]) + ':';
+  const draftKey = useRef('');
+  const [storageError, setStorageError] = useState(false);
+  const revision = editing?.row?.revision ?? null;
+  const protectDraft = useCallback((template: TrainerProgram) => {
+    if (!profile?.id) return;
+    try {
+      if (!draftKey.current.startsWith(scope)) draftKey.current = scope + crypto.randomUUID();
+      localStorage.setItem(draftKey.current, JSON.stringify({ template, revision, at: Date.now() }));
+      setStorageError(false);
+    } catch { setStorageError(true); }
+  }, [scope, revision, profile?.id]);
+  const finish = () => {
+    try { if (draftKey.current.startsWith(scope)) localStorage.removeItem(draftKey.current); }
+    catch { /* A retained copy is safer than a lost draft. */ }
+    draftKey.current = '';
+    setStorageError(false);
+    setEditing(undefined);
+  };
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -203,21 +248,26 @@ export function TrainerProgramLibrary({ clients, client, onFlush, onAssigned, fa
     try {
       if (client && (!context || contextError || !contextAvailable)) throw Error('Client goals and limitations must load before saving.');
       await saveTrainerProgram(template, editing.row?.revision ?? null);
-      setSelected(template.id); setEditing(undefined); setSearch(''); refresh();
+      setSelected(template.id); finish(); setSearch(''); refresh();
     } catch (e) { setError(message(e)); }
     finally { setSaving(false); }
   };
 
   if (editing) return <div className={card}>
     {!editing.row && client && !editing.template.days.length && <button type="button" className={action} disabled={saving} onClick={() => {
+      if (draftKey.current) {
+        if (!window.confirm('Keep this draft for later and start from the calendar?')) return;
+        draftKey.current = '';
+      }
       try {
         const template = createProgramTemplate(client,'Client calendar','program',todayISO());
         setEditing({ template: { ...template, library: { ...defaultDetails(template), category: '', status: 'draft' } } }); setError(null);
       } catch (e) { setError(message(e)); }
     }}>Start from this client’s calendar</button>}
     {contextError && <p role="alert">{contextError}</p>}
-    <ProgramTemplateEditor key={editing.template.id} snapshot={editing.template} saving={saving} error={error} onSave={save}
-      onCancel={() => setEditing(undefined)} details={{ designer: editing.row ? designer(editing.row) : (profile?.displayName || 'Signed-in trainer'),
+    {storageError && <p role="alert">Local draft unavailable. Keep this page open until saved.</p>}
+    <ProgramTemplateEditor onDraft={protectDraft} key={editing.template.id} snapshot={editing.template} saving={saving} error={error} onSave={save}
+      onCancel={finish} details={{ designer: editing.row ? designer(editing.row) : (profile?.displayName || 'Signed-in trainer'),
         number: editing.row ? programNumber(editing.row.number) : undefined,
         context: context && client ? { ...context, goals: [...context.goals, ...(client.goals ?? []).map(g => ({ label: g.label, patterns: [] }))] } : context, clientWorkouts: client?.workouts, categories }} />
   </div>;
@@ -228,6 +278,16 @@ export function TrainerProgramLibrary({ clients, client, onFlush, onAssigned, fa
         <h2 className="font-bold">{assignmentOnly ? 'Assign to Client' : 'Trainer Program Library'}</h2>
         {!assignmentOnly && <button type="button" className={primary} disabled={assignmentBusy} onClick={startNew}><Plus size={16}/> New Program</button>}
       </header>
+      {!assignmentOnly && profile?.id && pendingPrograms(scope).map(({ key, template, revision: base }) => {
+        const row = rows.find(r => r.data.id === template.id && r.editable && r.revision === base);
+        const copy = !row && (base !== null || rows.some(r => r.data.id === template.id));
+        return <button key={key} type="button" className={action} disabled={assignmentBusy} onClick={() => {
+          draftKey.current = key;
+          setError(null);
+          setEditing({ row, template: copy ? { ...template, id: newId('template'),
+            library: { ...template.library!, status: 'draft' } } : template });
+        }}>Recover draft{copy ? ' as a new program' : ''} · {template.name || 'Untitled'}</button>;
+      })}
       <div className="grid gap-2 sm:grid-cols-3">
         <label>Find by name or number<input className={field} disabled={assignmentBusy} value={search} onChange={e => { setSearch(e.target.value); setAssigning(false); }} placeholder="PF-024 or program name" /></label>
         <label>Trainer<select className={field} disabled={assignmentBusy} value={trainer} onChange={e => { setTrainer(e.target.value); setAssigning(false); }}><option value="">All trainers</option>{trainers.map(([id,name]) => <option key={id} value={id || 'unknown'}>{name}</option>)}</select></label>

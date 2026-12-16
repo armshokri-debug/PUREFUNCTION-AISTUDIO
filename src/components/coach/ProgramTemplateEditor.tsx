@@ -111,18 +111,27 @@ const fieldCls =
   'mt-1 block w-full min-w-0 min-h-[44px] bg-white border border-gray-200 rounded-xl px-3 py-2 text-base text-[#111827] tabular-nums focus:outline-none focus:border-[#111827] disabled:bg-gray-50 disabled:text-gray-500';
 
 export const ProgramTemplateEditor: React.FC<{
+  onDraft?: (draft: TrainerProgram) => void;
   snapshot: ProgramTemplate;
   saving: boolean;
   error: string | null;
   onSave: (draft: ProgramTemplate) => Promise<void> | void;
   onCancel: () => void;
   details?: { designer: string; number?: string; context?: TrainingContext; clientWorkouts?: Workout[]; categories: string[] };
-}> = ({ snapshot, saving, error, onSave, onCancel, details }) => {
+}> = ({ snapshot, onDraft, saving, error, onSave, onCancel, details }) => {
   const [draft, setDraft] = useState<TrainerProgram>(() => cloneTemplate(snapshot));
   const { getExercise, exercises } = useExerciseLibrary();
   const [week, setWeek] = useState(1);
   const [exerciseQuery, setExerciseQuery] = useState('');
   const [reviewed, setReviewed] = useState('');
+  const modified = !!onDraft && JSON.stringify(snapshot) !== JSON.stringify(draft);
+  React.useEffect(() => {
+    if (!modified) return;
+    onDraft?.(draft);
+    const protect = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', protect);
+    return () => window.removeEventListener('beforeunload', protect);
+  }, [draft, modified, onDraft]);
   const library = details && draft.library;
   const findings = library ? validateTrainingPlan([...draft.days].sort((a, b) => a.offset-b.offset).map(d => d.workout), details?.context ?? emptyTrainingContext, getExercise,
     { workouts: details?.clientWorkouts, before: todayISO() }) : [];
@@ -499,7 +508,7 @@ export const ProgramTemplateEditor: React.FC<{
         <button
           type="button"
           disabled={saving}
-          onClick={onCancel}
+          onClick={() => { if (!modified || window.confirm('Discard unsaved program changes?')) onCancel(); }}
           className="min-h-[44px] border border-gray-200 rounded-xl px-4 text-sm font-medium text-[#111827] hover:bg-gray-50 disabled:opacity-50"
         >
           Cancel

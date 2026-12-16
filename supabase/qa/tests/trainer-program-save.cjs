@@ -18,8 +18,14 @@ const definition = (sql, routine) => {
   return sql.slice(start, end + 'END $$;'.length);
 };
 const deployed = definition(proposal('trainer_program_library'), 'pf_save_trainer_program');
-const fixed = definition(proposal('trainer_program_membership'), 'pf_save_trainer_program');
+const fixed = proposal('trainer_program_membership');
 
+const phase = proposal('coaching_intelligence_phase1');
+function section(start, end) {
+  const i = phase.indexOf(start), j = phase.indexOf(end, i);
+  assert(i >= 0 && j > i);
+  return phase.slice(i, j);
+}
 const ids = {
   head: '00000000-0000-4000-8000-000000000001',
   trainer: '00000000-0000-4000-8000-000000000002',
@@ -70,11 +76,9 @@ const program = (id, overrides = {}) => ({
       CREATE TABLE public.org_members(user_id uuid PRIMARY KEY, organization_id uuid, org_role text, deactivated_at timestamptz);
       CREATE TABLE public.program_templates(id text PRIMARY KEY, owner_id uuid NOT NULL, data jsonb NOT NULL,
         version bigint NOT NULL DEFAULT 1, program_number bigint GENERATED ALWAYS AS IDENTITY);
-      -- The deployed revision bump model: every accepted write increases version.
-      CREATE FUNCTION private.fixture_program_version() RETURNS trigger LANGUAGE plpgsql AS
-        $$ BEGIN NEW.version := OLD.version + 1; RETURN NEW; END $$;
-      CREATE TRIGGER fixture_program_version BEFORE UPDATE ON public.program_templates
-        FOR EACH ROW EXECUTE FUNCTION private.fixture_program_version();
+      ${section('CREATE TABLE IF NOT EXISTS private.program_versions', 'REVOKE ALL ON private.program_versions')}
+      ${section('CREATE OR REPLACE FUNCTION private.pf_template_version()', 'FOR EACH ROW EXECUTE FUNCTION private.pf_template_version();')}
+      FOR EACH ROW EXECUTE FUNCTION private.pf_template_version();
       CREATE FUNCTION private.basic_is_coach() RETURNS boolean
       LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS
         $$ SELECT EXISTS (SELECT FROM public.profiles WHERE id=auth.uid() AND role='coach') $$;
@@ -92,10 +96,10 @@ const program = (id, overrides = {}) => ({
       CREATE TRIGGER program_identity BEFORE UPDATE ON public.program_templates
         FOR EACH ROW EXECUTE FUNCTION private.pf_preserve_program_identity();
       INSERT INTO auth.users VALUES
-        ('${ids.head}','head@example.test',now()), ('${ids.trainer}','[EMAIL_5c4c1a33]',now()),
-        ('${ids.unlisted}','[EMAIL_8b5a1f0d]',now()), ('${ids.unverified}','[EMAIL_2f9b7e61]',NULL),
-        ('${ids.later}','[EMAIL_4d1c7a90]',now()), ('${ids.athlete}','[EMAIL_7c3d8a52]',now());
-      INSERT INTO private.coach_allowlist VALUES ('head@example.test'),('[EMAIL_5c4c1a33]'),('[EMAIL_7c3d8a52]');
+        ('${ids.head}','head@example.test',now()), ('${ids.trainer}','trainer@example.test',now()),
+        ('${ids.unlisted}','unlisted@example.test',now()), ('${ids.unverified}','unverified@example.test',NULL),
+        ('${ids.later}','later@example.test',now()), ('${ids.athlete}','athlete@example.test',now());
+      INSERT INTO private.coach_allowlist VALUES ('head@example.test'),('trainer@example.test'),('unverified@example.test'),('athlete@example.test');
       INSERT INTO public.profiles VALUES
         ('${ids.head}','coach',''), ('${ids.trainer}','coach',''), ('${ids.unlisted}','coach',''),
         ('${ids.unverified}','coach',''), ('${ids.later}','coach',''), ('${ids.athlete}','client','');
@@ -106,7 +110,11 @@ const program = (id, overrides = {}) => ({
       --   coaching_intelligence_phase1: GRANT SELECT ON public.org_members TO authenticated
       --   baseline_fixture: program_templates RLS (read/insert/delete own,
       --   direct UPDATE denied) — direct writes go through the RPC only.
+      GRANT USAGE ON SCHEMA auth,private TO authenticated;
       GRANT SELECT ON public.org_members TO authenticated;
+      ALTER TABLE public.org_members ENABLE ROW LEVEL SECURITY;
+      ${section('CREATE OR REPLACE FUNCTION private.pf_is_org_owner(', '-- An existing coach')}
+      ${section('CREATE POLICY "org members self read"', 'CREATE POLICY "org members owner insert"')}
       GRANT SELECT, INSERT, DELETE, UPDATE ON public.program_templates TO authenticated;
       ALTER TABLE public.program_templates ENABLE ROW LEVEL SECURITY;
       CREATE POLICY "coach templates read" ON public.program_templates FOR SELECT TO authenticated
@@ -132,6 +140,9 @@ const program = (id, overrides = {}) => ({
 
     // --- The reviewed replacement ------------------------------------------
     await db.exec(fixed);
+    await db.exec('SET ROLE anon');
+    try { await assert.rejects(save('anon', null, program('anon')), { code: '42501' }); }
+    finally { await db.exec('RESET ROLE'); }
 
     const accepted = await as('trainer', async () => {
       const first = await save('trainer-program', null, program('trainer-program'));
@@ -145,6 +156,7 @@ const program = (id, overrides = {}) => ({
 
     // Idempotent membership: a second save must not add another row or fail.
     await as('trainer', async () => {
+      assert.deepEqual((await members()).map(r => r.user_id), [ids.trainer]);
       const second = await save('trainer-program', 1, program('trainer-program', { name: 'Minimal strength block v2' }));
       assert.equal(second.rows[0].version, 2, 'second revision');
       await assert.rejects(save('trainer-program', 1, program('trainer-program')), { code: '40001' });
@@ -201,17 +213,27 @@ const program = (id, overrides = {}) => ({
       'no membership for a client, an unverified coach or an unlisted coach');
     console.log('PASS: client, unverified coach and unlisted coach are refused and never enrolled');
 
+    await db.query('UPDATE public.org_members SET deactivated_at=now() WHERE user_id=$1', [ids.trainer]);
+    await as('trainer', () => assert.rejects(save('trainer-program', 2, program('trainer-program')), { code: '42501' }));
+    await db.query('UPDATE public.org_members SET deactivated_at=NULL WHERE user_id=$1', [ids.trainer]);
+    await as('head', () => assert.rejects(save('trainer-program', 2, program('trainer-program')), { code: '40001' }));
     // Multiple organizations must fail closed even for a verified, allowlisted
     // trainer who is not yet enrolled: the single-organization rule keeps its
     // guarantee, so the fix can never pick an organization on the owner's behalf.
     await db.query('INSERT INTO public.organizations VALUES ($1,$2)', [otherOrg, 'Second organization']);
-    await db.query("INSERT INTO private.coach_allowlist VALUES ('[EMAIL_4d1c7a90]')");
+    await db.query("INSERT INTO private.coach_allowlist VALUES ('later@example.test')");
     await as('later', async () => {
       await assert.rejects(save('multi-org-listed', null, program('multi-org-listed')), { code: '42501' });
     });
     assert.deepEqual((await members()).filter(row => [ids.unverified, ids.later].includes(row.user_id)), [],
       'no enrollment while more than one organization exists');
     console.log('PASS: with more than one organization an unenrolled trainer still fails closed');
+    const snapshot = async () => [(await members()), (await db.query('SELECT * FROM public.program_templates ORDER BY id')).rows];
+    const saved = await snapshot();
+    await db.exec(proposal('trainer_program_membership_rollback'));
+    assert.deepEqual(await snapshot(), saved);
+    await as('trainer', () => save('trainer-program', 2, program('trainer-program')));
+    console.log('PASS: role boundaries, inactive trainers, rollback and legacy saves');
   } finally {
     await db.close();
   }

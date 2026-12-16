@@ -113,5 +113,37 @@ const otherOrg = '10000000-0000-0000-0000-000000000002';
       payload: { table: 'workouts', operation: 'INSERT', client_id: 'canonical' }
     })));
     console.log('PASS: canonical identity, insert-only recovery, organization RLS, and exact private Realtime audience');
+    // Exercise the deployed assignment, receipt, source trigger and batch together.
+    await db.exec(`
+      ALTER TABLE public.profiles ADD COLUMN display_name text;
+      CREATE TABLE public.program_templates(id text PRIMARY KEY, owner_id uuid, data jsonb, version bigint DEFAULT 1);
+      CREATE TABLE public.coach_notes_secure(id text);
+    `);
+    await db.exec(definitions(phase, 'CREATE OR REPLACE FUNCTION private.pf_org_of_client(', 'CREATE OR REPLACE FUNCTION private.pf_is_org_owner('));
+    await db.exec(proposal('trainer_program_library'));
+    const plan = { id: 'plan', name: 'Plan', library: { status: 'ready', category: 'Strength',
+      duration: { value: 1, unit: 'weeks' }, sessionsPerWeek: 1 },
+      days: [{ offset: 0, workout: { title: 'Squat', blocks: [{ id: 'b', name: 'Squat', sets: 2 }] } }] };
+    const assign = (request, revision = 1) => db.query(`SELECT public.pf_assign_trainer_program(
+      $1,'plan',$2,'canonical','2027-01-04','{0}',1,'weeks','{2027-01-04}','{}',0) AS receipt`, [request, revision]);
+    await as('head', () => db.query("SELECT public.pf_save_trainer_program('plan',NULL,$1)", [plan]));
+    for (const actor of ['client','outsider']) {
+      await as(actor, () => assert.rejects(assign(actors[actor]), { code: '42501' }));
+    }
+    await as('trainer', async () => {
+      await assert.rejects(assign(actors.trainer,2), { code: '40001' });
+      const result = (await assign(actors.trainer)).rows;
+      assert.equal(result[0].receipt.assigned, 1);
+      assert.deepEqual((await assign(actors.trainer)).rows, result);
+      await assert.rejects(assign(actors.head), { code: '40001' });
+    });
+    await as('client', async () => {
+      const { rows } = await db.query("SELECT data FROM public.workouts WHERE date='2027-01-04'");
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].data.programSource.createdBy, actors.head);
+      assert.equal(rows[0].data.programSource.assignedBy, actors.trainer);
+      assert.equal(rows[0].data.status, 'planned');
+    });
+    console.log('PASS: shared program, assignment authorization, concurrency, replay and attribution');
   } finally { await db.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

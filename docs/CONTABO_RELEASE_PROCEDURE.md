@@ -1,3 +1,23 @@
+## Stabilization after 3e8639d
+
+This supersedes earlier launch procedures below for this release. The repository
+command builds an artifact only. From a clean pinned checkout with Python 3.10+
+and Node 22.14.0 run
+`bash PF-Contabo-P0-Hotfix.command --freeze "$(git rev-parse HEAD)" /absolute/previous.zip /absolute/PF.command`.
+Use the original Head Coach archive. Its signed predecessor manifest is pinned.
+Verify the delivered file checksum independently. Use `bash PF.command --verify`
+offline. With no arguments the frozen file only prepares. It uses the existing
+Mac key, pinned SSH host and installed backup/restore gates. Keep the seal receipt.
+
+After explicit SQL approval use `--sql`. Review the embedded sql.sql and undo-sql.sql
+before authorization. Each file is one transaction with definition and grant guards.
+Only with separate activation approval use `--activate`. Stop on any HOLD and
+check the live pointer and database before retrying, particularly after lost SSH.
+With rollback approval use `--rollback` for the frontend first. The additive RPCs
+can remain in place. Separately approved `--undo-sql` requires the baseline active
+and matching backup evidence. It retains all programs, memberships and results.
+If backup or seal changed, stop for a new rehearsal. No automatic approval.
+
 # Consolidated Contabo release procedure — 2026-12-14
 
 One owner-run procedure covering telemetry activation, the encrypted backup

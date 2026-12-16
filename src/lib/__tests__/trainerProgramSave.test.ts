@@ -42,6 +42,10 @@ describe('trainer program save diagnostics', () => {
       .rejects.toThrow(/Could not save the program \(XX000\)/);
   });
 
+  it('requires a revision receipt before clearing the editor', async () => {
+    await expect(withRpc(null)).rejects.toThrow(/Save not confirmed/);
+  });
+
   it('resolves when the server accepts the program', async () => {
     vi.doMock('../../cloud/supabase', () => ({
       supabase: { rpc: vi.fn(async () => ({ data: 4, error: null })) },

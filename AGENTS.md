@@ -109,3 +109,8 @@ no-overwrite. Two sequenced releases with one command each are recorded in
 hotfix first, then the consolidated release after the read-model SQL. Two
 cosmetic follow-ups (dead-end retry on a duplicate without workouts; a residual
 review copy after successful recovery) are noted there for the next cycle.
+
+## Stabilization after the Head Coach hotfix
+
+The repository command is a freezer only. Use the frozen artifact and independent
+stage approvals described at the top of docs/CONTABO_RELEASE_PROCEDURE.md.

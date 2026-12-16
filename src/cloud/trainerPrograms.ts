@@ -30,8 +30,11 @@ export function useTrainerPrograms() {
 
 export async function saveTrainerProgram(program: TrainerProgram, revision: number | null) {
   if (!supabase) throw Error('Program Library is unavailable.');
-  const { error } = await supabase.rpc('pf_save_trainer_program', { p_id: program.id, p_version: revision, p_data: program });
-  if (!error) return;
+  const { data, error } = await supabase.rpc('pf_save_trainer_program', { p_id: program.id, p_version: revision, p_data: program });
+  if (!error) {
+    if (!Number.isSafeInteger(data) || data <= (revision ?? 0)) throw Error('Save not confirmed. Your draft is still here.');
+    return;
+  }
   // The draft is never discarded: the editor keeps it and only shows the error.
   if (error.code === '40001' || error.code === 'PT409') {
     throw Error('Program changed or is unavailable. Reload programs before editing again. Your draft is still here.');

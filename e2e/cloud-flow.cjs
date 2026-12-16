@@ -319,12 +319,14 @@ const today = iso(new Date());
   await goalText.waitFor();
   ok(await goalText.inputValue() === legacyText, 'existing short- and long-term goals appear verbatim in one box');
   const newGoals = legacyText + '\n\n' + 'Keep every detail. '.repeat(24) + '\nGet back to court.';
-  await goalText.fill(newGoals);
+  // Change the server after reading v1, before the 900ms autosave can fire.
   mock.db.trainingContexts[ryanRow.id] = {
     version: 2, data: { goals: legacyGoals, limitations: [{ kind: 'equipment', value: 'No jump rope' }] },
   };
   const saveContext = C.getByRole('button', { name: 'Save goals & limitations', exact: true });
-  await saveContext.click();
+  await goalText.fill(newGoals);
+  // Wait for the actual autosave conflict. A racing manual click can only
+  // target a disabled button once the server rejects the stale revision.
   await C.getByText('Another coach saved this profile.', { exact: false }).waitFor();
   ok(await goalText.inputValue() === newGoals, 'concurrent goal save retains the full multiline draft');
   await C.getByRole('button', { name: 'Combine independent changes' }).click();

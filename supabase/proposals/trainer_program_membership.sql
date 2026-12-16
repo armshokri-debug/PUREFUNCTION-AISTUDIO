@@ -34,6 +34,7 @@ END $preflight$;
 CREATE OR REPLACE FUNCTION public.pf_save_trainer_program(p_id text,p_version bigint,p_data jsonb) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE
+  target_org uuid;
   rev bigint;
   d jsonb := p_data->'library';
 BEGIN
@@ -45,7 +46,10 @@ BEGIN
   -- one organization only, caller is a coach, and the caller's verified email is
   -- on the private allowlist. Any other state fails closed.
   IF private.pf_org_of_user(auth.uid()) IS NULL THEN
-    IF (SELECT count(*) FROM public.organizations) <> 1 OR NOT EXISTS (
+    -- Resolve exactly one organization in one snapshot. Never select an
+    -- arbitrary organization if provisioning races this first save.
+    SELECT (array_agg(id))[1] INTO target_org FROM public.organizations HAVING count(*)=1;
+    IF target_org IS NULL OR NOT EXISTS (
          SELECT FROM public.profiles p
          JOIN auth.users u ON u.id=p.id AND u.email_confirmed_at IS NOT NULL
          JOIN private.coach_allowlist l ON l.email=lower(u.email)
@@ -54,9 +58,9 @@ BEGIN
       RAISE EXCEPTION 'Authorized trainer required' USING ERRCODE='42501';
     END IF;
     INSERT INTO public.org_members(user_id,organization_id,org_role)
-      SELECT auth.uid(), id, 'trainer' FROM public.organizations
+      VALUES (auth.uid(), target_org, 'trainer')
       ON CONFLICT (user_id) DO NOTHING;
-    IF private.pf_org_of_user(auth.uid()) IS NULL THEN
+    IF private.pf_org_of_user(auth.uid()) IS DISTINCT FROM target_org THEN
       RAISE EXCEPTION 'Authorized trainer required' USING ERRCODE='42501';
     END IF;
   END IF;
