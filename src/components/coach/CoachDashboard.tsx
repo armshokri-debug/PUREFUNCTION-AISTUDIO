@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { ArrowRight, AlertCircle, CheckCircle2, ChevronDown } from 'lucide-react';
 import type { ClientProfile, ClientSection } from '../../types';
-import { coachDashboard } from '../../lib/coachDashboard';
+import { coachDashboard, type RosterDashboardProjection } from '../../lib/coachDashboard';
 import { ClientAvatar } from '../VisualAssets';
 
-export function CoachDashboard({clients,joinedIds,cloudMode=false,onSelect,onAccess,part='metrics'}:{clients:ClientProfile[];joinedIds?:Set<string>;cloudMode?:boolean;onSelect:(id:string,section:ClientSection)=>void;onAccess?:(id:string)=>void;part?:'metrics'|'attention'}) {
-  const data=coachDashboard(clients,undefined,joinedIds,cloudMode);
+export function CoachDashboard({clients,projections,joinedIds,cloudMode=false,onSelect,onAccess,part='metrics'}:{clients:ClientProfile[];projections?:ReadonlyMap<string, RosterDashboardProjection>;joinedIds?:Set<string>;cloudMode?:boolean;onSelect:(id:string,section:ClientSection)=>void;onAccess?:(id:string)=>void;part?:'metrics'|'attention'}) {
+  const data=coachDashboard(clients,undefined,joinedIds,cloudMode,projections);
   const [showAll,setShowAll]=useState(false);
   const [expanded,setExpanded]=useState(false);
   const rows=showAll?data.attention:data.attention.slice(0,4);

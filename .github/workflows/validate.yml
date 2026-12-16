@@ -41,6 +41,52 @@ jobs:
         run: |
           python3 -I scripts/release/package-contabo-chain.py "$RUNNER_TEMP/pf.command"
           /bin/bash "$RUNNER_TEMP/pf.command" --help
+          # The owner launcher must stay valid under macOS bash 3.2 and pass its
+          # own offline logic checks (receipt, prepare parsing, rollback target).
+          /bin/bash -n PF-Contabo-P0-Hotfix.command
+          /bin/bash PF-Contabo-P0-Hotfix.command --self-test
+
+  roster-benchmark:
+    name: Scoped data architecture (PostgreSQL 17 and PostgREST, 25 streams)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17.9
+        env:
+          POSTGRES_PASSWORD: disposable-roster-test
+          POSTGRES_DB: pf_roster_benchmark
+        ports:
+          - 55437:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pf_roster_benchmark"
+          --health-interval 5s --health-timeout 3s --health-retries 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - name: Supply the pinned local PostgREST executable and test driver
+        run: |
+          mkdir -p "$RUNNER_TEMP/pf-roster"
+          npm install --prefix "$RUNNER_TEMP/pf-roster" --no-save --ignore-scripts pg@8.16.3
+          archive="$RUNNER_TEMP/pf-roster/postgrest.tar.xz"
+          curl --fail --silent --show-error --location --retry 2 \
+            https://github.com/PostgREST/postgrest/releases/download/v14.5/postgrest-v14.5-linux-static-x86-64.tar.xz \
+            -o "$archive"
+          echo "ab5cc7e974d4940447991804588cfb8b3f7b2c57b691f0905df04d51ede69470  $archive" | sha256sum --check
+          tar -xf "$archive" -C "$RUNNER_TEMP/pf-roster" postgrest
+      - name: Run the scoped data contract and the real 25-stream comparison
+        env:
+          PF_ROSTER_BENCHMARK_DB: postgresql://postgres:disposable-roster-test@127.0.0.1:55437/pf_roster_benchmark
+        run: |
+          PF_TEST_PG_MODULE="$RUNNER_TEMP/pf-roster/node_modules/pg" \
+          PF_ROSTER_POSTGREST="$RUNNER_TEMP/pf-roster/postgrest" \
+          node supabase/qa/tests/roster-read-model-acceptance.cjs
 
   release-chain-rehearsal:
     runs-on: ubuntu-24.04
@@ -96,6 +142,71 @@ jobs:
           path: ${{ runner.temp }}/pf-contabo-acceptance
           if-no-files-found: error
 
+  # Safari/WebKit is the engine behind every iPhone and iPad. The browser suites
+  # have always supported PF_BROWSER=webkit, but no workflow installed WebKit or
+  # set the flag, so Safari behaviour was never gated. This job runs the same
+  # suites against the same builds and changes no application code.
+  webkit:
+    runs-on: ubuntu-24.04
+    # Measured on the first run: system deps + WebKit download alone take ~18
+    # minutes before any suite starts; the four suites need the rest.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - run: bash scripts/ci-browser.sh webkit
+      - name: Assert the WebKit engine actually launches
+        run: |
+          node <<'NODE'
+          const { webkit } = require('playwright');
+          (async () => {
+            const browser = await webkit.launch();
+            try {
+              const version = browser.version();
+              if (!version) throw Error('WebKit did not launch');
+              console.log('WebKit', version);
+            } finally {
+              await browser.close();
+            }
+          })().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          NODE
+      - run: npm run build
+      - name: Demo workspace on WebKit (coach calendar and builder)
+        env:
+          PF_BROWSER: webkit
+        run: node e2e/weekly-workout-board.cjs dist
+      - name: Cloud coach/client flows on WebKit
+        env:
+          PF_BROWSER: webkit
+          VITE_SUPABASE_URL: https://mock.supabase.co
+          VITE_SUPABASE_ANON_KEY: anon
+        run: |
+          npx vite build --outDir dist-cloud --base=/
+          node e2e/cloud-flow.cjs dist-cloud
+      - name: Program templates and workout lifecycle on WebKit
+        env:
+          PF_BROWSER: webkit
+        run: node e2e/program-template-preview.cjs dist-cloud
+      - name: Telemetry delivery on WebKit
+        env:
+          PF_BROWSER: webkit
+          VITE_SUPABASE_URL: https://mock.supabase.co
+          VITE_SUPABASE_ANON_KEY: anon
+          VITE_ERROR_ENDPOINT: https://monitor.qa.invalid/events
+        run: |
+          npx vite build --outDir dist-monitor-webkit --base=/
+          node e2e/monitor-e2e.cjs dist-monitor-webkit
+
   validate:
     needs: [native-production-build, release-chain-rehearsal]
     runs-on: ubuntu-24.04
@@ -113,7 +224,7 @@ jobs:
       # A skipped strict flag still compiles, so the settings are checked directly.
       - run: node scripts/check-strict.cjs --self-test
       - run: node scripts/check-strict.cjs
-      - run: npx playwright install --with-deps chromium
+      - run: bash scripts/ci-browser.sh chromium
       - run: node --check scripts/backup/isolated-restore-rehearsal.cjs
       - run: npm run lint
       - run: npm test
@@ -121,8 +232,19 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/pf-phase1-db" --no-save --ignore-scripts @electric-sql/pglite@0.6.2
           PF_TEST_PGLITE_MODULE="$RUNNER_TEMP/pf-phase1-db/node_modules/@electric-sql/pglite" node supabase/qa/tests/phase1-coach-acceptance.cjs
+          PF_TEST_PGLITE_MODULE="$RUNNER_TEMP/pf-phase1-db/node_modules/@electric-sql/pglite" node supabase/qa/tests/head-coach-incident.cjs
           PF_TEST_PGLITE_MODULE="$RUNNER_TEMP/pf-phase1-db/node_modules/@electric-sql/pglite" node supabase/qa/tests/coach-feedback-acceptance.cjs
+          PF_TEST_PGLITE_MODULE="$RUNNER_TEMP/pf-phase1-db/node_modules/@electric-sql/pglite" node supabase/qa/tests/roster-read-model-acceptance.cjs
+          PF_TEST_PGLITE_MODULE="$RUNNER_TEMP/pf-phase1-db/node_modules/@electric-sql/pglite" node supabase/qa/tests/trainer-program-save.cjs
       - run: node e2e/monitor-receiver.mjs
+      - name: Telemetry end-to-end against the real receiver
+        env:
+          VITE_SUPABASE_URL: https://mock.supabase.co
+          VITE_SUPABASE_ANON_KEY: anon
+          VITE_ERROR_ENDPOINT: https://monitor.qa.invalid/events
+        run: |
+          npx vite build --outDir dist-monitor --base=/
+          node e2e/monitor-e2e.cjs dist-monitor
       - run: npx vite build --outDir dist-base-cloud --base=/PUREFUNCTION-AISTUDIO/
         env:
           VITE_SUPABASE_URL: https://mock.supabase.co
@@ -185,6 +307,7 @@ jobs:
           VITE_SUPABASE_URL: https://mock.supabase.co
           VITE_SUPABASE_ANON_KEY: anon
       - run: node e2e/cloud-flow.cjs dist-cloud
+      - run: node e2e/head-coach-incident.cjs dist-cloud
       - run: node e2e/program-template-preview.cjs dist-cloud
       - name: Verify review-only cloud transition against pinned baseline
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'feat/production-consolidation' || github.head_ref == 'feat/production-motion-health')

@@ -1,6 +1,7 @@
 import { ClientProfile } from '../types';
 import { measuresOf } from './assessments';
 import { estimated1RM } from './workouts';
+import { positive, recordedReps } from './athleteAnalytics';
 
 export interface Point {
   date: string;
@@ -76,8 +77,9 @@ export function strengthSeries(client: ClientProfile, exerciseId: string): { e1r
     for (const b of w.blocks) {
       if (b.exerciseId !== exerciseId) continue;
       for (const s of b.loggedSets) {
-        if (!s.completed || !s.kg || !s.reps || s.kg <= 0 || s.reps <= 0) continue;
-        best = Math.max(best, estimated1RM(s.kg, s.reps));
+        const reps = recordedReps(b, s);
+        if (reps === null || !positive(s.kg)) continue;
+        best = Math.max(best, estimated1RM(s.kg, reps));
         top = Math.max(top, s.kg);
       }
     }
@@ -94,8 +96,10 @@ export function strengthSeries(client: ClientProfile, exerciseId: string): { e1r
 export function loggedExercises(client: ClientProfile): { id: string; name: string; sessions: number }[] {
   const map = new Map<string, { id: string; name: string; sessions: number }>();
   for (const w of client.workouts ?? []) {
+    const counted = new Set<string>();
     for (const b of w.blocks) {
-      if (b.loggedSets.some((s) => s.completed && (s.kg ?? 0) > 0 && (s.reps ?? 0) > 0)) {
+      if (!counted.has(b.exerciseId) && b.loggedSets.some(s => positive(s.kg) && recordedReps(b, s) !== null)) {
+        counted.add(b.exerciseId);
         const e = map.get(b.exerciseId) ?? { id: b.exerciseId, name: b.name, sessions: 0 };
         e.sessions++;
         map.set(b.exerciseId, e);

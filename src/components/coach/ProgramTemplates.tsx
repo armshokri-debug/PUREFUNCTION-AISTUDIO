@@ -4,7 +4,6 @@ import { ClientProfile, WorkoutBlock } from '../../types';
 import { DESIGNER_UNAVAILABLE_LABEL, useProgramTemplates } from '../../cloud/programTemplates';
 import { ActionDropdown } from './ActionDropdown';
 import {
-  applyProgramTemplate,
   createProgramTemplate,
   duplicateProgramTemplate,
   ProgramTemplate
@@ -73,7 +72,7 @@ function groupTemplateDaysByWeek(template: ProgramTemplate) {
 export const ProgramTemplates: React.FC<{
   clients: ClientProfile[];
   client?: ClientProfile;
-  onApply: (template: ProgramTemplate, ids: string[], start: string) => void;
+  onApply: (template: ProgramTemplate, ids: string[], start: string) => Promise<{ copied: number; skipped: number }>;
   onFlush?: () => Promise<boolean>;
   blankRequest?: number;
 }> = ({ clients, client, onApply, onFlush, blankRequest = 0 }) => {
@@ -155,10 +154,9 @@ export const ProgramTemplates: React.FC<{
     if (operationLocked) return;
     if (!selected || !activeTargets.length) { setFeedback('Choose a template and at least one client.'); return; }
     try {
-      const preview = applyProgramTemplate(clients, selected, activeTargets, startDate);
-      onApply(selected, activeTargets, startDate);
+      setBusy(true);
+      const preview = await onApply(selected, activeTargets, startDate);
       if (onFlush && preview.copied > 0) {
-        setBusy(true);
         const saved = await onFlush();
         if (!saved) {
           setFeedback('Workouts could not be saved to the server yet. Retry save before leaving.');

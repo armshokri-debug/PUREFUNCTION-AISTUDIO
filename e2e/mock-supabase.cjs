@@ -5,19 +5,31 @@
 //  - coach reads/writes everything; a client only their own client row and workouts
 //  - clients can't delete workouts or write exercises; strangers see nothing
 const crypto = require('crypto');
+require('tsx/cjs');
+const { projectCoachDashboard } = require('../src/lib/coachDashboard.ts');
 
 module.exports = function createMock({ coachEmail = 'coach@example.com', otherCoachEmail = 'othercoach@example.com' } = {}) {
   const db = { users: [], profiles: [], clients: [], workouts: [], exercises: [], files: {}, clientFiles: {}, emails: [], resetTokens: {}, verificationTokens: {}, inviteTokens: {}, coach_messages: [], coach_notes_secure: [], food_entries: [], food_items: [], posture_public_reports: [], program_templates: [], deletionJobs: {} };
   const log = [];
   const realtimeLog = [];
-  const cors = {
-    'access-control-allow-origin': '*',
-    'access-control-allow-headers': '*',
-    'access-control-allow-methods': '*',
-    'access-control-expose-headers': '*'
-  };
+  // A complete CORS shape for both the preflight and the actual response.
+  // WebKit validates the real response's headers and the preflight separately,
+  // so an allow-headers value on the preflight alone is not enough; it rejected
+  // the summary RPC with "due to access control checks" while Chromium accepted
+  // it. Nothing about the fixture's data behaviour changes.
+  const requestedHeaders = request =>
+    request.headers()['access-control-request-headers'] || 'authorization, apikey, content-type, accept, x-client-info';
+  const corsFor = request => ({
+    'access-control-allow-origin': /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(request.headers().origin)
+      ? request.headers().origin : '*',
+    'access-control-allow-methods': 'GET, HEAD, POST, PATCH, DELETE, OPTIONS',
+    'access-control-allow-headers': requestedHeaders(request),
+    'access-control-max-age': '600',
+    'access-control-expose-headers': 'content-range, range, location, content-location, x-supabase-api-version',
+    vary: 'Origin, Access-Control-Request-Headers, Access-Control-Request-Method'
+  });
   const json = (route, status, body) =>
-    route.fulfill({ status, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    route.fulfill({ status, headers: { ...corsFor(route.request()), 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const sessionFor = (u) => ({
     access_token: 'tok-' + u.id,
     token_type: 'bearer',
@@ -42,14 +54,19 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
     if (c) db.profiles.push({ id: u.id, role: 'client', display_name: c.data.name, client_id: c.id });
   }
 
+  const ownsTestOrganization = (prof, client) => !!client && client.organization_id &&
+    db.orgOwners?.[client.organization_id] === prof?.id;
+  const mayReadClient = (prof, client) => !!client && (prof?.role === 'coach'
+    ? client.coach_id === prof.id || ownsTestOrganization(prof, client)
+    : client.id === prof?.client_id);
   const canRead = (prof, table, row) => {
     if (!prof) return false;
     if (prof.role === 'coach') {
-      if (table === 'clients') return row.coach_id === prof.id;
+      if (table === 'clients') return mayReadClient(prof, row);
       if (table === 'profiles') return row.id === prof.id || db.clients.some(c => c.id === row.client_id && c.coach_id === prof.id);
       if (table === 'exercises') return true;
       if (table === 'program_templates') return row.owner_id === prof.id;
-      return db.clients.some(c => c.id === row.client_id && c.coach_id === prof.id);
+      return db.clients.some(c => c.id === row.client_id && mayReadClient(prof, c));
     }
     if (table === 'profiles') return row.id === prof.id;
     if (table === 'clients') return row.id === prof.client_id;
@@ -78,6 +95,8 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       if (['select', 'order', 'on_conflict', 'limit', 'columns'].includes(k)) continue;
       let m = v.match(/^eq\.(.*)$/);
       if (m && String(row[k]) !== m[1]) return false;
+      m = v.match(/^ilike\.(.*)$/);
+      if (m && String(row[k]).toLowerCase() !== m[1].replace(/\\([\\%_])/g, '$1')) return false;
       m = v.match(/^in\.\((.*)\)$/);
       if (m) {
         const list = m[1].split(',').map((x) => x.replace(/^"|"$/g, ''));
@@ -89,10 +108,15 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
 
   async function handler(route) {
     const req = route.request();
+    const cors = corsFor(req);
     const url = new URL(req.url());
     const path = url.pathname;
     const method = req.method();
-    if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    if (method === 'OPTIONS') {
+      // Authorization is a CORS non-wildcard request header. Mirror the
+      // preflight's explicit list for this browser-only synthetic origin.
+      return route.fulfill({ status: 204, headers: cors });
+    }
     log.push(`${method} ${path}${url.search.slice(0, 100)}`);
 
     // ---------------- Edge Function: sign-up ----------------
@@ -333,6 +357,75 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       return json(route, 200, []);
     }
 
+    // Roster read model (supabase/proposals/roster_read_model.sql): same scope
+    // contract as the SQL — a coach sees their own roster, a client their own
+    // row, and a non-visible client is an empty result, never an error. The
+    // summary ships exactly the closed field set the client transport validates.
+    const canSeeClient = (profile, id) => !!id && db.clients.some(c => c.id === id &&
+      mayReadClient(profile, c));
+    const summaryDateWindow = (today, days) => {
+      const cutoff = new Date(today + 'T00:00:00Z'); cutoff.setUTCDate(cutoff.getUTCDate() - days);
+      return cutoff.toISOString().slice(0, 10);
+    };
+    if (path === '/rest/v1/rpc/pf_roster_summaries') {
+      if (db.legacyRoster) return json(route, 404, { code: 'PGRST202' });
+      const profile = profileOf(uidFrom(req));
+      if (!profile) return json(route, 200, []);
+      const today = url.searchParams.get('p_today') ?? new Date().toISOString().slice(0, 10);
+      const painWindow = summaryDateWindow(today, 13);
+      const missedWindow = summaryDateWindow(today, 27);
+      const rows = db.clients.filter(c => canSeeClient(profile, c.id)).map((c) => {
+        const mine = db.workouts.filter(w => w.client_id === c.id);
+        const dates = mine.map(w => w.date);
+        const painRow = mine.filter(w => w.date >= painWindow && w.date <= today)
+          .flatMap(w => (w.data.blocks ?? []).map(b => ({ date: w.date, pain: b.pain === true })))
+          .filter(b => b.pain).sort((a, b) => b.date.localeCompare(a.date))[0];
+        const futurePlanned = mine.filter(w => w.date >= today && w.data.status === 'planned')
+          .map(w => w.date).sort()[0];
+        const recentMissed = mine.filter(w => w.date >= missedWindow && w.date <= today && w.data.status === 'missed')
+          .map(w => w.date).sort().at(-1);
+        const assessments = (c.data.assessments ?? []).map(a => a.date)
+          .filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d) && d <= today).sort().at(-1);
+        const dashboard = projectCoachDashboard({ ...c.data, workouts: mine.map(w => ({ ...w.data, date: w.date })) }, today);
+        const int = (v, fallback) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
+        return {
+          id: c.id, email: c.email ?? '', updatedAt: c.updated_at,
+          name: c.data.name ?? '', avatarId: c.data.avatarId ?? 'a',
+          photoUrl: c.data.photoUrl || undefined,
+          archived: c.data.archived === true, isTestClient: c.data.isTestClient === true, dashboard, invitedAt: c.data.invitedAt || undefined,
+          phaseNumber: int(c.data.phaseNumber, 1),
+          phaseName: c.data.phaseName ?? 'Reposition',
+          currentWeek: int(c.data.currentWeek, 0),
+          adherenceCompleted: dashboard.completed,
+          adherenceTotal: dashboard.scheduled,
+          nextAssessmentDays: 0,
+          lastAssessmentDate: assessments,
+          lastSessionDate: dates.length ? dates.sort().at(-1) : undefined,
+          nextDueDate: futurePlanned,
+          lastPainDate: painRow?.date,
+          lastMissedDate: recentMissed
+        };
+      });
+      return json(route, 200, rows.sort((a, b) => a.id.localeCompare(b.id)));
+    }
+    if (path === '/rest/v1/rpc/pf_client_workouts') {
+      const profile = profileOf(uidFrom(req));
+      const args = req.method() === 'GET'
+        ? { p_client: url.searchParams.get('p_client'), p_before_date: url.searchParams.get('p_before_date'), p_limit: url.searchParams.get('p_limit') }
+        : JSON.parse(req.postData() || '{}');
+      if (!canSeeClient(profile, args.p_client)) return json(route, 200, []);
+      if (args.p_before_date && db.failHistoryCursorFor === args.p_client) {
+        return json(route, 503, { code: 'PGRST002', message: 'Simulated later page failure' });
+      }
+      const limit = Math.max(1, Math.min(Number(args.p_limit) || 60, 200));
+      const rows = db.workouts
+        .filter(w => w.client_id === args.p_client && (!args.p_before_date || w.date < args.p_before_date))
+        .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id))
+        .slice(0, limit)
+        .map(w => ({ id: w.id, client_id: w.client_id, date: w.date, data: w.data, updatedAt: w.updated_at }));
+      return json(route, 200, rows);
+    }
+
     if (path === '/rest/v1/rpc/pf_my_trainer_first_name') {
       const profile = profileOf(uidFrom(req));
       const assigned = profile?.role === 'client' && db.clients.find(row => row.id === profile.client_id);
@@ -417,7 +510,36 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       const args=JSON.parse(req.postData()||'{}'), c=db.clients.find(c=>c.id===args.p_client_id&&c.coach_id===args.p_expected_coach_id);
       if(!c||profileOf(args.p_new_coach_id)?.role!=='coach') return json(route,409,{message:'Assignment changed'});
       c.coach_id=args.p_new_coach_id; c.updated_at=new Date().toISOString();
+      if (c.organization_id) broadcast('clients', 'UPDATE', c);
       return json(route,200,true);
+    }
+    if (db.orgOwners && path === '/rest/v1/rpc/save_coach_workout_batch') {
+      const prof = profileOf(uidFrom(req));
+      const batch = JSON.parse(req.postData() || '{}').p_changes;
+      const staged = [];
+      const ack = [];
+      for (const { expected_version, ...row } of batch) {
+        if (prof?.role !== 'coach' || !db.clients.some(client => client.id === row.client_id && mayReadClient(prof, client))) {
+          return json(route, 403, { code: '42501' });
+        }
+        const found = db.workouts.find(existing => existing.id === row.id);
+        if (found) {
+          if (found.client_id !== row.client_id || found.date !== row.date || JSON.stringify(found.data) !== JSON.stringify(row.data))
+            return json(route, 409, { code: '40001' });
+          ack.push({ workout_id: found.id, updated_version: found.updated_at });
+          continue;
+        }
+        if (expected_version || [...db.workouts, ...staged].some(existing => existing.client_id === row.client_id && existing.date === row.date))
+          return json(route, 409, { code: '23505' });
+        const created = { ...row, updated_at: new Date().toISOString() };
+        staged.push(created);
+        ack.push({ workout_id: created.id, updated_version: created.updated_at });
+      }
+      for (const workout of staged) {
+        db.workouts.push(workout);
+        broadcast('workouts', 'INSERT', workout);
+      }
+      return json(route, 200, ack);
     }
     if (path === '/rest/v1/rpc/save_workout_results_secure') {
       const prof = profileOf(uidFrom(req)); const x = JSON.parse(req.postData() || '{}');
@@ -492,6 +614,10 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
               return json(route, 403, { code: '42501', message: 'Cannot assign exercise to another coach' });
           }
           if (!canWrite(prof, table, r)) return json(route, 403, { code: '42501', message: `new row violates row-level security policy for table "${table}"` });
+          if (table === 'clients' && r.email && rows.some(existing => existing.id !== r.id &&
+              existing.email?.toLowerCase() === r.email.toLowerCase())) {
+            return json(route, 409, { code: '23505', message: 'Client email unique constraint' });
+          }
           if (table === 'clients' && prof.role !== 'coach') {
             // Real database: INSERT ... ON CONFLICT also checks the INSERT policy (coach only), so a client can never POST here.
             return json(route, 403, { code: '42501', message: 'new row violates row-level security policy for table "clients"' });

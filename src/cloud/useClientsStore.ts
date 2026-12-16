@@ -6,6 +6,7 @@ import type { Profile } from './Session';
 import { workoutResults } from './workoutResults';
 import { syncRetryDelay } from './syncRetry';
 import { readCloudRows } from './readCloudRows';
+import { fetchRosterSummaries, readClientSnapshot, type RosterSummary } from './rosterReadModel';
 import { monitorSessionGeneration, reportError } from '../lib/monitoring';
 import {
   syncRecords,
@@ -47,10 +48,14 @@ export interface HeldRecord {
   clientId?: string;
   intent: RecordIntent;
   message: string;
+  code?: string;
 }
 
 export interface ClientsStore {
   clients: ClientProfile[];
+  /** Display projections are deliberately separate from writable client records. */
+  rosterSummaries?: readonly RosterSummary[] | null;
+  loadClient?: (id: string) => Promise<boolean>;
   setClients: (update: (prev: ClientProfile[]) => ClientProfile[]) => void;
   /** Removes a client already deleted on the server (or locally in demo mode) without issuing a redundant client-side DELETE. */
   forgetClient: (id: string) => void;
@@ -59,7 +64,7 @@ export interface ClientsStore {
   loadError: string | null;
   /** includeHeld: an explicit user retry (Save now / Retry save) also re-attempts records held for review. */
   flush: (options?: { includeHeld?: boolean }) => Promise<boolean>;
-  refreshRoster: () => Promise<boolean>;
+  refreshRoster: (clientId?: string) => Promise<boolean>;
   /** Records held for review after a conflict; other records keep saving. */
   heldRecords: HeldRecord[];
   /** Drops one held record from the review set and retries its save. */
@@ -70,6 +75,7 @@ export interface ClientsStore {
   draftStorageWarning: string | null;
   exportPendingDrafts: () => Pick<PendingDrafts, 'clients' | 'workouts'>;
   /** Applies the stored draft's version-matched entries as local edits (explicit user action). */
+  recoverDuplicateWorkouts?: (shadowId: string) => Promise<void>;
   restoreDrafts: () => void;
   /** Deletes the stored draft without applying anything. */
   discardDrafts: () => void;
@@ -106,11 +112,16 @@ function readRoster(
 
 export function useCloudClientsStore(profile: Profile | null): ClientsStore {
   const [clients, setState] = useState<ClientProfile[]>([]);
+  const [rosterSummaries, setRosterSummaries] = useState<RosterSummary[] | null>(null);
+  const summaries = useRef<RosterSummary[] | null>(null);
+  const scopeRevision = useRef(0);
+  const loadingClients = useRef(new Map<string, Promise<boolean>>());
   const [loaded, setLoaded] = useState(false);
   const [rosterRevision, setRosterRevision] = useState(0);
   const rosterChecking = useRef(false);
   const [refreshRequest, setRefreshRequest] = useState<{ userId: string } | null>(null);
   const completedRefresh = useRef<typeof refreshRequest>(null);
+  const refreshTargets = useRef<Set<string> | null>(new Set());
   const legacyVersionRevision = useRef(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [sync, setSync] = useState<SyncState>('saved');
@@ -159,6 +170,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
   const flushing = useRef(false);
   const again = useRef(false);
   const inflightFlush = useRef<Promise<boolean> | null>(null);
+  const evictedWhileSaving = useRef({ clients: new Set<string>(), workouts: new Set<string>() });
   const flushRef = useRef<() => Promise<boolean>>(async () => false);
 
   const isCoach = profile?.role === 'coach';
@@ -187,7 +199,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     held.add(failure.id);
     const record: HeldRecord = {
       kind: failure.kind, id: failure.id, clientId: failure.clientId,
-      intent: failure.intent, message: failure.message
+      intent: failure.intent, message: failure.message, code: failure.code
     };
     setHeldRecords((prev) => prev.some((r) => r.kind === record.kind && r.id === record.id)
       ? prev.map((r) => (r.kind === record.kind && r.id === record.id ? record : r))
@@ -281,6 +293,59 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     setHeldRecords([]);
   }, []);
 
+  const publishSummaries = useCallback((rows: RosterSummary[] | null) => {
+    summaries.current = rows;
+    setRosterSummaries(rows);
+  }, []);
+
+  const applyClientSnapshot = useCallback(({ client: row, workouts: workoutRows }: { client: ClientRow; workouts: WorkoutRow[] }) => {
+    const previous = current.current.find(client => client.id === row.id);
+    for (const workout of previous?.workouts ?? []) {
+      pushedWorkouts.current.delete(workout.id);
+      workoutVersions.current.delete(workout.id);
+    }
+    const workouts = sortWorkouts(workoutRows.map(row => ({ ...row.data, id: row.id, date: row.date })));
+    const client = { ...row.data, id: row.id, email: row.email, workouts } as ClientProfile;
+    // Profile, history and exact write versions become authoritative together.
+    pushedClients.current.set(row.id, stableStringify(clientRow(client)));
+    if (row.updated_at) clientVersions.current.set(row.id, row.updated_at);
+    for (const workout of workoutRows) {
+      pushedWorkouts.current.set(workout.id, stableStringify(workoutRow(row.id, { ...workout.data, id: workout.id, date: workout.date })));
+      if (workout.updated_at) workoutVersions.current.set(workout.id, workout.updated_at);
+    }
+    const next = [...current.current.filter(other => other.id !== row.id), client].sort((a, b) => a.name.localeCompare(b.name));
+    current.current = next;
+    setState(next);
+  }, []);
+
+  const loadClient = useCallback((id: string): Promise<boolean> => {
+    const sb = supabase;
+    if (!sb || !profile?.id) return Promise.resolve(false);
+    if (current.current.some(client => client.id === id)) return Promise.resolve(true);
+    if (!summaries.current?.some(row => row.id === id)) return Promise.resolve(false);
+    const running = loadingClients.current.get(id);
+    if (running) return running;
+    const revision = scopeRevision.current;
+    const cancelled = () => !mounted.current || revision !== scopeRevision.current ||
+      !summaries.current?.some(row => row.id === id);
+    const generation = monitorSessionGeneration();
+    const read = (async () => {
+      try {
+        const snapshot = await readClientSnapshot(sb, id, cancelled);
+        if (!snapshot || cancelled()) return false;
+        if (current.current.some(client => client.id === id)) return true;
+        applyClientSnapshot(snapshot);
+        return true;
+      } catch (error) {
+        if (!cancelled() && generation === monitorSessionGeneration()) reportError(error, 'sync');
+        return false;
+      }
+    })();
+    loadingClients.current.set(id, read);
+    void read.finally(() => { if (loadingClients.current.get(id) === read) loadingClients.current.delete(id); });
+    return read;
+  }, [profile?.id, applyClientSnapshot]);
+
   /* ---------------- initial load ---------------- */
   useEffect(() => {
     if (!supabase || !profile) return;
@@ -288,11 +353,18 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     let cancelled = false;
     (async () => {
       if (loadedFor.current !== profile.id) setLoaded(false); // first load only: later refreshes stay silent
-      let clientRows: ClientRow[];
-      let workoutRows: WorkoutRow[];
+      let rows: RosterSummary[] | null;
+      let legacy: [ClientRow[], WorkoutRow[]] | null = null;
       const monitorGeneration = monitorSessionGeneration();
       try {
-        [clientRows, workoutRows] = await readRoster(sb, () => cancelled);
+        rows = await fetchRosterSummaries(sb);
+        if (rows === null) legacy = await readRoster(sb, () => cancelled);
+        if (cancelled) return;
+        publishSummaries(rows);
+        if (rows !== null && profile.role === 'client' && profile.clientId && rows.some(row => row.id === profile.clientId) &&
+            !(await loadClient(profile.clientId))) {
+          throw Error('Unable to load complete workout history. Please reload.');
+        }
       } catch (e) {
         if (cancelled) return;
         if (monitorGeneration === monitorSessionGeneration()) reportError(e, 'sync');
@@ -313,7 +385,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
         offeredDraft.current = offered ? draft : null;
         setRecoverableDraft(offered && draft ? { savedAt: draft.savedAt } : null);
       }
-      applyRoster(clientRows, workoutRows);
+      if (legacy) applyRoster(...legacy);
       retryAttempts.current = 0;
       setLoadError(null);
       setSync('saved');
@@ -322,8 +394,10 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     })();
     return () => {
       cancelled = true;
+      scopeRevision.current += 1;
+      loadingClients.current.clear();
     };
-  }, [profile?.id, profile?.role, profile?.clientId, rosterRevision, applyRoster]);
+  }, [profile?.id, profile?.role, profile?.clientId, rosterRevision, applyRoster, publishSummaries, loadClient]);
 
   /* ---------------- writes ---------------- */
   const flush = useCallback(async (options?: { includeHeld?: boolean }): Promise<boolean> => {
@@ -362,6 +436,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
       };
       const transport: RecordSyncTransport = {
         deleteWorkout: async (id, version) => {
+          if (evictedWhileSaving.current.workouts.has(id)) return false;
           const { data, error } = await supabase!.from('workouts').delete().eq('id', id).eq('updated_at', version).select('id');
           if (error) throw error;
           return Boolean(data?.length);
@@ -431,6 +506,17 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
             heldClients: heldClients.current,
             heldWorkouts: heldWorkouts.current
           });
+          // An acknowledgement can arrive after scope is revoked. Remove only
+          // those acknowledgements so a later flush cannot infer a deletion.
+          const evicted = evictedWhileSaving.current;
+          for (const id of evicted.clients) {
+            pushedClients.current.delete(id);
+            clientVersions.current.delete(id);
+          }
+          for (const id of evicted.workouts) {
+            pushedWorkouts.current.delete(id);
+            workoutVersions.current.delete(id);
+          }
           // Reconcile profiles the engine wrote while this device kept editing.
           if (result.profileMerges.length) {
             current.current = current.current.map((c) => {
@@ -446,6 +532,8 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
           // One failure per affected record: unrelated records are not blamed,
           // and a deterministic failure is held instead of blocking the roster.
           for (const failure of result.failures) {
+            const revoked = failure.clientId && evicted.clients.has(failure.clientId);
+            if (revoked || (failure.kind === 'client' ? evicted.clients : evicted.workouts).has(failure.id)) continue;
             failed = true;
             // A machine code only: never the record, the note or the workout content.
             if (monitorGeneration === monitorSessionGeneration()) {
@@ -466,6 +554,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
       } finally {
         flushing.current = false;
         inflightFlush.current = null;
+        evictedWhileSaving.current = { clients: new Set(), workouts: new Set() };
       }
       if (!mounted.current) return false;
       again.current = false;
@@ -519,19 +608,42 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
 
   const forgetClient = useCallback((id: string) => {
     const removed = current.current.find((c) => c.id === id);
+    let reviewFailed = false;
+    if (removed && profile?.id) {
+      const pending = exportPendingDrafts();
+      const review = {
+        clients: pending.clients.filter(entry => entry.id === id),
+        workouts: pending.workouts.filter(entry => entry.clientId === id)
+      };
+      if (review.clients.length || review.workouts.length) {
+        const owned = draftSession.current;
+        reviewFailed = !owned || !preserveDraftReview(profile.id, review, owned.storage);
+      }
+    }
+    if (summaries.current) publishSummaries(summaries.current.filter(row => row.id !== id));
     pushedClients.current.delete(id);
     clientVersions.current.delete(id);
-    for (const w of removed?.workouts ?? []) {
-      pushedWorkouts.current.delete(w.id);
-      workoutVersions.current.delete(w.id);
+    const workoutIds = new Set(removed?.workouts?.map(workout => workout.id));
+    // Include saved workouts missing from the local list due to a pending delete.
+    for (const [workoutId, json] of pushedWorkouts.current) {
+      if ((JSON.parse(json) as WorkoutRow).client_id === id) workoutIds.add(workoutId);
+    }
+    if (inflightFlush.current) {
+      evictedWhileSaving.current.clients.add(id);
+      for (const workoutId of workoutIds) evictedWhileSaving.current.workouts.add(workoutId);
     }
     clearHeld('client', id);
-    for (const w of removed?.workouts ?? []) clearHeld('workout', w.id);
+    for (const workoutId of workoutIds) {
+      pushedWorkouts.current.delete(workoutId);
+      workoutVersions.current.delete(workoutId);
+      clearHeld('workout', workoutId);
+    }
     const next = current.current.filter((c) => c.id !== id);
     current.current = next;
     setState(next);
     writeDraftSnapshot();
-  }, [clearHeld, writeDraftSnapshot]);
+    if (reviewFailed) setDraftStorageWarning('Access changed. This device could not keep a separate review copy of the unsaved changes.');
+  }, [clearHeld, writeDraftSnapshot, publishSummaries, exportPendingDrafts, profile?.id]);
 
   /** Drops one held record from the review set and retries just that record. */
   const retryHeldRecord = useCallback((kind: 'client' | 'workout', id: string) => {
@@ -551,7 +663,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
    * is skipped and left out of the draft, so a restore can never overwrite a
    * newer server row or duplicate a session. Restored entries then flow through
    * the ordinary per-record write path, with all of its existing checks. */
-  const restoreDrafts = useCallback(() => {
+  const restoreDrafts = useCallback(async () => {
     const userId = profile?.id;
     const owned = draftSession.current;
     if (!userId || !owned || !mounted.current || loadedFor.current !== userId || !undecidedDraft.current) return;
@@ -561,6 +673,23 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
       offeredDraft.current = null;
       setRecoverableDraft(null);
       return;
+    }
+    if (summaries.current) {
+      const visible = new Set(summaries.current.map(row => row.id));
+      const referenced = new Set([...draft.clients.map(entry => entry.id), ...draft.workouts.map(entry => entry.clientId)]);
+      for (const id of referenced) {
+        if (visible.has(id) && !(await loadClient(id))) {
+          setRecoverableDraft({ savedAt: draft.savedAt, notice: 'Reconnect and try again. The original draft is still saved.' });
+          return;
+        }
+        if (!mounted.current || !undecidedDraft.current || draftSession.current !== owned) return;
+      }
+      // Another local edit may have modified the durable journal during a read.
+      // Keep both versions for an explicit retry rather than using an old copy.
+      if (stableStringify(readPendingDrafts(userId, owned.storage)) !== stableStringify(draft)) {
+        setRecoverableDraft({ savedAt: draft.savedAt, notice: 'The stored draft changed. Try restoring the latest copy.' });
+        return;
+      }
     }
     const pendingClientIds = new Set(current.current.filter(client =>
       pushedClients.current.get(client.id) !== stableStringify(clientRow(client))).map(client => client.id));
@@ -615,7 +744,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     }
     const next = [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
     setClients(() => next);
-  }, [profile, setClients]);
+  }, [profile, setClients, loadClient]);
 
   const discardDrafts = useCallback(() => {
     const userId = profile?.id;
@@ -630,6 +759,17 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     setRecoverableDraft(null);
     writeDraftSnapshot();
   }, [profile, writeDraftSnapshot]);
+
+  // A private Realtime signal requests a fresh RLS-scoped snapshot even if
+  // the roster IDs are unchanged. Keep the current workspace mounted.
+  const userId = profile?.id;
+  const refreshRoster = useCallback(async (clientId?: string): Promise<boolean> => {
+    if (!supabase || !userId) return false;
+    if (clientId) refreshTargets.current?.add(clientId);
+    else refreshTargets.current = null;
+    setRefreshRequest({ userId });
+    return true;
+  }, [userId]);
 
   // save before the tab closes, and warn if unsaved edits haven't synced yet
   useEffect(() => {
@@ -647,6 +787,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     const onOnline = () => {
       retryAttempts.current = 0;
       if (pendingRecords()) void flush();
+      if (summaries.current) void refreshRoster();
     };
     const onOffline = () => {
       if (timer.current) { window.clearTimeout(timer.current); timer.current = null; }
@@ -674,14 +815,15 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('beforeunload', onBeforeUnload);
     };
-  }, [flush, pendingRecords, pendingStrict, profile?.id, writeDraftSnapshot]);
+  }, [flush, pendingRecords, pendingStrict, profile?.id, writeDraftSnapshot, refreshRoster]);
 
   /* Ownership transfer may not emit an UPDATE to the former owner under RLS.
    * Reconcile scoped IDs on focus and periodically, and reload complete workouts
    * when a new client enters this roster. Never replace unsaved local edits. */
   const reconcileRosterIds = useCallback(async (): Promise<boolean> => {
-    if (!supabase || !profile || !isCoach || !loaded || rosterChecking.current ||
-        inflightFlush.current || timer.current || pendingStrict()) return false;
+    if (navigator.onLine === false || !supabase || !profile || !isCoach || !loaded || rosterChecking.current) return false;
+    if (summaries.current) return refreshRoster();
+    if (inflightFlush.current || timer.current || pendingStrict()) return false;
     rosterChecking.current = true;
     const monitorGeneration = monitorSessionGeneration();
     try {
@@ -703,7 +845,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
       return false;
     }
     finally { rosterChecking.current = false; }
-  }, [profile?.id, isCoach, loaded, pendingStrict]);
+  }, [profile?.id, isCoach, loaded, pendingStrict, refreshRoster]);
 
   useEffect(() => {
     if (!isCoach || !loaded) return;
@@ -718,17 +860,10 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     };
   }, [isCoach, loaded, reconcileRosterIds]);
 
-  // A private Realtime signal requests a fresh RLS-scoped snapshot even if
-  // the roster IDs are unchanged. Keep the current workspace mounted.
-  const userId = profile?.id;
-  const refreshRoster = useCallback(async (): Promise<boolean> => {
-    if (!supabase || !userId) return false;
-    setRefreshRequest({ userId });
-    return true;
-  }, [userId]);
-
   useEffect(() => {
-    if (!supabase || !refreshRequest || refreshRequest.userId !== userId ||
+    // Focus, Realtime and the periodic check can run in a sibling tab
+    // while offline. The online handler requests a complete reconciliation.
+    if (navigator.onLine === false || !supabase || !refreshRequest || refreshRequest.userId !== userId ||
         completedRefresh.current === refreshRequest || !loaded || sync !== 'saved') return;
     const canApply = () => mounted.current && loadedFor.current === userId &&
       !inflightFlush.current && timer.current === null && !pendingStrict();
@@ -741,6 +876,35 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     const sb = supabase;
     void (async () => {
       try {
+        if (summaries.current) {
+          const rows = await fetchRosterSummaries(sb);
+          if (cancelled || !rows || loadedFor.current !== userId) return;
+          const versions = new Map(rows.map(row => [row.id, row.updatedAt]));
+          const targets = refreshTargets.current === null ? null : new Set(refreshTargets.current);
+          const snapshots = [];
+          for (const client of snapshot) {
+            const version = versions.get(client.id);
+            if (!version || (targets && !targets.has(client.id) && version === clientVersions.current.get(client.id))) continue;
+            const record = await readClientSnapshot(sb, client.id, () => cancelled);
+            if (!record && !cancelled) {
+              // Access changed between the summary read and the detail read.
+              setRefreshRequest(request => request === refreshRequest ? { userId: refreshRequest.userId } : request);
+              return;
+            }
+            if (record) snapshots.push(record);
+          }
+          if (cancelled || !canApply()) return;
+          if (current.current !== snapshot || legacyVersionRevision.current !== versionRevision) {
+            setRefreshRequest(request => request === refreshRequest ? { userId: refreshRequest.userId } : request);
+            return;
+          }
+          for (const client of snapshot) if (!versions.has(client.id)) forgetClient(client.id);
+          for (const record of snapshots) applyClientSnapshot(record);
+          publishSummaries(rows);
+          refreshTargets.current = new Set();
+          completedRefresh.current = refreshRequest;
+          return;
+        }
         const [clientRows, workoutRows] = await readRoster(sb, () => cancelled);
         if (cancelled || !canApply()) return;
         if (current.current !== snapshot || legacyVersionRevision.current !== versionRevision) {
@@ -756,7 +920,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
       }
     })();
     return () => { cancelled = true; };
-  }, [userId, profile?.role, profile?.clientId, refreshRequest, loaded, sync, pendingStrict, applyRoster]);
+  }, [userId, profile?.role, profile?.clientId, refreshRequest, loaded, sync, pendingStrict, applyRoster, applyClientSnapshot, forgetClient, publishSummaries]);
 
   /* ---------------- live changes from other devices ---------------- */
   useEffect(() => {
@@ -770,6 +934,12 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     const channel: RealtimeChannel = supabase
       .channel(`pf-data-${profile.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'workouts' }, (payload) => {
+        if (summaries.current) {
+          const clientId = payload.eventType === 'DELETE'
+            ? current.current.find(client => client.workouts?.some(workout => workout.id === (payload.old as { id?: string }).id))?.id
+            : (payload.new as WorkoutRow).client_id;
+          void refreshRoster(clientId);
+        }
         if (payload.eventType === 'DELETE') {
           const id = (payload.old as { id?: string }).id;
           if (!id) return;
@@ -819,6 +989,10 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
         );
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'clients' }, (payload) => {
+        if (summaries.current) {
+          void refreshRoster(payload.eventType === 'DELETE' ? (payload.old as { id?: string }).id : (payload.new as ClientRow).id);
+          if (payload.eventType === 'DELETE' || !current.current.some(c => c.id === (payload.new as ClientRow).id)) return;
+        }
         if (payload.eventType === 'DELETE') {
           const id = (payload.old as { id?: string }).id;
           if (!id) return;
@@ -859,9 +1033,63 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     return () => {
       void supabase?.removeChannel(channel);
     };
-  }, [profile, loaded, isCoach, reconcileRosterIds, markHeld]);
+  }, [profile, loaded, isCoach, reconcileRosterIds, markHeld, refreshRoster]);
+
+  const recoverDuplicateWorkouts = async (shadowId: string) => {
+    const sb = supabase;
+    const actor = profile?.id;
+    const owned = draftSession.current;
+    const shadow = current.current.find(client => client.id === shadowId);
+    const held = heldRecords.some(record =>
+      record.id === shadowId && record.kind === 'client' && record.intent === 'create' && record.code === '23505');
+    if (!sb || !actor || !isCoach || !owned || !shadow || !held ||
+      pushedClients.current.has(shadowId) || loadedFor.current !== actor) {
+      throw Error('The local client draft is no longer eligible for recovery.');
+    }
+    const generation = monitorSessionGeneration();
+    const stillActive = () => mounted.current && loadedFor.current === actor && generation === monitorSessionGeneration();
+    const email = shadow.email?.trim().toLowerCase();
+    if (!email || email.includes('*')) throw Error('This draft needs manual identity review.');
+    // Match the database's lower(email) identity using the caller's ordinary RLS.
+    const pattern = email.replace(/[\\%_]/g, character => '\\' + character);
+    const { data, error } = await sb.from('clients').select('id,email').ilike('email', pattern).limit(2);
+    const matches = (data ?? []).filter(row => row.email?.trim().toLowerCase() === email);
+    if (error || matches.length !== 1 || matches[0].id === shadowId || !stillActive()) {
+      throw Error('A team administrator must give this trainer access to the existing client before recovery.');
+    }
+    const canonicalId = matches[0].id;
+    const workouts = shadow.workouts ?? [];
+    if (!workouts.length || workouts.some(workout =>
+      workout.status !== 'planned' || pushedWorkouts.current.has(workout.id) || workoutVersions.current.has(workout.id))) {
+      throw Error('Only new, planned workouts can be recovered automatically. Download the draft for review.');
+    }
+    const draft = exportPendingDrafts();
+    const backup = {
+      clients: draft.clients.filter(entry => entry.id === shadowId),
+      workouts: draft.workouts.filter(entry => entry.clientId === shadowId)
+    };
+    if (!preserveDraftReview(actor, backup, owned.storage)) {
+      throw Error('The draft backup could not be written. Download the draft before proceeding.');
+    }
+    // NULL versions make this an atomic insert-only recovery. The server checks
+    // write access, the canonical client, occupied dates and idempotent retries.
+    const changes = workouts.map(workout => ({ ...workoutRow(canonicalId, workout), expected_version: null }));
+    const { data: saved, error: saveError } = await sb.rpc('save_coach_workout_batch', { p_changes: changes });
+    const confirmed = new Set(((saved ?? []) as BatchAcknowledgement[])
+      .filter(result => result.updated_version).map(result => result.workout_id));
+    if (saveError || confirmed.size !== workouts.length || workouts.some(workout => !confirmed.has(workout.id))) {
+      throw Error('Recovery was not confirmed. Check trainer access and whether the dates are already scheduled. The draft is still available.');
+    }
+    if (!stillActive()) throw Error('The account changed while saving. Review the recovered workouts before retrying.');
+    if (current.current.find(client => client.id === shadowId) !== shadow) {
+      throw Error('The draft changed during recovery. Saved workouts and newer local edits need review.');
+    }
+    forgetClient(shadowId);
+    if (!pendingStrict()) setSync('saved');
+    await refreshRoster(canonicalId);
+  };
 
   const reviewDraft = loaded && profile && loadedFor.current === profile.id
     ? readDraftReview(profile.id, draftSession.current?.storage ?? null) : null;
-  return { clients, setClients, forgetClient, loaded, sync, loadError, flush, refreshRoster, heldRecords, retryHeldRecord, recoverableDraft, reviewDraft, draftStorageWarning, exportPendingDrafts, restoreDrafts, discardDrafts };
+  return { clients, rosterSummaries, loadClient, setClients, forgetClient, loaded, sync, loadError, flush, refreshRoster, heldRecords, retryHeldRecord, recoverableDraft, reviewDraft, draftStorageWarning, exportPendingDrafts, recoverDuplicateWorkouts, restoreDrafts, discardDrafts };
 }

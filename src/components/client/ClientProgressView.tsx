@@ -1,3 +1,4 @@
+import { AthleteAnalytics } from '../AthleteAnalytics';
 import React from 'react';
 import { Check } from 'lucide-react';
 import { ClientProfile } from '../../types';
@@ -43,6 +44,7 @@ export const ClientProgressView: React.FC<ClientProgressViewProps> = ({
           My Progress
         </h1>
       </div>
+      <div className={wide ? 'min-w-0 xl:col-span-2' : 'min-w-0'}><AthleteAnalytics key={client.id} workouts={client.workouts ?? []} /></div>
       {bodyCompAlert && (
         <div
           role="region"

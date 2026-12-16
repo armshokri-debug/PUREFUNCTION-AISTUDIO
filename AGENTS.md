@@ -89,3 +89,28 @@ One reproducible, review-only package: `scripts/migration/render-contabo-collabo
 ## Production consolidation candidate
 
 Use [the consolidation audit](docs/PRODUCTION_CONSOLIDATION.md) for the frontend-only operator and its acceptance gates. Live Contabo preparation and journal reconciliation require the exact installed operator, approved inputs and the trusted host. Any live activation or rollback requires separate owner approval.
+
+## Athlete analytics
+The shared Progression/Progress/History panel is read-only. Keep completed
+results separate from prescriptions, dates separate from recorded session
+status, and timed results out of strength estimates. See the Phase 1 notes
+in docs/PRODUCTION_STABILIZATION.md. Validate through the existing cloud
+browser flow and athlete analytics unit tests.
+
+
+## P0 closure — Head Coach synchronization, 2026-12-15
+
+Independently reviewed hotfix `3e8639d` (parent: active release `2f3134f`) and
+the same change in PR #106 at `7074caf`. A held duplicate create no longer sends
+its workouts, a transfer follows RLS instead of evicting an authorized Head
+Coach, and recovery into the canonical client is insert-only, atomic and
+no-overwrite. Two sequenced releases with one command each are recorded in
+[the release procedure](docs/CONTABO_RELEASE_PROCEDURE.md): the frontend-only
+hotfix first, then the consolidated release after the read-model SQL. Two
+cosmetic follow-ups (dead-end retry on a duplicate without workouts; a residual
+review copy after successful recovery) are noted there for the next cycle.
+
+## Stabilization after the Head Coach hotfix
+
+The repository command is a freezer only. Use the frozen artifact and independent
+stage approvals described at the top of docs/CONTABO_RELEASE_PROCEDURE.md.

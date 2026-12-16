@@ -5,11 +5,12 @@ const engine = process.env.PF_BROWSER === 'webkit' ? webkit : chromium;
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const { trackRequests, reloadSettled, goOffline, settle } = require('./cloud-boundaries.cjs');
 const createMock = require('./mock-supabase.cjs');
 
 const root = process.argv[2];
 const shots = process.argv[3];
-const PORT = 4193;
+const PORT = Number(process.env.PF_CLOUD_TEST_PORT ?? 4193);
 const srv = http
   .createServer((q, r) => {
     let f = path.join(root, decodeURIComponent(q.url.split('?')[0]));
@@ -34,11 +35,12 @@ const today = iso(new Date());
   const b = await engine.launch(engine === chromium && process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {});
   const open = async (viewport) => {
     const ctx = await b.newContext({ viewport, serviceWorkers: 'block' });
+    trackRequests(ctx);
     await ctx.route('https://mock.supabase.co/**', mock.handler);
     await ctx.routeWebSocket(/wss:\/\/mock\.supabase\.co\/.*/, mock.wsHandler);
     const p = await ctx.newPage();
     p.errors = [];
-    p.on('pageerror', (e) => p.errors.push(e.message));
+    p.on('pageerror', (e) => { console.error('page error at request', mock.log.length, e.message); p.errors.push(e.message); });
     await p.goto(`http://localhost:${PORT}/`);
     return p;
   };
@@ -58,6 +60,24 @@ const today = iso(new Date());
     await verify(p, email);
   };
   const shot = (p, n) => shots && p.screenshot({ path: `${shots}/${n}.png` });
+  // Wait for the persisted row, not a fixed delay after a keypress.
+  // Keep every subsequent data, ordering and isolation assertion.
+  const persistedClient = async (matches) => {
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      if (mock.db.clients.some(matches)) return;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    throw Error('Expected client change was not persisted within 10 seconds');
+  };
+  const waitForSavedWorkout = async (id, field, value) => {
+    const stop = Date.now() + 10_000;
+    while (Date.now() < stop) {
+      if (mock.db.workouts.find(row => row.id === id)?.data.blocks[0][field] === value) return true;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return false;
+  };
 
   /* ---------------- stranger can't sign up ---------------- */
   const S = await open({ width: 390, height: 844 });
@@ -113,7 +133,7 @@ const today = iso(new Date());
   await N.getByRole('heading',{name:'Accept your invitation'}).waitFor();
   ok(!mock.db.profiles.some(p=>p.id===singleNew),'new coach has no role before activation');
   ok(!new URL(N.url()).searchParams.has('invite'),'coach OTP removed from address');
-  await N.reload();
+  await reloadSettled(N);
   await N.getByRole('heading',{name:'Accept your invitation'}).waitFor();
   ok(await N.getByLabel('Invited email',{exact:true}).inputValue()==='single-new@example.invalid'&&await N.getByLabel('Invited email',{exact:true}).evaluate(el=>el.readOnly),'new coach invited email is fixed after refresh');
   ok(await N.getByRole('button',{name:'Create password & continue',exact:true}).isDisabled(),'new coach cannot skip password');
@@ -197,7 +217,7 @@ const today = iso(new Date());
   const emailBox = C.locator('input[type=email]');
   await emailBox.fill('Ryan@Example.com');
   await C.getByRole('button', { name: 'Save changes' }).click();
-  await C.waitForTimeout(1500);
+  await persistedClient(c => c.email === 'ryan@example.com');
   const ryanRow = mock.db.clients.find((c) => c.email === 'ryan@example.com');
   ok(!!ryanRow, 'coach corrected the email; saved lower-cased');
   ok(ryanRow && ryanRow.data && ryanRow.data.inBody.weight === 0, 'new client has empty assessment data (no sample numbers)');
@@ -213,7 +233,7 @@ const today = iso(new Date());
   await C.getByRole('button', { name: 'Edit Client', exact: true }).click();
   await C.getByLabel('Morning email on workout days').uncheck();
   await C.getByRole('button', { name: 'Save changes' }).click();
-  await C.waitForTimeout(1200);
+  await persistedClient(c => c.id === ryanRow.id && c.data.emailReminders === false);
   ok(mock.db.clients.find((c) => c.id === ryanRow.id).data.emailReminders === false, 'coach can turn off morning emails for a client');
 
   // build a workout for today
@@ -249,27 +269,23 @@ const today = iso(new Date());
   ok(await setsField.inputValue() === '', 'Sets field can be cleared while typing (no forced zero)');
   await setsField.fill('12');
   await setsField.blur();
-  await C.waitForTimeout(1000);
-  ok(mock.db.workouts.find(x => x.id === w.id)?.data.blocks[0].sets === 12, 'replacing Sets persists 12 in cloud mock');
+  ok(await waitForSavedWorkout(w.id, 'sets', 12), 'replacing Sets persists 12 in cloud mock');
   await setsField.fill('4');
   await setsField.blur();
-  await C.waitForTimeout(1000);
-  ok(mock.db.workouts.find(x => x.id === w.id)?.data.blocks[0].sets === 4, 'replacing Sets persists 4 in cloud mock');
+  ok(await waitForSavedWorkout(w.id, 'sets', 4), 'replacing Sets persists 4 in cloud mock');
 
   const repsField = C.getByLabel('Reps', { exact: true }).first();
   await repsField.fill('');
   ok(await repsField.inputValue() === '', 'Reps field can be cleared while typing');
   await repsField.fill('AMRAP');
   await repsField.blur();
-  await C.waitForTimeout(1000);
-  ok(mock.db.workouts.find(x => x.id === w.id)?.data.blocks[0].reps === 'AMRAP', 'repetition text AMRAP persists');
+  ok(await waitForSavedWorkout(w.id, 'reps', 'AMRAP'), 'repetition text AMRAP persists');
   await repsField.fill('8-10');
   await repsField.blur();
-  await C.waitForTimeout(1000);
-  ok(mock.db.workouts.find(x => x.id === w.id)?.data.blocks[0].reps === '8-10', 'repetition range persists');
+  ok(await waitForSavedWorkout(w.id, 'reps', '8-10'), 'repetition range persists');
 
   // Offline edits must remain local until reconnection, then persist without reload.
-  await C.context().setOffline(true);
+  await goOffline(C);
   await setsField.fill('5');
   await setsField.blur();
   await C.waitForTimeout(1200);
@@ -315,12 +331,14 @@ const today = iso(new Date());
   await goalText.waitFor();
   ok(await goalText.inputValue() === legacyText, 'existing short- and long-term goals appear verbatim in one box');
   const newGoals = legacyText + '\n\n' + 'Keep every detail. '.repeat(24) + '\nGet back to court.';
-  await goalText.fill(newGoals);
+  // Change the server after reading v1, before the 900ms autosave can fire.
   mock.db.trainingContexts[ryanRow.id] = {
     version: 2, data: { goals: legacyGoals, limitations: [{ kind: 'equipment', value: 'No jump rope' }] },
   };
   const saveContext = C.getByRole('button', { name: 'Save goals & limitations', exact: true });
-  await saveContext.click();
+  await goalText.fill(newGoals);
+  // Wait for the actual autosave conflict. A racing manual click can only
+  // target a disabled button once the server rejects the stale revision.
   await C.getByText('Another coach saved this profile.', { exact: false }).waitFor();
   ok(await goalText.inputValue() === newGoals, 'concurrent goal save retains the full multiline draft');
   await C.getByRole('button', { name: 'Combine independent changes' }).click();
@@ -337,7 +355,7 @@ const today = iso(new Date());
   ok(context.limitationsText === newLimits && context.limitations[0].kind === 'equipment',
     'limitations autosave preserves existing equipment rules');
 
-  await C.context().setOffline(true);
+  await goOffline(C);
   await C.evaluate(() => window.dispatchEvent(new Event('offline')));
   const offlineGoals = newGoals + '\n\nOffline follow-up';
   await goalText.fill(offlineGoals);
@@ -395,7 +413,7 @@ const today = iso(new Date());
   await R.goto(`http://localhost:${PORT}/?invite=${encodeURIComponent(invitation.token)}`);
   await R.getByRole('heading', { name: 'Accept your invitation' }).waitFor();
   ok(await R.getByText(/No second email needed/).isVisible(), 'one-email onboarding shown to client');
-  await R.reload();
+  await reloadSettled(R);
   await R.getByRole('heading', { name: 'Accept your invitation' }).waitFor();
   ok(true, 'unfinished invitation remains safely password-gated after refresh');
   // A second tab shares Supabase localStorage but must not bypass password selection.
@@ -503,6 +521,7 @@ const today = iso(new Date());
   await C.getByRole('button', {name:'Complete set 2',exact:true}).first().click();
   const coachSet = C.getByRole('spinbutton', {name:'Set 2 reps',exact:true}).first();
   await coachSet.fill('9');
+  await C.getByLabel('Set 2 weight', { exact: true }).first().fill('40');
   await C.getByLabel('Set 2 duration', { exact: true }).first().fill('45s');
   await C.getByLabel('Set 2 duration', { exact: true }).first().blur();
   await C.getByRole('button', {name:'Mark workout complete',exact:true}).click();
@@ -538,7 +557,7 @@ const today = iso(new Date());
   await C.getByRole('button', { name: 'Close', exact: true }).last().click();
 
   // reload: data comes back from the cloud, session kept
-  await R.reload();
+  await reloadSettled(R);
   await R.getByText('Workout completed').waitFor({ timeout: 10000 }).catch(() => {});
   ok(await R.getByText('Workout completed').isVisible(), 'after reload the client is still signed in and sees saved results');
 
@@ -634,8 +653,32 @@ const today = iso(new Date());
   const clipKeys = Object.keys(mock.db.clientFiles);
   ok(clipKeys.length === 1 && clipKeys[0].startsWith(ryanRow.id + '/'), 'assessment video stored in the client’s private folder (' + clipKeys.join(',') + ')');
   await C.getByRole('button', { name: 'Complete Assessment' }).click();
-  await C.waitForTimeout(1500);
+  await persistedClient(c => c.id === ryanRow.id && c.data.assessments?.some(a => a.date === today));
   await R.getByRole('button', { name: 'Progress', exact: true }).click();
+  const athleteAnalytics = R.getByRole('region', { name: 'Training analytics' });
+  await athleteAnalytics.getByLabel('Exercise', { exact: true }).selectOption({ label: 'Goblet Squat' });
+  await athleteAnalytics.getByRole('img', { name: 'Heaviest recorded set chart' }).waitFor();
+  await athleteAnalytics.getByLabel('Performance metric', { exact: true }).selectOption('seconds');
+  await athleteAnalytics.getByRole('img', { name: 'Longest recorded duration chart' }).waitFor();
+  ok(await athleteAnalytics.getByText('Coach review', { exact: true }).count() === 0 &&
+    await R.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'athlete analytics filters actual records and fits mobile without coach review');
+  await athleteAnalytics.getByLabel('Date range').selectOption('custom');
+  await athleteAnalytics.getByLabel('From date').fill('2000-01-01');
+  await athleteAnalytics.getByLabel('To date').fill('2000-01-02');
+  await athleteAnalytics.getByText('No scheduled workouts match these filters.').waitFor();
+  ok(await athleteAnalytics.getByRole('img', { name: /chart/ }).count() === 0, 'empty date range does not fabricate a performance chart');
+  await C.getByRole('button', { name: 'Progression', exact: true }).click();
+  const coachAnalytics = C.getByRole('region', { name: 'Training analytics' });
+  await coachAnalytics.getByText('Coach review', { exact: true }).waitFor();
+  await coachAnalytics.getByText('Weekly comparison', { exact: true }).waitFor();
+  await coachAnalytics.getByText('Monthly comparison', { exact: true }).waitFor();
+  ok(await coachAnalytics.getByText('Weighted volume', { exact: true }).isVisible(), 'coach analytics shows recorded volume and calendar comparisons');
+  await C.getByRole('button', { name: 'Exercises', exact: true }).click();
+  await C.getByRole('button', { name: 'History', exact: true }).click();
+  const historyAnalytics = C.getByRole('region', { name: 'Training analytics' });
+  await historyAnalytics.getByLabel('Exercise', { exact: true }).selectOption({ label: 'Goblet Squat' });
+  await historyAnalytics.getByText('Workout history', { exact: true }).waitFor();
+  ok(await historyAnalytics.locator('details').count() > 0, 'workout history uses the same exercise filter and keeps matching sessions');
   await R.locator('section', { hasText: 'Before / after' }).waitFor({ timeout: 8000 }).catch(() => {});
   ok(await R.locator('section', { hasText: 'Before / after' }).isVisible(), 'client sees their assessment video');
   ok(mock.log.some((l) => l.startsWith('POST /storage/v1/object/sign/client-videos/' + ryanRow.id)), 'client got a signed link to their own video');
@@ -663,7 +706,7 @@ const today = iso(new Date());
   await R.getByText('This is a client account. Choose “I’m a client” to sign in.', { exact: true }).waitFor();
   ok(await R.getByRole('heading', { name: 'Coach sign in', exact: true }).isVisible(), 'client credentials are refused on Coach portal');
   ok((await R.getByText('Workout completed', { exact: true }).count()) === 0, 'wrong-portal login mounts no client workspace');
-  await R.reload();
+  await reloadSettled(R);
   await R.getByRole('heading', { name: 'Coach sign in', exact: true }).waitFor();
   ok(true, 'refused login leaves no persistent authenticated session');
   await R.getByRole('tab', { name: 'I’m a client' }).click();
@@ -746,7 +789,7 @@ const today = iso(new Date());
   await F.getByLabel('Confirm new password').fill('newpass99');
   await F.getByLabel('Confirm new password').press('Enter');
   ok(mock.db.users.find((u) => u.email === 'ryan@example.com').password === previousPassword, 'mobile keyboard Enter does not implicitly submit password change');
-  await F.reload();
+  await reloadSettled(F);
   await F.getByRole('heading', { name: 'Choose a new password' }).waitFor({ timeout: 8000 });
   ok(!(await F.getByText('Workout completed').isVisible()), 'reloading an unfinished recovery stays out of the workspace');
   ok(mock.db.users.find((u) => u.email === 'ryan@example.com').password === previousPassword, 'reload cannot save password');
@@ -757,7 +800,7 @@ const today = iso(new Date());
   await F.getByText('Password updated successfully').waitFor({ timeout: 10000 });
   ok(!(await F.getByText('Workout completed').isVisible()), 'successful reset displays confirmation, not auto-login');
   ok(mock.db.users.find((u) => u.email === 'ryan@example.com').password === 'newpass99', 'new password saved by Auth API');
-  await F.reload();
+  await reloadSettled(F);
   await F.getByRole('heading', { name: 'Client sign in', exact: true }).waitFor({ timeout: 8000 });
   ok(true, 'after successful reset, refresh requires a fresh login');
 
@@ -845,7 +888,7 @@ const today = iso(new Date());
   await C.locator('form button[type=submit]').click();
   await C.waitForTimeout(800);
   await C.getByRole('button', { name: 'Close', exact: true }).last().click();
-  await C.waitForTimeout(800);
+  await persistedClient(c => c.email === 'casey.pri@example.invalid');
   const caseyRow = mock.db.clients.find((c) => c.email === 'casey.pri@example.invalid');
   ok(!!caseyRow, 'pri: created second synthetic client for isolation check');
 
@@ -873,8 +916,7 @@ const today = iso(new Date());
   await C.keyboard.type('Casey baseline note');
   await C.keyboard.press('Enter');
   await C.keyboard.type('Line two');
-  await C.waitForTimeout(1200);
-
+  await persistedClient(c => c.id === caseyRow.id && c.data.priTests?.[0]?.notes === 'Casey baseline note\nLine two');
   const savedCasey = mock.db.clients.find((c) => c.id === caseyRow.id);
   ok(
     savedCasey &&
@@ -908,7 +950,7 @@ const today = iso(new Date());
   ];
   ryanLive.updated_at = new Date(Date.now() + 2000).toISOString();
 
-  await C.reload();
+  await reloadSettled(C);
   await goToClientsList();
   await C.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Assessment', exact: true }).click();
@@ -938,7 +980,7 @@ const today = iso(new Date());
 
   // Edit ONLY ADT notes and preserve all other tests/fields
   await ryanAdtNotes.fill('Updated line 1\nUpdated line 2\nUpdated line 3');
-  await C.waitForTimeout(1200);
+  await persistedClient(c => c.id === ryanRow.id && c.data.priTests?.[0]?.notes === 'Updated line 1\nUpdated line 2\nUpdated line 3');
   const ryanAfterEdit = mock.db.clients.find((c) => c.id === ryanRow.id);
   ok(
     ryanAfterEdit.data.priTests[0].notes === 'Updated line 1\nUpdated line 2\nUpdated line 3' &&
@@ -955,7 +997,10 @@ const today = iso(new Date());
   // Create snapshot via Complete Assessment and confirm snapshot retains PRI notes while earlier snapshot is untouched
   await C.getByRole('button', { name: /6\. Video/ }).click();
   await C.getByRole('button', { name: 'Complete Assessment' }).click();
-  await C.waitForTimeout(1200);
+  // The video flow already persisted today's snapshot. Date and ID are
+  // reused on correction, so wait for the new contents before reloading.
+  await persistedClient(c => c.id === ryanRow.id && c.data.assessments?.some(a =>
+    a.date === today && a.priTests?.[0]?.notes === 'Updated line 1\nUpdated line 2\nUpdated line 3'));
   const ryanAfterSnap = mock.db.clients.find((c) => c.id === ryanRow.id);
   const snapOlder = ryanAfterSnap.data.assessments.find((a) => a.date === '2026-10-01');
   const snapToday = ryanAfterSnap.data.assessments.find((a) => a.date === today);
@@ -970,7 +1015,7 @@ const today = iso(new Date());
   ok((await C.getByText(/Updated line 1/).count()) === 0, 'pri: confirmed assessment history Overview does not render PRI notes');
 
   // Reload and confirm multiline notes persist
-  await C.reload();
+  await reloadSettled(C);
   await goToClientsList();
   await C.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Assessment', exact: true }).click();
@@ -984,8 +1029,8 @@ const today = iso(new Date());
 
   // Clearing notes persists empty string and does NOT mutate earlier snapshots
   await ryanAdtNotes.fill('');
-  await C.waitForTimeout(1200);
-  await C.reload();
+  await persistedClient(c => c.id === ryanRow.id && c.data.priTests?.[0]?.notes === '');
+  await reloadSettled(C);
   await goToClientsList();
   await C.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Assessment', exact: true }).click();
@@ -1053,7 +1098,7 @@ const today = iso(new Date());
   await C.getByPlaceholder('jordan.taylor@example.com').fill('alias.guard@gmail.com');
   await C.locator('form').getByRole('button', { name: 'Add client', exact: true }).click();
   await C.getByRole('button', { name: 'Close', exact: true }).last().click();
-  await C.waitForTimeout(1000);
+  await persistedClient(c => c.email === 'alias.guard@gmail.com');
   const aliasRow = mock.db.clients.find((c) => c.email === 'alias.guard@gmail.com');
   ok(Boolean(aliasRow), 'clients safety: created Gmail client saved to cloud');
 
@@ -1081,7 +1126,7 @@ const today = iso(new Date());
 
   // Archive works without deleting DB record, Auth account, or storage files, and persists after refresh
   await C.getByRole('menuitem', { name: 'Archive', exact: true }).click();
-  await C.waitForTimeout(800);
+  await persistedClient(c => c.id === aliasRow.id && c.data.archived === true);
   const archivedAlias = mock.db.clients.find((c) => c.id === aliasRow.id);
   ok(Boolean(archivedAlias && archivedAlias.data.archived === true), 'clients safety: Archive marks client archived without deleting row');
   ok(mock.db.users.some((u) => u.id === aliasAuthId) && mock.db.profiles.some((p) => p.id === aliasAuthId), 'clients safety: Archive preserves linked Auth account and profile');
@@ -1089,18 +1134,18 @@ const today = iso(new Date());
   ok(!mock.log.some((entry) => entry.startsWith('POST /functions/v1/delete-client')), 'clients safety: Archive never invokes delete-client');
 
   // Refresh page to verify Archive persists across reload
-  await C.reload();
+  await reloadSettled(C);
   await C.getByRole('heading', { name: 'Clients', exact: true }).waitFor();
   ok((await C.locator('section[aria-label="Client list"]').getByText('Alias Guard', { exact: true }).count()) === 0, 'clients safety: archived client stays hidden from Active after refresh');
   await C.getByRole('tab', { name: 'Archived (1)', exact: true }).click();
   await C.locator('section[aria-label="Client list"]').getByText('Alias Guard', { exact: true }).first().waitFor();
   await C.getByRole('button', { name: 'Restore Client', exact: true }).click();
-  await C.waitForTimeout(800);
+  await persistedClient(c => c.id === aliasRow.id && !c.data.archived);
   const restoredAlias = mock.db.clients.find((c) => c.id === aliasRow.id);
   ok(Boolean(restoredAlias && !restoredAlias.data.archived), 'clients safety: Restore returns archived client to active list intact');
 
   // Refresh page to verify Restore persists across reload
-  await C.reload();
+  await reloadSettled(C);
   await C.getByRole('heading', { name: 'Clients', exact: true }).waitFor();
   ok(await C.getByRole('tab', { name: 'Archived (0)', exact: true }).isVisible(), 'clients safety: Archived (0) persists after Restore and refresh');
   ok(await C.locator('section[aria-label="Client list"]').getByText('Alias Guard', { exact: true }).first().isVisible(), 'clients safety: restored client remains in Active after refresh');
@@ -1126,7 +1171,7 @@ const today = iso(new Date());
   await C.getByPlaceholder('jordan.taylor@example.com').fill('isolation.guard@example.com');
   await C.locator('form').getByRole('button', { name: 'Add client', exact: true }).click();
   await C.getByRole('button', { name: 'Close', exact: true }).last().click();
-  await C.waitForTimeout(1200);
+  await persistedClient(c => c.email === 'isolation.guard@example.com');
   ok(Boolean(mock.db.clients.find(c => c.email === 'isolation.guard@example.com')),
     'conflict isolation: unrelated client creation still saves while another record is held');
   ok(await C.getByRole('heading', { name: 'Some changes need review', exact: true }).isVisible(),
@@ -1193,7 +1238,7 @@ const today = iso(new Date());
   ]);
   ok(transferResponse.ok()&&mock.db.clients.find(c=>c.id===aliasRow.id).coach_id===headUser.id&&Boolean(mock.db.clientFiles[`${aliasRow.id}/clip.webm`]),'transfer back preserves client identity and media');
   // Verify the full roster is restored after reloading, without racing the RPC.
-  await T.reload();
+  await reloadSettled(T);
   await T.getByRole('heading',{name:'Coaches',exact:true}).waitFor();
   await T.getByRole('button',{name:'Clients',exact:true}).click();
   await T.locator('section[aria-label="Client list"]').getByText('Alias Guard',{exact:true}).first().waitFor();
@@ -1240,7 +1285,7 @@ const today = iso(new Date());
   const newRecoveryPage = async () => {
     const page = await C.context().newPage();
     page.errors = [];
-    page.on('pageerror', (e) => page.errors.push(e.message));
+    page.on('pageerror', (e) => { console.error('recovery page error at request', mock.log.length, e.message); page.errors.push(e.message); });
     // Start every recovery page from the default workspace view: persisted UI
     // state (last tab, last open client, last section) must not decide where
     // the page lands. Only UI keys are cleared — the stored account draft is
@@ -1265,7 +1310,7 @@ const today = iso(new Date());
   const RC = await newRecoveryPage();
   const setsRC = await openRecoveryBuilder(RC);
   // Offline makes the interrupted session deterministic: no request can save it.
-  await RC.context().setOffline(true);
+  await goOffline(RC);
   await setsRC.fill('13');
   await setsRC.blur();
   const rcJournal = await RC.evaluate(() => Object.keys(localStorage).filter(key => key.includes('pf.cloud.pending.v1.') && key.includes('.tab.') && !key.endsWith('.review')).find(key => {
@@ -1286,12 +1331,13 @@ const today = iso(new Date());
   await RR.waitForFunction(() => !!Array.from(document.querySelectorAll('[role=status]')).find(e=>e.textContent.trim()==='Saved'), null, {timeout:15000});
   ok(mock.db.workouts.find(x => x.id === w.id)?.data.blocks[0].sets === 13, 'explicit restore persists the recovered edit through the normal save path');
   RC.errors.forEach(e=>C.errors.push(e));
+  await settle(RR.context());
   await RR.close();
   // A draft awaiting a decision must never be discarded silently, and discard
   // must not write anything to the server.
   const RD = await newRecoveryPage();
   const setsRD = await openRecoveryBuilder(RD);
-  await RD.context().setOffline(true);
+  await goOffline(RD);
   await setsRD.fill('9');
   await setsRD.blur();
   await RD.close();
@@ -1307,6 +1353,54 @@ const today = iso(new Date());
   RR.errors.forEach(e=>C.errors.push(e));
   RE.errors.forEach(e=>C.errors.push(e));
   await RE.close();
+
+  /* ---------------- scoped hydration and failed-page recovery ---------------- */
+  const oldCasey = Array.from({ length: 61 }, (_, i) => {
+    const day = new Date();
+    day.setDate(day.getDate() - 80 - i);
+    const date = iso(day);
+    const id = 'scoped-history-' + i;
+    return { id, client_id: caseyRow.id, date, updated_at: new Date().toISOString(),
+      data: { id, date, title: 'Scoped historical workout', focus: 'Synthetic', status: 'completed', blocks: [] } };
+  });
+  mock.db.workouts.push(...oldCasey);
+  const scopeStart = mock.log.length;
+  const scopedPage = await newRecoveryPage();
+  await scopedPage.goto(`http://localhost:${PORT}/`);
+  const scopeRoster = scopedPage.getByRole('region', { name: 'Client list' });
+  await scopeRoster.getByText('Ryan Lee', { exact: true }).first().waitFor();
+  const scopeRequests = mock.log.slice(scopeStart);
+  ok(scopeRequests.some(entry => entry.startsWith('GET /rest/v1/rpc/pf_roster_summaries')) &&
+    !scopeRequests.some(entry => entry.startsWith('GET /rest/v1/workouts?')),
+    'scoped roster never transports the whole roster workout table');
+  mock.db.failHistoryCursorFor = caseyRow.id;
+  await scopeRoster.getByText('Casey Pri', { exact: true }).first().dblclick();
+  await scopedPage.getByRole('button', { name: 'Try again', exact: true }).waitFor();
+  ok(await scopedPage.getByRole('heading', { name: 'Workout Builder' }).count() === 0,
+    'a failed later history page never enables editing from a partial baseline');
+  mock.db.failHistoryCursorFor = null;
+  await scopedPage.getByRole('button', { name: 'Try again', exact: true }).click();
+  await scopedPage.getByRole('heading', { name: 'Workout Builder' }).waitFor();
+  const selectedHistoryRequests = mock.log.slice(scopeStart).filter(entry =>
+    entry.startsWith('GET /rest/v1/rpc/pf_client_workouts?') && entry.includes(caseyRow.id));
+  ok(selectedHistoryRequests.filter(entry => entry.includes('p_before_date=')).length >= 2 &&
+    oldCasey.every(row => mock.db.workouts.some(actual => actual.id === row.id)),
+    'scoped retry follows the keyset and preserves all 61 history records');
+  scopedPage.errors.forEach(error => C.errors.push(error));
+  await scopedPage.close();
+
+  mock.db.legacyRoster = true;
+  const fallbackStart = mock.log.length;
+  const fallbackPage = await newRecoveryPage();
+  await fallbackPage.goto(`http://localhost:${PORT}/`);
+  await fallbackPage.getByRole('region', { name: 'Client list' }).getByText('Ryan Lee', { exact: true }).first().waitFor();
+  const fallbackRequests = mock.log.slice(fallbackStart);
+  ok(fallbackRequests.some(entry => entry.startsWith('GET /rest/v1/rpc/pf_roster_summaries')) &&
+    fallbackRequests.some(entry => entry.startsWith('GET /rest/v1/workouts?')),
+    'older schema still loads through the bounded legacy path when the summary RPC is absent');
+  fallbackPage.errors.forEach(error => C.errors.push(error));
+  await fallbackPage.close();
+  mock.db.legacyRoster = false;
 
   // layout
   for (const [n, p] of [['client', R], ['stranger', S], ['reset', F]]) {

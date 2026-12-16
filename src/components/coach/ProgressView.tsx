@@ -1,3 +1,4 @@
+import { AthleteAnalytics } from '../AthleteAnalytics';
 import React from 'react';
 import { ChevronDown } from 'lucide-react';
 import { ClientProfile } from '../../types';
@@ -58,6 +59,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         </span>
       </div>
 
+      <AthleteAnalytics key={client.id} workouts={client.workouts ?? []} coach />
       {client.assessments?.length ? (
         <>
             <GoalsPanel
