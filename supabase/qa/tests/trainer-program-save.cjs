@@ -42,9 +42,15 @@ const program = (id, overrides = {}) => ({
 
 (async () => {
   const db = new PGlite();
+  // Every actor-scoped assertion runs as `authenticated`, never as the fixture
+  // superuser: pf_save_trainer_program is SECURITY DEFINER, so a superuser
+  // session would pass even if the execute grant were missing. current_user is
+  // asserted so a later edit cannot silently regain superuser rights.
   const as = async (actor, work) => {
     await db.exec('SET ROLE authenticated');
     try {
+      const who = (await db.query('SELECT current_user AS role')).rows[0].role;
+      assert.equal(who, 'authenticated', 'actor context must be the authenticated role');
       await db.query("SELECT set_config('fixture.actor',$1,false)", [ids[actor] || actor]);
       return await work();
     } finally { await db.exec('RESET ROLE'); }
@@ -96,14 +102,29 @@ const program = (id, overrides = {}) => ({
       INSERT INTO public.organizations VALUES ('${org}','Pure Function');
       -- Only the Head Coach is enrolled, as on a fresh production deployment.
       INSERT INTO public.org_members VALUES ('${ids.head}','${org}','owner',NULL);
+      -- Mirror the deployed grants and policies, not looser ones:
+      --   coaching_intelligence_phase1: GRANT SELECT ON public.org_members TO authenticated
+      --   baseline_fixture: program_templates RLS (read/insert/delete own,
+      --   direct UPDATE denied) — direct writes go through the RPC only.
+      GRANT SELECT ON public.org_members TO authenticated;
+      GRANT SELECT, INSERT, DELETE, UPDATE ON public.program_templates TO authenticated;
+      ALTER TABLE public.program_templates ENABLE ROW LEVEL SECURITY;
+      CREATE POLICY "coach templates read" ON public.program_templates FOR SELECT TO authenticated
+        USING ((SELECT private.basic_is_coach()) AND owner_id=(SELECT auth.uid()));
+      CREATE POLICY "coach templates insert" ON public.program_templates FOR INSERT TO authenticated
+        WITH CHECK ((SELECT private.basic_is_coach()) AND owner_id=(SELECT auth.uid()));
+      CREATE POLICY "coach templates delete" ON public.program_templates FOR DELETE TO authenticated
+        USING ((SELECT private.basic_is_coach()) AND owner_id=(SELECT auth.uid()));
+      CREATE POLICY "coach templates deny direct update" ON public.program_templates FOR UPDATE TO authenticated
+        USING (false) WITH CHECK (false);
     `);
 
     // --- Reproduction with the deployed definition -------------------------
     await db.exec(deployed);
-    const before = await as('trainer', async () => {
+    await as('trainer', async () => {
       await assert.rejects(save('deployed-program', null, program('deployed-program')), { code: '42501' });
-      return members();
     });
+    const before = await members();
     assert.deepEqual(before.map(row => row.user_id), [ids.head], 'deployed save refused and enrolled nobody');
     assert.equal((await db.query("SELECT count(*)::int AS n FROM public.program_templates WHERE owner_id=$1", [ids.trainer])).rows[0].n, 0,
       'nothing was written by the refused save');
@@ -150,10 +171,19 @@ const program = (id, overrides = {}) => ({
       'rejected payloads wrote nothing');
     console.log('PASS: payload validation still refuses bad programmes without writing');
 
-    // Identity trigger is untouched: ownership cannot be reassigned.
+    // Ownership cannot move. The deployed "deny direct update" policy refuses a
+    // browser UPDATE outright; if it were reachable, the identity trigger raises
+    // 42501. Either way the accepted write is unchanged.
     await as('trainer', async () => {
-      await assert.rejects(db.query("UPDATE public.program_templates SET owner_id=$1 WHERE id='trainer-program'", [ids.unlisted]), { code: '42501' });
+      try {
+        await db.query("UPDATE public.program_templates SET owner_id=$1 WHERE id='trainer-program'", [ids.unlisted]);
+      } catch (error) {
+        assert.equal(error.code, '42501');
+      }
     });
+    assert.equal((await db.query("SELECT owner_id FROM public.program_templates WHERE id='trainer-program'")).rows[0].owner_id,
+      ids.trainer, 'ownership cannot be reassigned');
+    console.log('PASS: program ownership cannot be reassigned');
 
     // --- Negative authorization --------------------------------------------
     await as('athlete', async () => {

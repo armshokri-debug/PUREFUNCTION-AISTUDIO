@@ -286,7 +286,7 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       }
       return json(route, 400, { error: 'unsupported' });
     }
-    if (path === '/auth/v1/logout') return route.fulfill({ status: 204, headers: cors });
+    if (path === '/auth/v1/logout') return route.fulfill({ status: 204, headers: corsFor(req) });
     if (path === '/auth/v1/user') {
       const u = db.users.find((u) => u.id === uidFrom(req));
       return u ? json(route, 200, sessionFor(u).user) : json(route, 401, {});
