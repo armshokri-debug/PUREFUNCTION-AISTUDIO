@@ -2,29 +2,31 @@
 # PF-Contabo-Program-Release.command  ·  Pure Function
 #
 # Standalone macOS launcher. Runs from Downloads with no repository checkout:
-# it fetches the pinned commit from GitHub into a private scratch directory,
-# verifies the commit and tree, builds twice, and drives the installed signed
-# release chain. Application code is used exactly as reviewed at the pin.
+# it fetches the pinned candidate from GitHub into a private scratch directory,
+# verifies commit and tree, builds twice, and drives the installed V3 signed
+# release chain (scripts/release/, unchanged) through the recorded host policy.
 #
-# PIN      918c86e-via-branch head, i.e. the reviewed program-persistence release
-# PARENT   3e8639d11d3d9a3fcc99efa2c8dab0852fd5db34, verified through the host
+# CANDIDATE  full reviewed commit for this release (set below)
+# PARENT     the active release, verified through the host chain before any build
 #
-#   bash PF-Contabo-Program-Release.command                 build → prepare → ACTIVATE → verify
-#   bash PF-Contabo-Program-Release.command --prepare-only  build → prepare → seal only (default)
+#   bash PF-Contabo-Program-Release.command                 prepare → ACTIVATE → verify
+#   bash PF-Contabo-Program-Release.command --prepare-only  default: stop at the signed seal
 #   bash PF-Contabo-Program-Release.command --config-only   show the verified backend only
 #   bash PF-Contabo-Program-Release.command --self-test     offline logic checks
 #   bash PF-Contabo-Program-Release.command rollback        roll back the live release
 #
-# The signed production predecessor is verified through the installed host chain
-# over SSH before anything is built; the backend endpoint must pass the recorded
-# zero-row and Auth probes. Any mismatch fails closed. Nothing is activated
-# without the chain's own typed ACTIVATE prompt, and no database is written here.
+# Two stages, authorized separately:
+#   Stage 1  SQL   applied by the approved operator with psql, after the backup
+#                  receipt (docs/P0_PROGRAM_PERSISTENCE.md). This launcher never
+#                  writes to a database.
+#   Stage 2  Frontend, through the signed chain: reproducible double build, unit
+#                  suite, dist contract, encrypted-backup verification and the
+#                  isolated restore rehearsal inside the chain's own prepare.
+# No mismatch proceeds, and nothing is activated without the chain's typed
+# ACTIVATE prompt and a separate owner decision.
 set -euo pipefail
 
-PIN=918c86e
-STAMP=${PIN:0:7}
-# The release this candidate replaces: the P0 Head Coach synchronization hotfix.
-# Recorded in every receipt and confirmed against the host before any build.
+CANDIDATE=feat/phase0-reliability
 PREDECESSOR=3e8639d11d3d9a3fcc99efa2c8dab0852fd5db34
 PREDECESSOR_SHORT=${PREDECESSOR:0:7}
 ORIGIN=https://app.pure-function.com
@@ -187,14 +189,15 @@ self_test() {
   }
 
   local fixture="$WORKDIR/selftest.log"
+  local newer=1111111111111111111111111111111111111111111111111111111111111111
   printf '%s %s %s %s\n' '2026-12-15T10:00:00Z' "$(hex a)" "$(hex b)" "$PREDECESSOR_SHORT" > "$fixture"
-  printf '%s %s %s %s\n' '2026-12-16T10:00:00Z' "$(hex c)" "$(hex d)" "$STAMP" >> "$fixture"
+  printf '%s %s %s %s\n' '2026-12-16T10:00:00Z' "$(hex c)" "$(hex d)" "$newer" >> "$fixture"
 
   check "rollback targets the release that is live now" \
     "$(rollback_line runner "$(hex c)" "$(hex d)")" \
     "runner rollback $(hex c) $(hex d)"
   check "receipt exposes the newest release only" \
-    "$(last_release "$fixture")" "$(hex c) $(hex d) $STAMP"
+    "$(last_release "$fixture")" "$(hex c) $(hex d) $newer"
   check "an empty receipt has no rollback target" "$(last_release "$WORKDIR/missing.log")" ""
   printf 'malformed line\n%s short seal\n' "$(hex e)" > "$WORKDIR/bad.log"
   check "a malformed receipt is ignored" "$(last_release "$WORKDIR/bad.log")" ""
@@ -203,8 +206,6 @@ self_test() {
     "$(predecessor_ok "$PREDECESSOR" && printf ok)" "ok"
   check "the short predecessor form is accepted" \
     "$(predecessor_ok "$PREDECESSOR_SHORT" && printf ok)" "ok"
-  check "this hotfix already live is accepted" \
-    "$(predecessor_ok "$PIN" && printf ok)" "ok"
   if predecessor_ok "1caac7b"; then printf 'FAIL  an unexpected live release must be refused\n' >&2; failures=$((failures + 1)); else pass "unexpected live release refused"; fi
   if predecessor_ok ""; then printf 'FAIL  an empty live commit must be refused\n' >&2; failures=$((failures + 1)); else pass "empty live commit refused"; fi
 
@@ -286,34 +287,51 @@ ssh-keygen -F 66.94.122.150 -f "$SSH_KNOWN" >/dev/null 2>&1 \
 pass "Owner key and pinned Contabo host key present"
 
 # ---------------------------------------------------------------------------
-# 1. Pinned source tree: a local checkout when it has the pin, else a clone.
+# 1. Candidate source tree: an explicit full 40-character commit, verified.
+#    A branch name or a short SHA is refused: the signed manifest must name an
+#    immutable commit that cannot move under the release.
 # ---------------------------------------------------------------------------
-section "Pinned source tree"
+section "Candidate source tree"
+is_full_sha() { case "$1" in *[!0-9a-f]*) return 1 ;; esac; [ ${#1} -eq 40 ]; }
+if [ -z "${CANDIDATE:-}" ]; then
+  note "No candidate given; using this checkout's HEAD as the candidate."
+elif ! is_full_sha "$CANDIDATE"; then
+  hold "The candidate must be a full 40-character commit SHA (got '$CANDIDATE'). A branch or short SHA would not be immutable."
+fi
 SRC=""
-if git rev-parse --git-dir >/dev/null 2>&1 && git cat-file -e "$PIN^{commit}" 2>/dev/null; then
-  SRC=$(pwd -P)
-  note "Using the local checkout at $SRC"
-else
-  note "No local checkout with $STAMP; fetching the pinned commit from GitHub."
+if git rev-parse --git-dir >/dev/null 2>&1; then
+  # A local checkout is used only when the candidate commit is present in it.
+  if [ -n "${CANDIDATE:-}" ] && git cat-file -e "$CANDIDATE^{commit}" 2>/dev/null; then
+    SRC=$(pwd -P)
+    note "Using the local checkout at $SRC"
+  elif [ -z "${CANDIDATE:-}" ] && git rev-parse --verify HEAD >/dev/null 2>&1; then
+    CANDIDATE=$(git rev-parse HEAD)
+    SRC=$(pwd -P)
+    note "Using the local checkout at $SRC"
+  fi
+fi
+if [ -z "$SRC" ]; then
+  is_full_sha "${CANDIDATE:-}" || hold "A full 40-character candidate SHA is required when this is not a checkout containing it."
+  note "Fetching $CANDIDATE from GitHub."
   git init --quiet "$WORKDIR/repo"
   git -C "$WORKDIR/repo" remote add origin "$REPO_URL"
-  if ! git -C "$WORKDIR/repo" fetch --quiet --depth 1 origin "$PIN" 2>/dev/null; then
+  if ! git -C "$WORKDIR/repo" fetch --quiet --depth 1 origin "$CANDIDATE" 2>/dev/null; then
     git -C "$WORKDIR/repo" fetch --quiet --depth 1 origin '+refs/heads/*:refs/remotes/origin/*' \
-      || hold "Cannot reach GitHub to fetch the pinned source."
+      || hold "Cannot reach GitHub to fetch the candidate."
   fi
-  git -C "$WORKDIR/repo" cat-file -e "$PIN^{commit}" 2>/dev/null \
-    || hold "Commit $STAMP is not reachable from the remote branches."
-  # A shallow fetch brings the commit and its tree; check out and, when the
-  # worktree lacks blobs, fetch them on demand for exactly this commit.
-  git -C "$WORKDIR/repo" checkout --quiet --detach "$PIN" 2>/dev/null \
-    || git -C "$WORKDIR/repo" fetch --quiet --depth 1 origin "$PIN" \
-    || hold "Cannot check out the pinned commit."
+  git -C "$WORKDIR/repo" cat-file -e "$CANDIDATE^{commit}" 2>/dev/null \
+    || hold "Commit $CANDIDATE is not reachable from the remote branches."
+  git -C "$WORKDIR/repo" checkout --quiet --detach "$CANDIDATE" 2>/dev/null \
+    || git -C "$WORKDIR/repo" fetch --quiet --depth 1 origin "$CANDIDATE" \
+    || hold "Cannot check out the candidate commit."
   SRC="$WORKDIR/repo"
 fi
-[ "$(git -C "$SRC" rev-parse HEAD)" = "$PIN" ] || hold "The source tree is not at the pinned commit."
+is_full_sha "$CANDIDATE" || hold "Resolved candidate is not a full 40-character SHA."
+[ "$(git -C "$SRC" rev-parse HEAD)" = "$CANDIDATE" ] || hold "The source tree is not at the candidate commit."
 [ -z "$(git -C "$SRC" status --porcelain)" ] || hold "The source tree is not clean."
 TREE=$(git -C "$SRC" rev-parse 'HEAD^{tree}')
-pass "Checkout $PIN (tree $TREE)"
+STAMP=${CANDIDATE:0:7}
+pass "Checkout $CANDIDATE (tree $TREE, stamp $STAMP)"
 cd "$SRC"
 
 # ---------------------------------------------------------------------------
@@ -430,7 +448,9 @@ sys.exit(0 if claims.get('role') == 'anon' else 1)
 PY
 unset VITE_ERROR_ENDPOINT || true
 export VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY
-export GITHUB_SHA="$PIN"
+# The build stamp must be the exact candidate commit, so the compiled bundle and
+# the signed manifest name the same source.
+export GITHUB_SHA="$CANDIDATE"
 pass "Anon key fingerprint $(printf '%s' "$VITE_SUPABASE_ANON_KEY" | shasum -a 256 | cut -c1-12)"
 
 if [ "${1:-}" = "--config-only" ]; then
@@ -451,23 +471,28 @@ section "Signed production predecessor (host chain)"
 HOST=armin@66.94.122.150
 STORE=/var/www/pf-release-chain
 INVENTORY="sudo /usr/bin/python3 -I -u /opt/purefunction/release-chain-v1/contabo-chain-install.py inventory"
+# Interactive: the host requires sudo for the chain operator, so its password
+# prompt must reach this terminal. A forced pty (and no BatchMode) keeps that
+# prompt visible and answerable; only host-key checking stays strict.
 ssh_host() { # <remote command...>
-  ssh -i "$SSH_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 \
-      -o UserKnownHostsFile="$SSH_KNOWN" -o StrictHostKeyChecking=yes "$HOST" "$@" 2>"$WORKDIR/ssh.err"
+  ssh -tt -i "$SSH_KEY" -o IdentitiesOnly=yes -o ConnectTimeout=20 \
+      -o UserKnownHostsFile="$SSH_KNOWN" -o StrictHostKeyChecking=yes "$HOST" "$@"
 }
-if ! ssh_host "$INVENTORY" > "$WORKDIR/inventory.out"; then
-  hold "The host inventory could not be read ($(tr -d '\r' < "$WORKDIR/ssh.err" | tail -n1)). Nothing was changed; the installed chain operator is required."
+# Echoed to the terminal as it runs, so a sudo prompt is never hidden in a file.
+if ! ssh_host "$INVENTORY" 2>&1 | tee "$WORKDIR/inventory.raw"; then
+  hold "The host inventory could not be read. Nothing was changed; the installed chain operator and its sudo access are required."
 fi
-tr -d '\r' < "$WORKDIR/inventory.out" > "$WORKDIR/inventory.txt"
+tr -d '\r' < "$WORKDIR/inventory.raw" > "$WORKDIR/inventory.txt"
 LIVE_COMMIT=$(awk '$1=="RELEASE_HEALTH_PASS"{print $2}' "$WORKDIR/inventory.txt" | tail -n1)
 [ -n "$LIVE_COMMIT" ] || hold "The host did not report a verified live release. Nothing was changed."
 predecessor_ok "$LIVE_COMMIT" \
   || hold "The live release is $LIVE_COMMIT, not the pinned predecessor $PREDECESSOR_SHORT. Refusing to replace an unexpected release."
 
-if ! ssh_host "readlink $STORE/live" > "$WORKDIR/live-link.out"; then
+if ! ssh_host "readlink $STORE/live" 2>&1 | tee "$WORKDIR/live-link.raw"; then
   hold "The live release pointer could not be read on the host. Nothing was changed."
 fi
-LIVE_DIGEST=$(tr -d '\r' < "$WORKDIR/live-link.out" | sed 's|^releases/||; s|/web$||' | tail -n1)
+# The pty echoes the command line first; the pointer is the last non-empty line.
+LIVE_DIGEST=$(tr -d '\r' < "$WORKDIR/live-link.raw" | grep -E '^releases/[0-9a-f]{64}/web$' | tail -n1 | sed 's|^releases/||; s|/web$||')
 [ ${#LIVE_DIGEST} -eq 64 ] || hold "The live pointer does not name a signed release. Nothing was changed."
 case "$LIVE_DIGEST" in *[!0-9a-f]*) hold "The live pointer is not a release digest. Nothing was changed." ;; esac
 pass "Verified live release $LIVE_DIGEST (commit $LIVE_COMMIT)"
@@ -549,17 +574,17 @@ fi
 
 run_chain() {
   if [ "$1" = "--prepare-only" ]; then
-    "$RUNNER_FILE" prepare "$DIST" "$PIN" 2>&1 | tee "$WORKDIR/chain.out"
+    "$RUNNER_FILE" prepare "$DIST" "$CANDIDATE" 2>&1 | tee "$WORKDIR/chain.out"
   else
     printf '\nThe chain verifies the encrypted backup and rehearses the restore\n'
     printf 'before it asks you to type ACTIVATE. Nothing is activated without it.\n\n'
-    "$RUNNER_FILE" release "$DIST" "$PIN" 2>&1 | tee "$WORKDIR/chain.out"
+    "$RUNNER_FILE" release "$DIST" "$CANDIDATE" 2>&1 | tee "$WORKDIR/chain.out"
   fi
 }
 if ! run_chain "${1:-}"; then
-  # An idempotent re-run is not a failure: the pin is already live.
+  # An idempotent re-run is not a failure: the commit is already live.
   if grep -q 'COMMIT_ALREADY_ACTIVE' "$WORKDIR/chain.out"; then
-    pass "The pinned commit is already the live release; nothing changed."
+    pass "The candidate commit is already the live release; nothing changed."
     exit 0
   fi
   hold "$(hold_guidance "$(cat "$WORKDIR/chain.out")")"
@@ -572,7 +597,7 @@ pass "Release $RELEASE_ID seal $SEAL"
 
 if [ "${1:-}" = "--prepare-only" ]; then
   mkdir -p "$STATE"
-  printf '%s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$RELEASE_ID" "$SEAL" "$PIN" >> "$LOG.prepared"
+  printf '%s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$RELEASE_ID" "$SEAL" "$CANDIDATE" >> "$LOG.prepared"
   chmod 600 "$LOG.prepared"
   cp "$WORKDIR/predecessor.txt" "$STATE/predecessor-$STAMP.txt" 2>/dev/null || true
   printf '\nPREPARED %s\nSEAL     %s\nPARENT   %s\n' "$RELEASE_ID" "$SEAL" "$LIVE_DIGEST"
@@ -609,12 +634,12 @@ fi
 # ---------------------------------------------------------------------------
 section "Release receipt"
 mkdir -p "$STATE"
-printf '%s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$RELEASE_ID" "$SEAL" "$PIN" >> "$LOG"
+printf '%s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$RELEASE_ID" "$SEAL" "$CANDIDATE" >> "$LOG"
 chmod 600 "$LOG"
 cp "$WORKDIR/inv-a.txt" "$STATE/artifact-$STAMP.txt"
 pass "Recorded in $LOG"
 
-printf '\nACTIVE   %s\nCOMMIT   %s\nARTIFACT %s\n' "$RELEASE_ID" "$PIN" "$ARTIFACT"
+printf '\nACTIVE   %s\nCOMMIT   %s\nARTIFACT %s\n' "$RELEASE_ID" "$CANDIDATE" "$ARTIFACT"
 printf 'ROLLBACK (rolls this release back to its signed predecessor):\n'
 printf '  %s\n' "$(rollback_line "$RUNNER_FILE" "$RELEASE_ID" "$SEAL")"
 printf '\nThe chain keeps the previous release tree, its seal and the encrypted\n'
