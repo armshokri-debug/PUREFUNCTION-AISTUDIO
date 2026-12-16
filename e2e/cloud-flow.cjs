@@ -32,17 +32,43 @@ const today = iso(new Date());
 (async () => {
   const mock = createMock({ coachEmail: 'coach@example.com' });
   const b = await engine.launch(engine === chromium && process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {});
-  // Switching connectivity affects every page in this browser context.
-  // Drain previously issued reads before cutting the network. WebKit otherwise
-  // reports the interrupted preflight as an access-control page error.
+  // Updating the mock row precedes delivery of the response and any
+  // Realtime-triggered read. Reloading in that window aborts WebKit fetches.
+  // Track the whole context, including sibling tabs sharing connectivity.
+  const drains = new WeakMap();
+  const trackRequests = context => {
+    const active = new Set();
+    let changed = Date.now();
+    context.on('request', request => {
+      if (request.url().startsWith('https://mock.supabase.co/')) {
+        active.add(request);
+        changed = Date.now();
+      }
+    });
+    const done = request => { if (active.delete(request)) changed = Date.now(); };
+    context.on('requestfinished', done);
+    context.on('requestfailed', done);
+    drains.set(context, async () => {
+      const start = Date.now();
+      while (active.size || Date.now() - Math.max(start, changed) < 350) {
+        if (Date.now() - start > 15000) throw Error('Cloud requests did not settle before navigation');
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+    });
+  };
+  const reloadSettled = async page => {
+    await drains.get(page.context())();
+    await page.reload();
+  };
   const goOffline = async page => {
     const context = page.context();
-    await Promise.all(context.pages().map(p => p.waitForLoadState('networkidle')));
+    await drains.get(context)();
     await context.setOffline(true);
-    await Promise.all(context.pages().map(p => p.waitForFunction(() => !navigator.onLine)));
+    await Promise.all(context.pages().map(p => p.waitForFunction(() => !navigator.onLine, null, {polling: 50})));
   };
   const open = async (viewport) => {
     const ctx = await b.newContext({ viewport, serviceWorkers: 'block' });
+    trackRequests(ctx);
     await ctx.route('https://mock.supabase.co/**', mock.handler);
     await ctx.routeWebSocket(/wss:\/\/mock\.supabase\.co\/.*/, mock.wsHandler);
     const p = await ctx.newPage();
@@ -140,7 +166,7 @@ const today = iso(new Date());
   await N.getByRole('heading',{name:'Accept your invitation'}).waitFor();
   ok(!mock.db.profiles.some(p=>p.id===singleNew),'new coach has no role before activation');
   ok(!new URL(N.url()).searchParams.has('invite'),'coach OTP removed from address');
-  await N.reload();
+  await reloadSettled(N);
   await N.getByRole('heading',{name:'Accept your invitation'}).waitFor();
   ok(await N.getByLabel('Invited email',{exact:true}).inputValue()==='single-new@example.invalid'&&await N.getByLabel('Invited email',{exact:true}).evaluate(el=>el.readOnly),'new coach invited email is fixed after refresh');
   ok(await N.getByRole('button',{name:'Create password & continue',exact:true}).isDisabled(),'new coach cannot skip password');
@@ -420,7 +446,7 @@ const today = iso(new Date());
   await R.goto(`http://localhost:${PORT}/?invite=${encodeURIComponent(invitation.token)}`);
   await R.getByRole('heading', { name: 'Accept your invitation' }).waitFor();
   ok(await R.getByText(/No second email needed/).isVisible(), 'one-email onboarding shown to client');
-  await R.reload();
+  await reloadSettled(R);
   await R.getByRole('heading', { name: 'Accept your invitation' }).waitFor();
   ok(true, 'unfinished invitation remains safely password-gated after refresh');
   // A second tab shares Supabase localStorage but must not bypass password selection.
@@ -564,7 +590,7 @@ const today = iso(new Date());
   await C.getByRole('button', { name: 'Close', exact: true }).last().click();
 
   // reload: data comes back from the cloud, session kept
-  await R.reload();
+  await reloadSettled(R);
   await R.getByText('Workout completed').waitFor({ timeout: 10000 }).catch(() => {});
   ok(await R.getByText('Workout completed').isVisible(), 'after reload the client is still signed in and sees saved results');
 
@@ -660,7 +686,7 @@ const today = iso(new Date());
   const clipKeys = Object.keys(mock.db.clientFiles);
   ok(clipKeys.length === 1 && clipKeys[0].startsWith(ryanRow.id + '/'), 'assessment video stored in the client’s private folder (' + clipKeys.join(',') + ')');
   await C.getByRole('button', { name: 'Complete Assessment' }).click();
-  await C.waitForTimeout(1500);
+  await persistedClient(c => c.id === ryanRow.id && c.data.assessments?.some(a => a.date === today));
   await R.getByRole('button', { name: 'Progress', exact: true }).click();
   const athleteAnalytics = R.getByRole('region', { name: 'Training analytics' });
   await athleteAnalytics.getByLabel('Exercise', { exact: true }).selectOption({ label: 'Goblet Squat' });
@@ -713,7 +739,7 @@ const today = iso(new Date());
   await R.getByText('This is a client account. Choose “I’m a client” to sign in.', { exact: true }).waitFor();
   ok(await R.getByRole('heading', { name: 'Coach sign in', exact: true }).isVisible(), 'client credentials are refused on Coach portal');
   ok((await R.getByText('Workout completed', { exact: true }).count()) === 0, 'wrong-portal login mounts no client workspace');
-  await R.reload();
+  await reloadSettled(R);
   await R.getByRole('heading', { name: 'Coach sign in', exact: true }).waitFor();
   ok(true, 'refused login leaves no persistent authenticated session');
   await R.getByRole('tab', { name: 'I’m a client' }).click();
@@ -796,7 +822,7 @@ const today = iso(new Date());
   await F.getByLabel('Confirm new password').fill('newpass99');
   await F.getByLabel('Confirm new password').press('Enter');
   ok(mock.db.users.find((u) => u.email === 'ryan@example.com').password === previousPassword, 'mobile keyboard Enter does not implicitly submit password change');
-  await F.reload();
+  await reloadSettled(F);
   await F.getByRole('heading', { name: 'Choose a new password' }).waitFor({ timeout: 8000 });
   ok(!(await F.getByText('Workout completed').isVisible()), 'reloading an unfinished recovery stays out of the workspace');
   ok(mock.db.users.find((u) => u.email === 'ryan@example.com').password === previousPassword, 'reload cannot save password');
@@ -807,7 +833,7 @@ const today = iso(new Date());
   await F.getByText('Password updated successfully').waitFor({ timeout: 10000 });
   ok(!(await F.getByText('Workout completed').isVisible()), 'successful reset displays confirmation, not auto-login');
   ok(mock.db.users.find((u) => u.email === 'ryan@example.com').password === 'newpass99', 'new password saved by Auth API');
-  await F.reload();
+  await reloadSettled(F);
   await F.getByRole('heading', { name: 'Client sign in', exact: true }).waitFor({ timeout: 8000 });
   ok(true, 'after successful reset, refresh requires a fresh login');
 
@@ -957,7 +983,7 @@ const today = iso(new Date());
   ];
   ryanLive.updated_at = new Date(Date.now() + 2000).toISOString();
 
-  await C.reload();
+  await reloadSettled(C);
   await goToClientsList();
   await C.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Assessment', exact: true }).click();
@@ -1004,7 +1030,10 @@ const today = iso(new Date());
   // Create snapshot via Complete Assessment and confirm snapshot retains PRI notes while earlier snapshot is untouched
   await C.getByRole('button', { name: /6\. Video/ }).click();
   await C.getByRole('button', { name: 'Complete Assessment' }).click();
-  await persistedClient(c => c.id === ryanRow.id && c.data.assessments?.some(a => a.date === today));
+  // The video flow already persisted today's snapshot. Date and ID are
+  // reused on correction, so wait for the new contents before reloading.
+  await persistedClient(c => c.id === ryanRow.id && c.data.assessments?.some(a =>
+    a.date === today && a.priTests?.[0]?.notes === 'Updated line 1\nUpdated line 2\nUpdated line 3'));
   const ryanAfterSnap = mock.db.clients.find((c) => c.id === ryanRow.id);
   const snapOlder = ryanAfterSnap.data.assessments.find((a) => a.date === '2026-10-01');
   const snapToday = ryanAfterSnap.data.assessments.find((a) => a.date === today);
@@ -1019,7 +1048,7 @@ const today = iso(new Date());
   ok((await C.getByText(/Updated line 1/).count()) === 0, 'pri: confirmed assessment history Overview does not render PRI notes');
 
   // Reload and confirm multiline notes persist
-  await C.reload();
+  await reloadSettled(C);
   await goToClientsList();
   await C.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Assessment', exact: true }).click();
@@ -1034,7 +1063,7 @@ const today = iso(new Date());
   // Clearing notes persists empty string and does NOT mutate earlier snapshots
   await ryanAdtNotes.fill('');
   await persistedClient(c => c.id === ryanRow.id && c.data.priTests?.[0]?.notes === '');
-  await C.reload();
+  await reloadSettled(C);
   await goToClientsList();
   await C.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
   await C.getByRole('button', { name: 'Assessment', exact: true }).click();
@@ -1138,7 +1167,7 @@ const today = iso(new Date());
   ok(!mock.log.some((entry) => entry.startsWith('POST /functions/v1/delete-client')), 'clients safety: Archive never invokes delete-client');
 
   // Refresh page to verify Archive persists across reload
-  await C.reload();
+  await reloadSettled(C);
   await C.getByRole('heading', { name: 'Clients', exact: true }).waitFor();
   ok((await C.locator('section[aria-label="Client list"]').getByText('Alias Guard', { exact: true }).count()) === 0, 'clients safety: archived client stays hidden from Active after refresh');
   await C.getByRole('tab', { name: 'Archived (1)', exact: true }).click();
@@ -1149,7 +1178,7 @@ const today = iso(new Date());
   ok(Boolean(restoredAlias && !restoredAlias.data.archived), 'clients safety: Restore returns archived client to active list intact');
 
   // Refresh page to verify Restore persists across reload
-  await C.reload();
+  await reloadSettled(C);
   await C.getByRole('heading', { name: 'Clients', exact: true }).waitFor();
   ok(await C.getByRole('tab', { name: 'Archived (0)', exact: true }).isVisible(), 'clients safety: Archived (0) persists after Restore and refresh');
   ok(await C.locator('section[aria-label="Client list"]').getByText('Alias Guard', { exact: true }).first().isVisible(), 'clients safety: restored client remains in Active after refresh');
@@ -1242,7 +1271,7 @@ const today = iso(new Date());
   ]);
   ok(transferResponse.ok()&&mock.db.clients.find(c=>c.id===aliasRow.id).coach_id===headUser.id&&Boolean(mock.db.clientFiles[`${aliasRow.id}/clip.webm`]),'transfer back preserves client identity and media');
   // Verify the full roster is restored after reloading, without racing the RPC.
-  await T.reload();
+  await reloadSettled(T);
   await T.getByRole('heading',{name:'Coaches',exact:true}).waitFor();
   await T.getByRole('button',{name:'Clients',exact:true}).click();
   await T.locator('section[aria-label="Client list"]').getByText('Alias Guard',{exact:true}).first().waitFor();
