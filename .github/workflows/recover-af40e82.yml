@@ -1,0 +1,105 @@
+name: Recover frozen stabilization package
+on:
+  push:
+    branches: [release/recover-af40e82-package]
+    paths: [.github/workflows/recover-af40e82.yml]
+permissions:
+  contents: read
+jobs:
+  freeze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CANDIDATE: af40e824b7fa10f24448ddecd54c493cb4b92bf9
+      PREVIOUS: 3e8639d11d3d9a3fcc99efa2c8dab0852fd5db34
+      PARENT: 80a73d216588519865cf9ef541df6925465f693ba8e2caf022eec1e5e69f8330
+      GRANDPARENT: 41165eaf565c46366b817cc5a7ae9c89ac11ba49af02bf79763dacaa28b94791
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: af40e824b7fa10f24448ddecd54c493cb4b92bf9
+          persist-credentials: false
+          path: source
+      - uses: actions/checkout@v4
+        with:
+          ref: 3e8639d11d3d9a3fcc99efa2c8dab0852fd5db34
+          persist-credentials: false
+          path: previous-source
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.14.0'
+      - name: Recover exact predecessor manifest from public static files
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git -C ../previous-source rev-parse HEAD)" = "$PREVIOUS"
+          python3 -I - <<'PY'
+          import base64, hashlib, json, os, re, subprocess, urllib.error, urllib.request, zipfile
+          from pathlib import Path
+          root = 'https://app.pure-function.com/'
+          prev = os.environ['PREVIOUS']
+          digest = lambda b: hashlib.sha256(b).hexdigest()
+          def get(name):
+              assert re.fullmatch(r'[A-Za-z0-9_./-]+',name) and '..' not in name.split('/')
+              req = urllib.request.Request(root+('' if name=='index.html' else name), headers={'Cache-Control':'no-cache','Accept-Encoding':'identity'})
+              with urllib.request.urlopen(req, timeout=30) as response:
+                  if response.geturl() not in (root+name,root) or response.status != 200:
+                      raise ValueError('Unexpected response')
+                  raw = response.read(64*1024*1024+1)
+                  if len(raw)>64*1024*1024: raise ValueError('Oversized asset')
+                  return raw
+          names = {'index.html','sw.js','manifest.webmanifest'}
+          for name in subprocess.check_output(['git','-C','../previous-source','ls-tree','-r','--name-only',prev,'public']).decode().splitlines():
+              name = name.removeprefix('public/')
+              if name.startswith(('icons/','assets/')): names.add(name)
+          data={}
+          seen=set()
+          pattern = rb'(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8}\.(?:js|css|webp|png|jpg|jpeg|svg|woff2?|gif|avif|json|ico|wasm|mp4|webm))(?![A-Za-z0-9_.-])'
+          while names:
+              name=names.pop()
+              if name in seen: continue
+              seen.add(name)
+              if len(seen)>150: raise ValueError('Unexpected asset graph')
+              try: raw=get(name)
+              except urllib.error.HTTPError as e:
+                  if e.code==404 and name.startswith('assets/'): continue
+                  raise
+              data[name]=raw
+              if name.endswith(('.html','.js','.css')):
+                  names.update('assets/'+match.decode() for match in re.findall(pattern,raw) if 'assets/'+match.decode() not in seen)
+          entry='assets/index-BLaP_WYm.js'
+          assert entry in data and b'3e8639d' in data[entry], 'Previous entry mismatch'
+          files={name:dict(sha256=digest(raw),size=len(raw)) for name,raw in data.items()}
+          manifest=dict(version=1,commit=prev,parent=os.environ['GRANDPARENT'],files=files,database='retain')
+          raw=(json.dumps(manifest,sort_keys=True,separators=(',',':'))+'\n').encode()
+          print('Recovered public inventory:',len(files),'files; manifest',digest(raw),flush=True)
+          if len(files)!=32 or digest(raw)!=os.environ['PARENT']:
+              print('Inventory paths:',*sorted(files),sep='\n')
+              raise SystemExit('HOLD: exact known predecessor manifest could not be reconstructed')
+          key,=set(re.findall(rb'eyJ[\w-]+\.eyJ[\w-]+\.[\w-]+',data[entry]))
+          assert json.loads(base64.urlsafe_b64decode(key.split(b'.')[1]+b'==='))['role']=='anon'
+          assert digest(key).startswith('08bed9ed105a'), 'Public anon fingerprint mismatch'
+          path=Path(os.environ['RUNNER_TEMP'])/'previous.zip'
+          with zipfile.ZipFile(path,'x',compression=zipfile.ZIP_DEFLATED) as z:
+              z.writestr('previous/manifest.json',raw)
+              z.writestr('previous/dist/'+entry,data[entry])
+          print('PASS: exact signed predecessor manifest digest and public anon identity')
+          PY
+      - name: Freeze exact reviewed candidate using original freezer
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git hash-object scripts/release/freeze-stabilization.py)" = aa9e1217b9d22143eb3c0976031e0637307e716b
+          test -z "$(git status --porcelain)"
+          mkdir -p "$GITHUB_WORKSPACE/recovered"
+          python3 -I scripts/release/freeze-stabilization.py --freeze "$CANDIDATE" "$RUNNER_TEMP/previous.zip" "$GITHUB_WORKSPACE/recovered/PF-Stabilize-af40e82-Rebuilt.command"
+          bash "$GITHUB_WORKSPACE/recovered/PF-Stabilize-af40e82-Rebuilt.command" --verify
+          cd "$GITHUB_WORKSPACE/recovered"
+          sha256sum PF-Stabilize-af40e82-Rebuilt.command > PF-Stabilize-af40e82-Rebuilt.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PF-Stabilize-af40e82-Rebuilt
+          path: recovered/
+          if-no-files-found: error
+          retention-days: 7
