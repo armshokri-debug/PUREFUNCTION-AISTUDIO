@@ -12,13 +12,23 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
   const db = { users: [], profiles: [], clients: [], workouts: [], exercises: [], files: {}, clientFiles: {}, emails: [], resetTokens: {}, verificationTokens: {}, inviteTokens: {}, coach_messages: [], coach_notes_secure: [], food_entries: [], food_items: [], posture_public_reports: [], program_templates: [], deletionJobs: {} };
   const log = [];
   const realtimeLog = [];
-  const cors = {
+  // A complete CORS shape for both the preflight and the actual response.
+  // WebKit validates the real response's headers and the preflight separately,
+  // so an allow-headers value on the preflight alone is not enough; it rejected
+  // the summary RPC with "due to access control checks" while Chromium accepted
+  // it. Nothing about the fixture's data behaviour changes.
+  const requestedHeaders = request =>
+    request.headers()['access-control-request-headers'] || 'authorization, apikey, content-type, accept, x-client-info';
+  const corsFor = request => ({
     'access-control-allow-origin': '*',
     'access-control-allow-methods': 'GET, HEAD, POST, PATCH, DELETE, OPTIONS',
-    'access-control-expose-headers': '*'
-  };
+    'access-control-allow-headers': requestedHeaders(request),
+    'access-control-max-age': '600',
+    'access-control-expose-headers': '*',
+    vary: 'Origin, Access-Control-Request-Headers, Access-Control-Request-Method'
+  });
   const json = (route, status, body) =>
-    route.fulfill({ status, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    route.fulfill({ status, headers: { ...corsFor(route.request()), 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const sessionFor = (u) => ({
     access_token: 'tok-' + u.id,
     token_type: 'bearer',
@@ -103,9 +113,7 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
     if (method === 'OPTIONS') {
       // Authorization is a CORS non-wildcard request header. Mirror the
       // preflight's explicit list for this browser-only synthetic origin.
-      return route.fulfill({ status: 204, headers: { ...cors,
-        'access-control-allow-headers': req.headers()['access-control-request-headers'] || 'authorization, apikey'
-      } });
+      return route.fulfill({ status: 204, headers: corsFor(req) });
     }
     log.push(`${method} ${path}${url.search.slice(0, 100)}`);
 
