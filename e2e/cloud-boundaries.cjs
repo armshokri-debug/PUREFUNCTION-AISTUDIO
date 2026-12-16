@@ -3,17 +3,24 @@
 // Track the whole context, including sibling tabs sharing connectivity.
 const drains = new WeakMap();
 const trackRequests = context => {
-  const active = new Set();
+  const active = new Map();
   let changed = Date.now();
-  context.on('request', request => {
-    if (request.url().startsWith('https://mock.supabase.co/')) {
-      active.add(request);
-      changed = Date.now();
-    }
+  // A closed tab can disappear before Playwright emits requestfailed.
+  // Drop only its own requests. Never clear another tab's outstanding I/O.
+  context.on('page', page => {
+    page.on('request', request => {
+      if (request.url().startsWith('https://mock.supabase.co/')) {
+        active.set(request, page);
+        changed = Date.now();
+      }
+    });
+    const done = request => { if (active.delete(request)) changed = Date.now(); };
+    page.on('requestfinished', done);
+    page.on('requestfailed', done);
+    page.once('close', () => {
+      for (const [request, owner] of active) if (owner === page) done(request);
+    });
   });
-  const done = request => { if (active.delete(request)) changed = Date.now(); };
-  context.on('requestfinished', done);
-  context.on('requestfailed', done);
   drains.set(context, async () => {
     const start = Date.now();
     while (active.size || Date.now() - Math.max(start, changed) < 350) {

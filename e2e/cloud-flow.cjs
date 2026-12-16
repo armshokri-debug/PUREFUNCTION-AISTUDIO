@@ -5,7 +5,7 @@ const engine = process.env.PF_BROWSER === 'webkit' ? webkit : chromium;
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { trackRequests, reloadSettled, goOffline } = require('./cloud-boundaries.cjs');
+const { trackRequests, reloadSettled, goOffline, settle } = require('./cloud-boundaries.cjs');
 const createMock = require('./mock-supabase.cjs');
 
 const root = process.argv[2];
@@ -1331,6 +1331,7 @@ const today = iso(new Date());
   await RR.waitForFunction(() => !!Array.from(document.querySelectorAll('[role=status]')).find(e=>e.textContent.trim()==='Saved'), null, {timeout:15000});
   ok(mock.db.workouts.find(x => x.id === w.id)?.data.blocks[0].sets === 13, 'explicit restore persists the recovered edit through the normal save path');
   RC.errors.forEach(e=>C.errors.push(e));
+  await settle(RR.context());
   await RR.close();
   // A draft awaiting a decision must never be discarded silently, and discard
   // must not write anything to the server.
