@@ -8,14 +8,19 @@ export interface WorkoutCoachLabels {
 }
 
 /** Display labels are deliberately outside the mutable workout document. */
-export function safeCoachFirstName(value: unknown): string | null {
+export function safeCoachDisplayName(value: unknown): string | null {
   if (typeof value !== 'string' || !value.trim() || /[@:/\u0000-\u001f\u007f0-9]/u.test(value)) return null;
-  const name = value.trim().split(/\s+/u)[0];
-  return name.length <= 60 ? name : null;
+  const name = value.trim();
+  return name.length <= 120 ? name : null;
+}
+
+export function safeCoachFirstName(value: unknown): string | null {
+  const name = safeCoachDisplayName(value)?.split(/\s+/u)[0];
+  return name && name.length <= 60 ? name : null;
 }
 
 export async function fetchWorkoutCoachLabels(
-  client: SupabaseClient, clientId: string, workoutIds: readonly string[]
+  client: SupabaseClient, clientId: string, workoutIds: readonly string[], firstNameOnly = true
 ): Promise<WorkoutCoachLabels[]> {
   const ids = [...new Set(workoutIds)];
   if (!clientId || !ids.length || ids.length > 100) return [];
@@ -24,6 +29,7 @@ export async function fetchWorkoutCoachLabels(
   });
   // Old schema/rollback and permission loss never disrupt workout loading.
   if (error || !Array.isArray(data)) return [];
+  const safeName = firstNameOnly ? safeCoachFirstName : safeCoachDisplayName;
   const seen = new Set<string>();
   const allowed = new Set(ids);
   const rows: WorkoutCoachLabels[] = [];
@@ -31,8 +37,8 @@ export async function fetchWorkoutCoachLabels(
     if (!row || typeof row.id !== 'string' || !allowed.has(row.id) || seen.has(row.id) ||
         Object.keys(row).some(key => !['id','createdBy','updatedBy','completedBy'].includes(key))) return [];
     seen.add(row.id);
-    rows.push({ id: row.id, createdBy: safeCoachFirstName(row.createdBy),
-      updatedBy: safeCoachFirstName(row.updatedBy), completedBy: safeCoachFirstName(row.completedBy) });
+    rows.push({ id: row.id, createdBy: safeName(row.createdBy),
+      updatedBy: safeName(row.updatedBy), completedBy: safeName(row.completedBy) });
   }
   return rows;
 }
