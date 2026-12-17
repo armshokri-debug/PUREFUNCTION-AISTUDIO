@@ -1,0 +1,23 @@
+name: Isolated monitoring TLS proxy rehearsal
+on:
+  pull_request:
+    paths:
+      - 'server/monitor/**'
+      - '.github/workflows/pf-monitoring-proxy-rehearsal.yml'
+permissions:
+  contents: read
+jobs:
+  monitor-proxy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.14.0
+      - name: Install Nginx in disposable runner
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends nginx
+      - name: Exercise actual receiver through isolated TLS proxy
+        run: python3 -I server/monitor/deployment/rehearse.py
