@@ -123,6 +123,30 @@ it('preserves independent edits and quarantines an overwritten draft version for
   expect(writePendingDrafts('a', next, null)).toBe(false);
 });
 
+it('cleans only the exact confirmed recovery workouts, retaining profile and divergent revisions', async () => {
+  const { preserveDraftReview, clearConfirmedRecoveryWorkouts } = await import('../draftRecovery');
+  const storage = fakeStorage();
+  const original = draftBody();
+  const divergent = { ...original.workouts[0], row: '{"different":true}' };
+  const other = { ...original.workouts[0], id: 'w2' };
+  expect(preserveDraftReview('a', { clients: original.clients, workouts: [...original.workouts, divergent, other] }, storage)).toBe(true);
+  expect(preserveDraftReview('b', original, storage)).toBe(true);
+  expect(clearConfirmedRecoveryWorkouts('a', original.workouts, storage)).toBe(true);
+  expect(readDraftReview('a', storage)?.clients).toEqual(original.clients);
+  expect(readDraftReview('a', storage)?.workouts).toEqual([divergent, other]);
+  expect(readDraftReview('b', storage)?.workouts).toEqual(original.workouts);
+  expect(clearConfirmedRecoveryWorkouts('a', original.workouts, storage)).toBe(true);
+});
+
+it('keeps malformed recovery review data untouched', async () => {
+  const { clearConfirmedRecoveryWorkouts } = await import('../draftRecovery');
+  const storage = fakeStorage();
+  const key = pendingDraftKey('a') + '.review';
+  storage.setItem(key, '{broken');
+  expect(clearConfirmedRecoveryWorkouts('a', draftBody().workouts, storage)).toBe(false);
+  expect(storage.getItem(key)).toBe('{broken');
+});
+
 function directoryStorage() {
   const values = new Map<string, string>();
   let denyWrites = false;
