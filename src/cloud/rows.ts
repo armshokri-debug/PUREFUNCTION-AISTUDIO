@@ -82,3 +82,30 @@ export function hasPendingChanges(
   }
   return false;
 }
+
+/**
+ * True only when this client and all of its workouts match the last server
+ * baseline and none are held for review, so refreshing this client cannot
+ * overwrite unsaved or held local work.
+ */
+export function isClientRecordClean(
+  client: ClientProfile,
+  maps: SyncMaps,
+  heldClients: ReadonlySet<string> = NO_HELD,
+  heldWorkouts: ReadonlySet<string> = NO_HELD
+): boolean {
+  if (heldClients.has(client.id)) return false;
+  if (maps.pushedClients.get(client.id) !== stableStringify(clientRow(client))) return false;
+  const liveWorkoutIds = new Set<string>();
+  for (const workout of client.workouts ?? []) {
+    liveWorkoutIds.add(workout.id);
+    if (heldWorkouts.has(workout.id)) return false;
+    if (maps.pushedWorkouts.get(workout.id) !== stableStringify(workoutRow(client.id, workout))) return false;
+  }
+  for (const [workoutId, json] of maps.pushedWorkouts) {
+    if ((JSON.parse(json) as WorkoutRow).client_id === client.id && (!liveWorkoutIds.has(workoutId) || heldWorkouts.has(workoutId))) {
+      return false;
+    }
+  }
+  return true;
+}

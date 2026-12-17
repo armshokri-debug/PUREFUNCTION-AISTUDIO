@@ -178,7 +178,7 @@ async function runDeletion(
   const existingJobRes = await deps.getDeletionJob(clientId);
   if (existingJobRes.error) {
     return json(503, {
-      error: 'Safe deletion tracking is not ready yet. No data was deleted; use Archive instead.',
+      error: 'Safe deletion tracking is not ready yet. No data was deleted.',
       retryable: false
     });
   }

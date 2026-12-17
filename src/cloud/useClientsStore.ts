@@ -18,6 +18,7 @@ import {
 import {
   clientRow,
   hasPendingChanges,
+  isClientRecordClean,
   sortWorkouts,
   workoutRow,
   type ClientRow,
@@ -787,7 +788,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     const onOnline = () => {
       retryAttempts.current = 0;
       if (pendingRecords()) void flush();
-      if (summaries.current) void refreshRoster();
+      void refreshRoster();
     };
     const onOffline = () => {
       if (timer.current) { window.clearTimeout(timer.current); timer.current = null; }
@@ -823,7 +824,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
   const reconcileRosterIds = useCallback(async (): Promise<boolean> => {
     if (navigator.onLine === false || !supabase || !profile || !isCoach || !loaded || rosterChecking.current) return false;
     if (summaries.current) return refreshRoster();
-    if (inflightFlush.current || timer.current || pendingStrict()) return false;
+    if (inflightFlush.current || timer.current) return false;
     rosterChecking.current = true;
     const monitorGeneration = monitorSessionGeneration();
     try {
@@ -833,9 +834,10 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
         return after === null ? query : query.gt('id', after);
       }, () => !mounted.current || loadedFor.current !== profile.id);
       if (!mounted.current || loadedFor.current !== profile.id ||
-          inflightFlush.current || timer.current || pendingStrict()) return false;
+          inflightFlush.current || timer.current) return false;
       const known = pushedClients.current;
       if (rows.length !== known.size || rows.some(row => !known.has(row.id))) {
+        if (pendingStrict()) return refreshRoster();
         setLoaded(false);
         setRosterRevision(revision => revision + 1);
       }
@@ -864,14 +866,15 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     // Focus, Realtime and the periodic check can run in a sibling tab
     // while offline. The online handler requests a complete reconciliation.
     if (navigator.onLine === false || !supabase || !refreshRequest || refreshRequest.userId !== userId ||
-        completedRefresh.current === refreshRequest || !loaded || sync !== 'saved') return;
-    const canApply = () => mounted.current && loadedFor.current === userId &&
-      !inflightFlush.current && timer.current === null && !pendingStrict();
-    if (!canApply()) return;
+        completedRefresh.current === refreshRequest || !loaded || sync === 'saving' || sync === 'offline') return;
+    const canRun = () => mounted.current && loadedFor.current === userId &&
+      !inflightFlush.current && timer.current === null;
+    if (!canRun()) return;
 
     const snapshot = current.current;
     const versionRevision = legacyVersionRevision.current;
     const monitorGeneration = monitorSessionGeneration();
+    const maps = recordMaps();
     let cancelled = false;
     const sb = supabase;
     void (async () => {
@@ -884,7 +887,8 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
           const snapshots = [];
           for (const client of snapshot) {
             const version = versions.get(client.id);
-            if (!version || (targets && !targets.has(client.id) && version === clientVersions.current.get(client.id))) continue;
+            if (!version || !isClientRecordClean(client, maps, heldClients.current, heldWorkouts.current) ||
+                (targets && !targets.has(client.id) && version === clientVersions.current.get(client.id))) continue;
             const record = await readClientSnapshot(sb, client.id, () => cancelled);
             if (!record && !cancelled) {
               // Access changed between the summary read and the detail read.
@@ -893,12 +897,14 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
             }
             if (record) snapshots.push(record);
           }
-          if (cancelled || !canApply()) return;
+          if (cancelled || !canRun()) return;
           if (current.current !== snapshot || legacyVersionRevision.current !== versionRevision) {
             setRefreshRequest(request => request === refreshRequest ? { userId: refreshRequest.userId } : request);
             return;
           }
-          for (const client of snapshot) if (!versions.has(client.id)) forgetClient(client.id);
+          for (const client of snapshot) {
+            if (!versions.has(client.id) && pushedClients.current.has(client.id)) forgetClient(client.id);
+          }
           for (const record of snapshots) applyClientSnapshot(record);
           publishSummaries(rows);
           refreshTargets.current = new Set();
@@ -906,21 +912,44 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
           return;
         }
         const [clientRows, workoutRows] = await readRoster(sb, () => cancelled);
-        if (cancelled || !canApply()) return;
+        if (cancelled || !canRun()) return;
         if (current.current !== snapshot || legacyVersionRevision.current !== versionRevision) {
           // An edit or legacy row event raced this read. Re-read rather than
           // replace the newer rows or their optimistic-lock versions.
           setRefreshRequest(request => request === refreshRequest ? { userId: refreshRequest.userId } : request);
           return;
         }
-        applyRoster(clientRows, workoutRows);
+        if (!pendingStrict()) {
+          applyRoster(clientRows, workoutRows);
+        } else {
+          const workoutsByClient = new Map<string, WorkoutRow[]>();
+          for (const row of workoutRows) {
+            const group = workoutsByClient.get(row.client_id);
+            if (group) group.push(row);
+            else workoutsByClient.set(row.client_id, [row]);
+          }
+          const serverClients = new Map(clientRows.map(row => [row.id, row]));
+          for (const client of snapshot) {
+            const serverRow = serverClients.get(client.id);
+            if (!serverRow) {
+              if (pushedClients.current.has(client.id)) forgetClient(client.id);
+            } else if (isClientRecordClean(client, maps, heldClients.current, heldWorkouts.current)) {
+              applyClientSnapshot({ client: serverRow, workouts: workoutsByClient.get(client.id) ?? [] });
+            }
+          }
+          for (const serverRow of clientRows) {
+            if (!snapshot.some(client => client.id === serverRow.id) && !heldClients.current.has(serverRow.id)) {
+              applyClientSnapshot({ client: serverRow, workouts: workoutsByClient.get(serverRow.id) ?? [] });
+            }
+          }
+        }
         completedRefresh.current = refreshRequest;
       } catch (error) {
         if (!cancelled && monitorGeneration === monitorSessionGeneration()) reportError(error, 'sync');
       }
     })();
     return () => { cancelled = true; };
-  }, [userId, profile?.role, profile?.clientId, refreshRequest, loaded, sync, pendingStrict, applyRoster, applyClientSnapshot, forgetClient, publishSummaries]);
+  }, [userId, profile?.role, profile?.clientId, refreshRequest, loaded, sync, pendingStrict, recordMaps, applyRoster, applyClientSnapshot, forgetClient, publishSummaries]);
 
   /* ---------------- live changes from other devices ---------------- */
   useEffect(() => {
@@ -952,6 +981,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
             return;
           }
           pushedWorkouts.current.delete(id);
+          workoutVersions.current.delete(id);
           apply((list) =>
             list.map((c) => ({ ...c, workouts: (c.workouts ?? []).filter((w) => w.id !== id) }))
           );
@@ -1003,6 +1033,11 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
             return;
           }
           pushedClients.current.delete(id);
+          clientVersions.current.delete(id);
+          for (const w of local?.workouts ?? []) {
+            pushedWorkouts.current.delete(w.id);
+            workoutVersions.current.delete(w.id);
+          }
           apply((list) => list.filter((c) => c.id !== id));
           return;
         }

@@ -349,6 +349,9 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
     const live = startLiveSync({
       client: sb,
       userId: liveUserId,
+      onReconnect: () => {
+        if (active) void liveStore.current.refreshRoster();
+      },
       onChange: change => {
         // The store holds roster refreshes until local changes are saved.
         if (change.table === 'coach_client_assignments') {

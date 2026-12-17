@@ -13,21 +13,12 @@ const signal = (extra: Record<string, unknown> = {}): Record<string, unknown> =>
   ({ table: 'workouts', operation: 'UPDATE', client_id: 'c1', ...extra });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-function fake(input: { state?: string; session?: boolean } = {}) {
+function fake(input: { state?: string; states?: string[]; session?: boolean } = {}) {
   const topics: string[] = [];
   const removed: unknown[] = [];
   let handler: ((message: { payload?: unknown }) => void) | null = null;
-  const channel = {
-    on(_kind: string, _config: { event: string }, next: (message: { payload?: unknown }) => void) {
-      handler = next;
-      return channel;
-    },
-    subscribe(state: (value: string) => void) {
-      const value = input.state ?? 'SUBSCRIBED';
-      if (value !== 'never') queueMicrotask(() => state(value));
-      return channel;
-    }
-  };
+  let listener: ((value: string) => void) | null = null;
+  let attempt = 0;
   const client = {
     auth: {
       getSession: async () => ({ data: { session: input.session === false ? null : { access_token: 'token' } } })
@@ -35,6 +26,19 @@ function fake(input: { state?: string; session?: boolean } = {}) {
     realtime: { setAuth: async () => undefined },
     channel: (topic: string) => {
       topics.push(topic);
+      const index = attempt++;
+      const channel = {
+        on(_kind: string, _config: { event: string }, next: (message: { payload?: unknown }) => void) {
+          handler = next;
+          return channel;
+        },
+        subscribe(state: (value: string) => void) {
+          listener = state;
+          const value = input.states?.[index] ?? input.state ?? 'SUBSCRIBED';
+          if (value !== 'never') queueMicrotask(() => state(value));
+          return channel;
+        }
+      };
       return channel;
     },
     removeChannel: async (value: unknown) => {
@@ -45,7 +49,8 @@ function fake(input: { state?: string; session?: boolean } = {}) {
     client: client as unknown as SupabaseClient,
     topics,
     removed,
-    fire: (payload: unknown) => handler?.({ payload })
+    fire: (payload: unknown) => handler?.({ payload }),
+    emitState: (value: string) => listener?.(value)
   };
 }
 
@@ -117,6 +122,48 @@ describe('live sync', () => {
     await settle();
     expect(anonymous.topics).toEqual([]);
     expect(anonymous.removed).toEqual([]);
+  });
+  it('retries after an initial channel refusal and refreshes on subscribe recovery', async () => {
+    const stream = fake({ states: ['CHANNEL_ERROR', 'SUBSCRIBED'] });
+    const seen: string[] = [];
+    let reconnects = 0;
+    const live = startLiveSync({
+      client: stream.client,
+      userId: 'u1',
+      retryDelayMs: 10,
+      onChange: (change) => seen.push(change.clientId),
+      onReconnect: () => { reconnects += 1; }
+    });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(stream.topics).toEqual(['user:u1', 'user:u1']);
+    expect(stream.removed).toHaveLength(1);
+    expect(reconnects).toBe(1);
+    stream.fire(signal({ table: 'coach_client_assignments', operation: 'UPDATE', client_id: 'shared-1' }));
+    expect(seen).toEqual(['shared-1']);
+    live.stop();
+  });
+  it('reconnects after a post-subscribe channel drop and cancels retries on stop', async () => {
+    const stream = fake({ states: ['SUBSCRIBED', 'SUBSCRIBED'] });
+    const seen: string[] = [];
+    let reconnects = 0;
+    const live = startLiveSync({
+      client: stream.client,
+      userId: 'u1',
+      retryDelayMs: 10,
+      onChange: (change) => seen.push(change.clientId),
+      onReconnect: () => { reconnects += 1; }
+    });
+    await settle();
+    expect(reconnects).toBe(0);
+    stream.emitState('CLOSED');
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(stream.topics).toEqual(['user:u1', 'user:u1']);
+    expect(reconnects).toBe(1);
+    stream.fire(signal({ client_id: 'c9' }));
+    expect(seen).toEqual(['c9']);
+    live.stop();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(stream.topics).toEqual(['user:u1', 'user:u1']);
   });
   it('routes each signal to the right state and holds it while edits are unsaved', () => {
     expect(liveRefreshAllowed('saved')).toBe(true);

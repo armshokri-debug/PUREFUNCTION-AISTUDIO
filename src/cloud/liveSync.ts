@@ -23,8 +23,12 @@ export interface LiveSyncOptions {
   userId: string;
   /** Called once per change, so the caller re-reads with its own policies. */
   onChange: (change: LiveChange) => void;
+  /** Called when a subscription recovers after a refusal, timeout or drop. */
+  onReconnect?: () => void;
   /** A join that never settles is treated as refused, never awaited forever. */
   timeoutMs?: number;
+  /** Initial reconnect delay (ms) after refusal, timeout or drop. */
+  retryDelayMs?: number;
 }
 
 export interface LiveSync {
@@ -92,11 +96,14 @@ export function liveRefreshDecision(input: {
 }
 
 export function startLiveSync(options: LiveSyncOptions): LiveSync {
-  const { client, userId, onChange, timeoutMs = 12000 } = options;
+  const { client, userId, onChange, onReconnect, timeoutMs = 12000, retryDelayMs = 2000 } = options;
   let stopped = false;
   let active = false;
+  let needsReconcile = false;
+  let retryAttempt = 0;
   let channel: RealtimeChannel | null = null;
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  let connectTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   const close = () => {
     active = false;
@@ -104,12 +111,28 @@ export function startLiveSync(options: LiveSyncOptions): LiveSync {
     channel = null;
     if (open) void client.removeChannel(open);
   };
-  const clear = () => {
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
+  const clearConnect = () => {
+    if (connectTimer !== null) clearTimeout(connectTimer);
+    connectTimer = null;
+  };
+  const clearRetry = () => {
+    if (retryTimer !== null) clearTimeout(retryTimer);
+    retryTimer = null;
+  };
+  const scheduleRetry = () => {
+    if (stopped || retryTimer !== null) return;
+    needsReconcile = true;
+    const base = Math.max(10, retryDelayMs);
+    const delay = Math.min(30000, base * Math.pow(2, Math.min(retryAttempt, 5)));
+    retryAttempt += 1;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (!stopped) void connect();
+    }, delay);
   };
 
-  void (async () => {
+  const connect = async (): Promise<void> => {
+    if (stopped) return;
     try {
       const { data } = await client.auth.getSession();
       const token = data.session?.access_token;
@@ -124,26 +147,57 @@ export function startLiveSync(options: LiveSyncOptions): LiveSync {
           if (change) onChange(change);
         });
       channel = joined;
+      let settled = false;
       const subscribed = await new Promise<boolean>((resolve) => {
-        timer = setTimeout(() => resolve(false), timeoutMs);
+        const finish = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          clearConnect();
+          resolve(ok);
+        };
+        connectTimer = setTimeout(() => finish(false), timeoutMs);
         joined.subscribe((state) => {
-          if (state === 'SUBSCRIBED') resolve(true);
-          if (state === 'CHANNEL_ERROR' || state === 'TIMED_OUT') resolve(false);
+          if (stopped || channel !== joined) return;
+          if (state === 'SUBSCRIBED') {
+            if (!settled) finish(true);
+            active = true;
+            retryAttempt = 0;
+            if (needsReconcile) {
+              needsReconcile = false;
+              onReconnect?.();
+            }
+          } else if (state === 'CHANNEL_ERROR' || state === 'TIMED_OUT' || state === 'CLOSED') {
+            if (!settled) finish(false);
+            else if (active) {
+              close();
+              scheduleRetry();
+            }
+          }
         });
       });
-      clear();
-      if (!subscribed || stopped) close();
-      else active = true;
+      clearConnect();
+      if (stopped) {
+        close();
+        return;
+      }
+      if (!subscribed) {
+        if (channel === joined) close();
+        scheduleRetry();
+      }
     } catch {
-      clear();
+      clearConnect();
       close();
+      scheduleRetry();
     }
-  })();
+  };
+
+  void connect();
 
   return {
     stop: () => {
       stopped = true;
-      clear();
+      clearConnect();
+      clearRetry();
       close();
     }
   };
