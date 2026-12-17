@@ -20,6 +20,7 @@ import { WEIGHT_UNIT, formatWeight, roundLb } from '../../lib/units';
 import { DurationInput } from '../DurationInput';
 import { WeightInput } from '../WeightInput';
 import { ExerciseVideoPlayer } from '../ExerciseMedia';
+import { WorkoutCoachAttribution } from '../WorkoutCoachAttribution';
 import {
   addDays,
   dayShort,
@@ -178,6 +179,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
           </span>
         </div>
         <h1 className="text-2xl font-bold tracking-tight text-[#111827]">{workout ? workout.title : 'Rest day'}</h1>
+        {workout && <WorkoutCoachAttribution clientId={client.id} workout={workout} coach={coachMode} />}
         {workout?.focus && (
           <p className="text-xs text-gray-500 mt-0.5">
             {workout.focus}
