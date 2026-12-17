@@ -27,6 +27,8 @@ import { ActionDropdown } from './ActionDropdown';
 import { WeeklyWorkoutBoard } from './WeeklyWorkoutBoard';
 import { WeightInput } from '../WeightInput';
 import { ClientTodayView } from '../client/ClientTodayView';
+import { WorkoutCoachAttribution } from '../WorkoutCoachAttribution';
+import { safeCoachFirstName } from '../../cloud/workoutCoachLabels';
 import {
   addDays,
   blankWorkout,
@@ -498,9 +500,10 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
               />
               {workout.programSource && <p className="mb-2 text-xs text-gray-600 break-words">
                 PF-{String(workout.programSource.programNumber).padStart(3,'0')} · Revision {workout.programSource.revision}
-                {' · Created by '}{workout.programSource.createdByName || 'Name unavailable'}
-                {' · Assigned by '}{workout.programSource.assignedByName || 'Name unavailable'}
+                {' · Created by '}{safeCoachFirstName(workout.programSource.createdByName) || 'Name unavailable'}
+                {' · Assigned by '}{safeCoachFirstName(workout.programSource.assignedByName) || 'Name unavailable'}
               </p>}
+              <WorkoutCoachAttribution clientId={client.id} workout={workout} coach />
               <details key={selectedDate} className="mb-4 rounded-xl border border-gray-100 bg-gray-50 px-3">
                 <summary className="min-h-[44px] cursor-pointer py-3 text-xs font-semibold text-gray-600">
                   Workout details
