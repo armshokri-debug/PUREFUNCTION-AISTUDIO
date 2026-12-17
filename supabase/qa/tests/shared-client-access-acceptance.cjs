@@ -24,6 +24,7 @@ async function run() {
       CREATE SCHEMA private;
       CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS
         $$ SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+      CREATE TABLE auth.users(id uuid PRIMARY KEY, email text, email_confirmed_at timestamptz, is_anonymous boolean);
       CREATE TABLE public.clients(
         id text PRIMARY KEY, email text NOT NULL DEFAULT '', data jsonb NOT NULL,
         updated_at timestamptz NOT NULL DEFAULT now(), coach_id uuid, organization_id uuid);
