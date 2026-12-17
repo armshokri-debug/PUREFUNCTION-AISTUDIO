@@ -195,6 +195,44 @@ export function readDraftReview(userId: string, storage: DraftStorage = localSto
   }
 }
 
+export type ReviewCleanup = 'removed' | 'unchanged' | 'failed';
+
+/**
+ * Drops one recovered client's entries from the review quarantine once their
+ * recovery is confirmed on the canonical client, so a completed recovery does
+ * not leave a residual review copy behind. Unreadable or oversized reviews are
+ * never replaced silently — they stay quarantined and 'failed' is reported.
+ */
+export function clearDraftReviewEntries(userId: string, clientIds: ReadonlySet<string>,
+  storage: DraftStorage = localStore()): ReviewCleanup {
+  if (!storage || !userId || !clientIds.size) return 'unchanged';
+  const key = pendingDraftKey(userId) + '.review';
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return 'unchanged';
+    if (raw.length > DRAFT_MAX_BYTES + 512) return 'failed';
+    const review = validDraft(JSON.parse(raw), userId);
+    if (!review) return 'failed'; // Never rewrite a quarantined review unreadably.
+    const clients = review.clients.filter(entry => !clientIds.has(entry.id));
+    const workouts = review.workouts.filter(entry => !clientIds.has(entry.clientId));
+    if (clients.length === review.clients.length && workouts.length === review.workouts.length) return 'unchanged';
+    if (!clients.length && !workouts.length) {
+      storage.removeItem(key);
+      return 'removed';
+    }
+    // Written directly, never through preserveDraftReview: that function merges
+    // with the stored review, which would re-add the entries being removed.
+    const payload = { clients, workouts, userId, savedAt: Date.now(), version: DRAFT_VERSION };
+    if (pendingDraftBytes(payload) > DRAFT_MAX_BYTES) return 'failed';
+    const encoded = JSON.stringify(payload);
+    if (encoded.length > DRAFT_MAX_BYTES + 512 || !validDraft(payload, userId)) return 'failed';
+    storage.setItem(key, encoded);
+    return 'removed';
+  } catch {
+    return 'failed';
+  }
+}
+
 /** A separate, randomly identified journal per document. A browser-wide Web
  * Lock is held for its lifetime. Only abandoned journals can be adopted; two
  * active tabs never clear or replace each other's local drafts. No database
