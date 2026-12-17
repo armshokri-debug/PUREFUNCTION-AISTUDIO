@@ -45,7 +45,7 @@ async function run() {
       ALTER TABLE public.workouts ENABLE ROW LEVEL SECURITY;
       ALTER TABLE public.coach_notes_secure ENABLE ROW LEVEL SECURITY;
       -- Mirror the verified fixtures' grants: RLS decides visibility, the grant
-      -- decides reachability. Without them `authenticated` gets permission denied.
+      -- decides reachability. Without them the authenticated role is refused.
       GRANT SELECT ON public.clients, public.workouts, public.coach_notes_secure TO authenticated;
       CREATE FUNCTION private.basic_is_coach() RETURNS boolean
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS
