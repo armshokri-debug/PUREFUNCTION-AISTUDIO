@@ -53,11 +53,12 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $f$
     OR private.pf_assigned_to_client(p_client_id);
 $f$;
 
--- Shared coaching notes: a contributing trainer can read the shared notes of
--- an assigned client. Delivery-only semantics stay with pf_can_deliver_for_client.
+-- Shared coaching notes: a contributing trainer can read only the SHARED notes
+-- of an assigned client. Private notes stay behind pf_can_deliver_for_client,
+-- exactly as today. Delivery-only semantics are unchanged.
 ALTER POLICY "notes scoped read" ON public.coach_notes_secure USING (
   private.pf_can_deliver_for_client(client_id)
-  OR private.pf_assigned_to_client(client_id)
+  OR (private.pf_assigned_to_client(client_id) AND shared)
   OR (shared AND client_id = private.my_client_id()));
 
 REVOKE ALL ON FUNCTION private.pf_assigned_to_client(text) FROM PUBLIC, anon, authenticated;

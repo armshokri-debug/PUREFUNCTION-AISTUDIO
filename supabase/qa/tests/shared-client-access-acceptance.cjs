@@ -21,6 +21,7 @@ async function run() {
       CREATE ROLE anon;
       CREATE ROLE authenticated;
       CREATE SCHEMA auth;
+      CREATE SCHEMA private;
       CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS
         $$ SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
       CREATE TABLE public.clients(
@@ -51,15 +52,14 @@ async function run() {
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS
         $$ SELECT EXISTS (SELECT FROM public.clients WHERE id = client AND coach_id = auth.uid()) $$;
       -- The deployed incident shape: delivery-only assignments can read.
+      -- Verbatim deployed predicates (coaching_intelligence_phase1.sql).
       CREATE FUNCTION private.pf_can_deliver_for_client(client text) RETURNS boolean
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS
         $$ SELECT private.can_manage_client(client) OR (private.basic_is_coach() AND EXISTS (
-             SELECT 1 FROM public.clients c JOIN public.coach_client_assignments a
-               ON a.client_id = c.id AND a.coach_id = auth.uid() AND a.revoked_at IS NULL
-               AND a.assignment_role = 'delivering'
-             JOIN public.org_members m ON m.user_id = auth.uid()
-               AND m.organization_id = c.organization_id AND m.deactivated_at IS NULL
-             WHERE c.id = client)) $$;
+             SELECT 1 FROM public.clients c JOIN public.coach_client_assignments a ON a.client_id = c.id
+             JOIN public.org_members m ON m.user_id = a.coach_id AND m.organization_id = c.organization_id
+             WHERE c.id = client AND m.user_id = auth.uid() AND m.deactivated_at IS NULL
+               AND a.revoked_at IS NULL AND a.assignment_role = 'delivering')) $$;
       CREATE FUNCTION private.pf_can_read_client(client text) RETURNS boolean
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS
         $$ SELECT coalesce(client = private.my_client_id(), false)
@@ -87,6 +87,9 @@ async function run() {
         ('${OUTSIDER}', NULL, 'coach', 'Outsider'),
         ('${ATHLETE}', '${CLIENTS_VISIBLE}', 'client', 'Athlete');
       INSERT INTO public.org_members VALUES ('${ORG}', '${TRAINER_A}', NULL), ('${ORG}', '${TRAINER_B}', NULL);
+      -- The incident state: the administrator already granted TRAINER_B a
+      -- contributing assignment through the existing Shared Access RPC flow.
+      INSERT INTO public.coach_client_assignments VALUES ('${TRAINER_B}', '${CLIENTS_VISIBLE}', 'contributing', NULL);
       INSERT INTO public.clients VALUES
         ('${CLIENTS_VISIBLE}', 'athlete@example.invalid', '{"name":"Athlete"}'::jsonb, now(), '${TRAINER_A}', '${ORG}'),
         ('client-other-org', 'remote@example.invalid', '{"name":"Remote"}'::jsonb, now(), '${OUTSIDER}', '${OTHER_ORG}');
@@ -108,7 +111,8 @@ async function run() {
 
     /* ---------- reproduce the reported incident on the deployed shape ---------- */
     assert.deepEqual(await visible(TRAINER_A), [CLIENTS_VISIBLE], 'owning trainer sees exactly their client');
-    assert.deepEqual(await visible(TRAINER_B), [], 'reproduced: a contributing grant is invisible under the deployed predicate');
+    assert.deepEqual(await visible(TRAINER_B), [],
+      'reproduced: the contributing grant exists but the deployed predicate hides the client');
 
     /* ---------- apply the fix; the preflight refuses a second application ---------- */
     await db.exec(sql('shared_client_access'));
@@ -120,7 +124,6 @@ async function run() {
     assert.deepEqual(workouts, ['w-shared'], 'assigned trainer reads the shared client history');
     const notes = await as(TRAINER_B, () => db.query('SELECT id, text FROM public.coach_notes_secure ORDER BY id').then(r => r.rows));
     assert.deepEqual(notes.map(n => n.id), ['note-shared'], 'contributing trainer sees shared notes only, never private ones');
-
     /* ---------- the owner keeps full access; private notes stay private ---------- */
     assert.deepEqual(await visible(TRAINER_A), [CLIENTS_VISIBLE], 'owning trainer unchanged');
     const ownerNotes = await as(TRAINER_A, () => db.query('SELECT id FROM public.coach_notes_secure ORDER BY id').then(r => r.rows.map(x => x.id)));
