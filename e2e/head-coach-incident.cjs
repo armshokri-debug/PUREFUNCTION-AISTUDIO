@@ -52,6 +52,17 @@ const workoutRow = (client_id, data) => ({ client_id, id: data.id, date: data.da
           return route.fulfill({ status: 200, contentType: 'application/json', body: '[]',
             headers: { 'access-control-allow-origin': origin } });
         }
+        if (req.method() === 'POST' && url.pathname === '/rest/v1/rpc/pf_workout_coach_labels') {
+          const args = JSON.parse(req.postData() || '{}');
+          const visible = args.p_client === canonical.id &&
+            mock.db.workouts.some(row => row.id === workout.id && row.client_id === canonical.id) &&
+            args.p_workouts?.includes(workout.id) &&
+            (account.id !== trainer.id || mock.db.clients[0].coach_id === trainer.id);
+          const name = account.role === 'client' ? 'Alex' : 'Alex Coach';
+          return route.fulfill({status:200,contentType:'application/json',
+            headers:{'access-control-allow-origin':origin},body:JSON.stringify(visible
+              ? [{id:workout.id,createdBy:name,updatedBy:name,completedBy:null}] : [])});
+        }
         return mock.handler(route);
       });
       await context.routeWebSocket(/wss:\/\/mock\.supabase\.co\/.*/, mock.wsHandler);
@@ -127,8 +138,10 @@ const workoutRow = (client_id, data) => ({ client_id, id: data.id, date: data.da
     assert.equal(mock.db.workouts[0].client_id, canonical.id);
     assert.equal(mock.db.clients[0].coach_id, trainer.id);
     await athlete.getByText(workout.title, { exact: true }).first().waitFor();
+    await athlete.getByText('Workout created by Alex', { exact: true }).first().waitFor();
     await roster(mentor).getByText('Canonical Athlete', { exact: true }).first().dblclick();
     await mentor.getByText(workout.title, { exact: true }).first().waitFor();
+    await mentor.getByText('Workout created by Alex Coach', { exact: true }).first().waitFor();
     console.log('PASS: draft survives duplicate and occupied date, authorized trainer recovers, Head Coach and Client see canonical workout');
   } finally { await browser.close(); server.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
