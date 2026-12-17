@@ -18,7 +18,7 @@ function ScopedCoachAccess({ clientId }: { clientId: string }) {
   const [notice, setNotice] = useState('');
   const [reload, setReload] = useState(0);
   const inFlight = useRef(false);
-  const pendingVerification = useRef<{ id: string; role: Access }>();
+  const pendingVerification = useRef<{ id: string; role: Access } | undefined>(undefined);
   const refresh = () => {
     setCoaches(undefined);
     setReload(value => value + 1);
