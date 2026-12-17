@@ -22,6 +22,7 @@ async function run() {
       CREATE ROLE authenticated;
       CREATE SCHEMA auth;
       CREATE SCHEMA private;
+      GRANT USAGE ON SCHEMA auth, private TO authenticated;
       CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS
         $$ SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
       CREATE TABLE auth.users(id uuid PRIMARY KEY, email text, email_confirmed_at timestamptz, is_anonymous boolean);
@@ -43,6 +44,9 @@ async function run() {
       ALTER TABLE public.clients ENABLE ROW LEVEL SECURITY;
       ALTER TABLE public.workouts ENABLE ROW LEVEL SECURITY;
       ALTER TABLE public.coach_notes_secure ENABLE ROW LEVEL SECURITY;
+      -- Mirror the verified fixtures' grants: RLS decides visibility, the grant
+      -- decides reachability. Without them `authenticated` gets permission denied.
+      GRANT SELECT ON public.clients, public.workouts, public.coach_notes_secure TO authenticated;
       CREATE FUNCTION private.basic_is_coach() RETURNS boolean
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS
         $$ SELECT EXISTS (SELECT FROM public.profiles WHERE id = auth.uid() AND role = 'coach') $$;
