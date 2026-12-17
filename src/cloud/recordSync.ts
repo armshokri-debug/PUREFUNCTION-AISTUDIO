@@ -338,6 +338,12 @@ export async function syncRecords(input: RecordSyncInput): Promise<RecordSyncRes
         processedWorkouts.add(row.id);
         continue;
       }
+      const baseline = maps.pushedWorkouts.get(row.id);
+      // The plan batch requires contributing access for every row. Results-only
+      // edits must instead retain the existing per-record secure result path,
+      // including when a delivering coach logs multiple sessions offline.
+      // Never split or replay an already submitted plan batch.
+      if (version && baseline && workoutPrescription(JSON.parse(baseline) as WorkoutRow) === workoutPrescription(row)) continue;
       batchable.push({ ...row, expected_version: version ?? null });
     }
     if (batchable.length > 1) {
