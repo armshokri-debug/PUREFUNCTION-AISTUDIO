@@ -104,6 +104,10 @@ async function main(){
     // release chain, including the grant/revoke fixture just executed.
     // Reconstruct the recorded predecessor's additive contracts on disposable PG.
     // The final signed release must not replay these against the live database.
+    // The historical roster proposal requires the named index already present
+    // in production; the older disposable coach fixture only has the unique
+    // (client_id,date) constraint. Reproduce the prerequisite as in the roster benchmark.
+    await db.query('CREATE INDEX workouts_client_date_idx ON public.workouts (client_id, date)');
     await db.query(read('supabase/proposals/trainer_program_membership.sql'));
     await db.query(read('supabase/proposals/roster_read_model.sql'));
     const final = JSON.parse(execFileSync('python3',['-I',resolve(root,'scripts/release/final-coach-sql.py')],{encoding:'utf8'}));
