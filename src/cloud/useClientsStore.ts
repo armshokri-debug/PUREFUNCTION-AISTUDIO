@@ -32,6 +32,7 @@ import {
   type DraftSession,
   readPendingDrafts,
   preserveDraftReview,
+  clearConfirmedRecoveryWorkouts,
   mergeOfferedDraft,
   type PendingDrafts,
   writePendingDrafts,
@@ -140,6 +141,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
   const heldWorkouts = useRef(new Set<string>());
   const [heldRecords, setHeldRecords] = useState<HeldRecord[]>([]);
   const retryAttempts = useRef(0);
+  const recoveryInFlight = useRef(false);
   // Stored draft of unsaved changes from an earlier session: shown once per
   // fresh load, applied only on an explicit user restore, never auto-replayed.
   const [recoverableDraft, setRecoverableDraft] = useState<{ savedAt: number; notice?: string } | null>(null);
@@ -630,6 +632,14 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     for (const [workoutId, json] of pushedWorkouts.current) {
       if ((JSON.parse(json) as WorkoutRow).client_id === id) workoutIds.add(workoutId);
     }
+    // A recovered shadow may still contain an ID already acknowledged under
+    // the canonical client. Evict only baselines belonging to this client.
+    for (const workoutId of workoutIds) {
+      const acknowledged = pushedWorkouts.current.get(workoutId);
+      if (acknowledged && (JSON.parse(acknowledged) as WorkoutRow).client_id !== id) {
+        workoutIds.delete(workoutId);
+      }
+    }
     if (inflightFlush.current) {
       evictedWhileSaving.current.clients.add(id);
       for (const workoutId of workoutIds) evictedWhileSaving.current.workouts.add(workoutId);
@@ -1086,47 +1096,88 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
       pushedClients.current.has(shadowId) || loadedFor.current !== actor) {
       throw Error('The local client draft is no longer eligible for recovery.');
     }
-    const generation = monitorSessionGeneration();
-    const stillActive = () => mounted.current && loadedFor.current === actor && generation === monitorSessionGeneration();
-    const email = shadow.email?.trim().toLowerCase();
-    if (!email || email.includes('*')) throw Error('This draft needs manual identity review.');
-    // Match the database's lower(email) identity using the caller's ordinary RLS.
-    const pattern = email.replace(/[\\%_]/g, character => '\\' + character);
-    const { data, error } = await sb.from('clients').select('id,email').ilike('email', pattern).limit(2);
-    const matches = (data ?? []).filter(row => row.email?.trim().toLowerCase() === email);
-    if (error || matches.length !== 1 || matches[0].id === shadowId || !stillActive()) {
-      throw Error('A team administrator must give this trainer access to the existing client before recovery.');
+    if (recoveryInFlight.current) throw Error('A recovery is already in progress.');
+    recoveryInFlight.current = true;
+    try {
+      const generation = monitorSessionGeneration();
+      const stillActive = () => mounted.current && loadedFor.current === actor &&
+        draftSession.current === owned && generation === monitorSessionGeneration();
+      const unchanged = () => stillActive() && heldClients.current.has(shadowId) &&
+        !pushedClients.current.has(shadowId) && current.current.find(client => client.id === shadowId) === shadow;
+      const email = shadow.email?.trim().toLowerCase();
+      if (!email || email.includes('*')) throw Error('This draft needs manual identity review.');
+      // Match the database's lower(email) identity using the caller's ordinary RLS.
+      const pattern = email.replace(/[\\%_]/g, character => '\\' + character);
+      const { data, error } = await sb.from('clients').select('id,email').ilike('email', pattern).limit(2);
+      const matches = (data ?? []).filter(row => row.email?.trim().toLowerCase() === email);
+      if (error || matches.length !== 1 || matches[0].id === shadowId || !stillActive()) {
+        throw Error('A team administrator must give this trainer access to the existing client before recovery.');
+      }
+      const canonicalId = matches[0].id;
+      const workouts = shadow.workouts ?? [];
+      if (!workouts.length || new Set(workouts.map(workout => workout.id)).size !== workouts.length ||
+        new Set(workouts.map(workout => workout.date)).size !== workouts.length || workouts.some(workout => {
+          if (workout.status !== 'planned') return true;
+          const acknowledged = pushedWorkouts.current.get(workout.id);
+          // A lost response may already have been reconciled to the canonical
+          // client. Only an identical insert-only replay is safe in that case.
+          return acknowledged !== undefined
+            ? acknowledged !== stableStringify(workoutRow(canonicalId, workout))
+            : workoutVersions.current.has(workout.id);
+        })) {
+        throw Error('Only new, non-conflicting planned workouts can be recovered automatically. Download the draft for review.');
+      }
+      if (!unchanged()) throw Error('The draft changed during recovery. Review it before retrying.');
+      const draft = exportPendingDrafts();
+      const backup = {
+        clients: draft.clients.filter(entry => entry.id === shadowId),
+        workouts: draft.workouts.filter(entry => entry.clientId === shadowId)
+      };
+      if (!preserveDraftReview(actor, backup, owned.storage)) {
+        throw Error('The draft backup could not be written. Download the draft before proceeding.');
+      }
+      // NULL versions make this an atomic insert-only recovery. The server checks
+      // write access, the canonical client, occupied dates and idempotent retries.
+      const changes = workouts.map(workout => ({ ...workoutRow(canonicalId, workout), expected_version: null }));
+      const { data: saved, error: saveError } = await sb.rpc('save_coach_workout_batch', { p_changes: changes });
+      const confirmed = new Set(((saved ?? []) as BatchAcknowledgement[])
+        .filter(result => result.updated_version).map(result => result.workout_id));
+      if (saveError || confirmed.size !== workouts.length || workouts.some(workout => !confirmed.has(workout.id))) {
+        throw Error('Recovery was not confirmed. Check trainer access and whether the dates are already scheduled. The draft is still available.');
+      }
+      if (!unchanged()) throw Error('The draft or account changed during recovery. The review copy is kept.');
+
+      // A queued roster refresh does not prove recovery. Read the exact rows
+      // through ordinary RLS, in bounded batches, before retiring local work.
+      for (let offset = 0; offset < changes.length; offset += 100) {
+        const expected = changes.slice(offset, offset + 100);
+        const { data: rows, error: readError } = await sb.from('workouts')
+          .select('id,client_id,date,data,updated_at').eq('client_id', canonicalId)
+          .in('id', expected.map(row => row.id));
+        const actual = new Map((rows ?? []).map(row => [row.id, row as WorkoutRow]));
+        if (readError || !unchanged() || actual.size !== expected.length || expected.some(row => {
+          const found = actual.get(row.id);
+          return !found?.updated_at || found.client_id !== canonicalId ||
+            found.date !== row.date || stableStringify(found.data) !== stableStringify(row.data);
+        })) {
+          throw Error('Recovery was not confirmed by a scoped read. The draft is still available; review or retry safely.');
+        }
+      }
+      // Verify that the canonical identity remains visible and unchanged.
+      const identity = await sb.from('clients').select('id,email').eq('id', canonicalId).limit(2);
+      if (identity.error || identity.data?.length !== 1 ||
+          identity.data[0].email?.trim().toLowerCase() !== email || !unchanged()) {
+        throw Error('The client identity or account changed during recovery. The draft is still available.');
+      }
+      forgetClient(shadowId);
+      if (!clearConfirmedRecoveryWorkouts(actor, backup.workouts, owned.storage)) {
+        setDraftStorageWarning('Workouts were recovered, but their review copy could not be cleaned up.');
+      }
+      if (!pendingStrict()) setSync('saved');
+      await refreshRoster(canonicalId);
+    } finally {
+      recoveryInFlight.current = false;
     }
-    const canonicalId = matches[0].id;
-    const workouts = shadow.workouts ?? [];
-    if (!workouts.length || workouts.some(workout =>
-      workout.status !== 'planned' || pushedWorkouts.current.has(workout.id) || workoutVersions.current.has(workout.id))) {
-      throw Error('Only new, planned workouts can be recovered automatically. Download the draft for review.');
-    }
-    const draft = exportPendingDrafts();
-    const backup = {
-      clients: draft.clients.filter(entry => entry.id === shadowId),
-      workouts: draft.workouts.filter(entry => entry.clientId === shadowId)
-    };
-    if (!preserveDraftReview(actor, backup, owned.storage)) {
-      throw Error('The draft backup could not be written. Download the draft before proceeding.');
-    }
-    // NULL versions make this an atomic insert-only recovery. The server checks
-    // write access, the canonical client, occupied dates and idempotent retries.
-    const changes = workouts.map(workout => ({ ...workoutRow(canonicalId, workout), expected_version: null }));
-    const { data: saved, error: saveError } = await sb.rpc('save_coach_workout_batch', { p_changes: changes });
-    const confirmed = new Set(((saved ?? []) as BatchAcknowledgement[])
-      .filter(result => result.updated_version).map(result => result.workout_id));
-    if (saveError || confirmed.size !== workouts.length || workouts.some(workout => !confirmed.has(workout.id))) {
-      throw Error('Recovery was not confirmed. Check trainer access and whether the dates are already scheduled. The draft is still available.');
-    }
-    if (!stillActive()) throw Error('The account changed while saving. Review the recovered workouts before retrying.');
-    if (current.current.find(client => client.id === shadowId) !== shadow) {
-      throw Error('The draft changed during recovery. Saved workouts and newer local edits need review.');
-    }
-    forgetClient(shadowId);
-    if (!pendingStrict()) setSync('saved');
-    await refreshRoster(canonicalId);
   };
 
   const reviewDraft = loaded && profile && loadedFor.current === profile.id
