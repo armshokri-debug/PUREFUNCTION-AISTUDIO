@@ -1,9 +1,9 @@
 name: Independent coach library acceptance
 on:
   pull_request:
-    branches: [feat/phase1-coach-acceptance, release/coach-program-library, baseline/contabo-1caac7b, feat/coach-collaboration]
+    branches: [main, feat/phase1-coach-acceptance, release/coach-program-library, baseline/contabo-1caac7b, feat/coach-collaboration]
   push:
-    branches: [release/coach-program-library]
+    branches: [main, release/coach-program-library]
 permissions:
   contents: read
 jobs:
