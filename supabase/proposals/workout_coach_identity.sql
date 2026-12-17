@@ -19,21 +19,24 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $fn$
   ) ORDER BY w.id),'[]'::jsonb)
   FROM public.workouts w
   LEFT JOIN LATERAL (
-    SELECT left(regexp_replace(btrim(p.display_name),'[[:space:]].*$',''),60) AS label
+    SELECT CASE WHEN private.basic_is_coach() THEN left(btrim(p.display_name),120)
+      ELSE left(regexp_replace(btrim(p.display_name),'[[:space:]].*$',''),60) END AS label
     FROM public.profiles p JOIN auth.users u ON u.id=p.id
     WHERE p.id=w.author_id AND p.role IN ('coach','archived_coach','removed_coach')
       AND u.email_confirmed_at IS NOT NULL AND nullif(btrim(p.display_name),'') IS NOT NULL
       AND p.display_name !~ '[@:/[:cntrl:]0-9]'
   ) author ON true
   LEFT JOIN LATERAL (
-    SELECT left(regexp_replace(btrim(p.display_name),'[[:space:]].*$',''),60) AS label
+    SELECT CASE WHEN private.basic_is_coach() THEN left(btrim(p.display_name),120)
+      ELSE left(regexp_replace(btrim(p.display_name),'[[:space:]].*$',''),60) END AS label
     FROM public.profiles p JOIN auth.users u ON u.id=p.id
     WHERE p.id=w.updated_by AND p.role IN ('coach','archived_coach','removed_coach')
       AND u.email_confirmed_at IS NOT NULL AND nullif(btrim(p.display_name),'') IS NOT NULL
       AND p.display_name !~ '[@:/[:cntrl:]0-9]'
   ) editor ON true
   LEFT JOIN LATERAL (
-    SELECT left(regexp_replace(btrim(p.display_name),'[[:space:]].*$',''),60) AS label
+    SELECT CASE WHEN private.basic_is_coach() THEN left(btrim(p.display_name),120)
+      ELSE left(regexp_replace(btrim(p.display_name),'[[:space:]].*$',''),60) END AS label
     FROM public.profiles p JOIN auth.users u ON u.id=p.id
     WHERE p.id=w.delivered_by AND w.data->>'status'='completed'
       AND p.role IN ('coach','archived_coach','removed_coach')
