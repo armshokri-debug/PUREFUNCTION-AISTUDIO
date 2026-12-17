@@ -99,6 +99,42 @@ async function main(){
       assert.equal(race.find(x=>x.status==='rejected').reason.code,'40001');
     }
     await db.query('RESET ROLE'); await copy.query('RESET ROLE');
+    // The optional identity read model is tested against the same populated
+    // release chain, including the grant/revoke fixture just executed.
+    const identityBefore = await snapshot(db);
+    await db.query(read('supabase/proposals/workout_coach_identity.sql'));
+    const labelQuery = "SELECT public.pf_workout_coach_labels('client-b',ARRAY['collab-delivery-workout']) AS labels";
+    const expectedLabels = name => [{ id:'collab-delivery-workout',createdBy:name,updatedBy:name,completedBy:name }];
+    for (const [actor,allowed] of [
+      ['00000000-0000-4000-8000-000000000001',true],
+      ['00000000-0000-4000-8000-000000000002',false],
+      ['00000000-0000-4000-8000-000000000003',true],
+      ['00000000-0000-4000-8000-000000000005',true],
+      ['ba000000-0000-0000-0000-000000000002',false]
+    ]) {
+      await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)",[actor]);
+      await db.query('SET ROLE authenticated');
+      try {
+        const expected = allowed ? expectedLabels(actor.endsWith('000005') ? 'Trainer' : 'Trainer A') : [];
+        assert.deepEqual((await db.query(labelQuery)).rows[0].labels,expected);
+        assert.deepEqual((await db.query(labelQuery.replace('public.','private.'))).rows[0].labels,expected);
+        assert.deepEqual((await db.query("SELECT public.pf_workout_coach_labels('client-a',ARRAY['collab-delivery-workout']) AS labels")).rows[0].labels,[]);
+      } finally { await db.query('RESET ROLE'); }
+    }
+    // Historical identity must not fall back to an email-shaped display name.
+    await db.query('BEGIN');
+    try {
+      await db.query("UPDATE public.profiles SET display_name='synthetic@example.test' WHERE id='00000000-0000-4000-8000-000000000002'");
+      await db.query("SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true)");
+      await db.query('SET LOCAL ROLE authenticated');
+      assert.deepEqual((await db.query(labelQuery)).rows[0].labels,expectedLabels(null));
+    } finally { await db.query('ROLLBACK'); }
+    await db.query('SET ROLE anon');
+    try { await assert.rejects(db.query(labelQuery),e=>e.code==='42501'); }
+    finally { await db.query('RESET ROLE'); }
+    await db.query(read('supabase/proposals/workout_coach_identity_rollback.sql'));
+    assert.deepEqual(await snapshot(db),identityBefore,'identity install and rollback must not change saved rows');
+    console.log('PASS scoped server-derived workout coach names, revoked/foreign/anonymous denial and read-only rollback');
     const after = await snapshot(db);
     const assignments = (await db.query('SELECT * FROM public.coach_client_assignments ORDER BY client_id,coach_id')).rows;
     await db.query(read('supabase/proposals/coach_collaboration_rollback.sql'));

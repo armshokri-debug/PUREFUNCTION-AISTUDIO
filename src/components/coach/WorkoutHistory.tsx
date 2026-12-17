@@ -3,6 +3,7 @@ import { AthleteAnalytics } from '../AthleteAnalytics';
 import { ClientProfile, Workout } from '../../types';
 import { effectiveStatus, formatDate, hasSetDuration, parseReps, todayISO } from '../../lib/workouts';
 import { formatWeight } from '../../lib/units';
+import { CoachAttributionText, useWorkoutCoachLabels } from '../WorkoutCoachAttribution';
 
 const STATUS: Record<string, string> = {
   completed: 'bg-green-50 text-green-700',
@@ -15,13 +16,14 @@ const STATUS: Record<string, string> = {
 /** Past sessions with what the client actually logged. */
 export const WorkoutHistory: React.FC<{ client: ClientProfile }> = ({ client }) => {
   return <AthleteAnalytics key={client.id} workouts={client.workouts ?? []} coach
-    history={(workouts, exercise) => <HistorySessions workouts={workouts} exercise={exercise} />} />;
+    history={(workouts, exercise) => <HistorySessions clientId={client.id} workouts={workouts} exercise={exercise} />} />;
 };
 
-function HistorySessions({ workouts, exercise }: { workouts: Workout[]; exercise?: string }) {
+function HistorySessions({ clientId, workouts, exercise }: { clientId: string; workouts: Workout[]; exercise?: string }) {
   const [limit,setLimit]=useState(10);
   const today = todayISO();
   const past = [...workouts].sort((a, b) => b.date.localeCompare(a.date));
+  const labels = useWorkoutCoachLabels(clientId,past.slice(0,limit));
   if (!past.length) {
     return <div className="bg-white rounded-[28px] border border-gray-100 p-6 text-sm text-gray-500">No sessions yet.</div>;
   }
@@ -36,6 +38,7 @@ function HistorySessions({ workouts, exercise }: { workouts: Workout[]; exercise
               <div>
                 <div className="text-sm font-bold text-[#111827]">{formatDate(w.date, { weekday: true })}</div>
                 <div className="text-xs text-gray-500">{w.title || w.focus} · {w.blocks.length} exercises</div>
+                <CoachAttributionText labels={labels.get(w.id)} coach completed={w.status === 'completed'} />
               </div>
               <div className="flex items-center gap-2">
                 {w.sessionRpe != null && <span className="text-xs text-gray-500">RPE {w.sessionRpe}</span>}
