@@ -3,7 +3,7 @@ import type { Workout } from '../types';
 import { useSession } from '../cloud/Session';
 import { supabase } from '../cloud/supabase';
 import { subscribeWorkspaceChanges } from '../cloud/liveSync';
-import { fetchWorkoutCoachLabels, type WorkoutCoachLabels } from '../cloud/workoutCoachLabels';
+import { fetchWorkoutCoachLabels, safeCoachFirstName, type WorkoutCoachLabels } from '../cloud/workoutCoachLabels';
 
 /** One bounded scoped lookup per visible page; never caches across accounts. */
 export function useWorkoutCoachLabels(clientId: string, workouts: readonly Workout[]) {
@@ -11,7 +11,8 @@ export function useWorkoutCoachLabels(clientId: string, workouts: readonly Worko
   const actor = status === 'ready' ? profile?.id : undefined;
   const idKey = JSON.stringify([...new Set(workouts.map(w => w.id))].sort());
   const stateKey = JSON.stringify(workouts.map(w => [w.id,w.status,w.completedAt]));
-  const scope = JSON.stringify([actor,clientId,idKey,stateKey]);
+  const firstNameOnly = profile?.role !== 'coach';
+  const scope = JSON.stringify([actor,clientId,idKey,stateKey,firstNameOnly]);
   const [epoch,setEpoch] = useState(0);
   const [snapshot,setSnapshot] = useState<{ scope: string; epoch: number; rows: WorkoutCoachLabels[] }>();
   useEffect(() => {
@@ -31,11 +32,17 @@ export function useWorkoutCoachLabels(clientId: string, workouts: readonly Worko
   useEffect(() => {
     if (!supabase || !actor) return;
     let active = true;
-    void fetchWorkoutCoachLabels(supabase,clientId,JSON.parse(idKey) as string[]).then(rows => {
+    const sb = supabase;
+    void (async () => {
+      const ids = JSON.parse(idKey) as string[];
+      const rows: WorkoutCoachLabels[] = [];
+      for (let offset=0; active && offset<ids.length; offset+=100) {
+        rows.push(...await fetchWorkoutCoachLabels(sb,clientId,ids.slice(offset,offset+100),firstNameOnly));
+      }
       if (active) setSnapshot({scope,epoch,rows});
-    }).catch(() => { if (active) setSnapshot({scope,epoch,rows:[]}); });
+    })().catch(() => { if (active) setSnapshot({scope,epoch,rows:[]}); });
     return () => { active = false; };
-  },[actor,clientId,idKey,scope,epoch]);
+  },[actor,clientId,idKey,scope,epoch,firstNameOnly]);
   return snapshot?.scope === scope && snapshot.epoch === epoch
     ? new Map(snapshot.rows.map(row => [row.id,row])) : new Map<string,WorkoutCoachLabels>();
 }
@@ -44,10 +51,12 @@ export function CoachAttributionText({ labels, coach = false, completed = false 
   labels?: WorkoutCoachLabels; coach?: boolean; completed?: boolean;
 }) {
   if (!labels) return null;
+  const created = coach ? labels.createdBy : safeCoachFirstName(labels.createdBy);
+  const completedBy = coach ? labels.completedBy : safeCoachFirstName(labels.completedBy);
   const parts = [
-    labels.createdBy && 'Workout created by ' + labels.createdBy,
+    created && 'Workout created by ' + created,
     coach && labels.updatedBy && labels.updatedBy !== labels.createdBy && 'Last edited by ' + labels.updatedBy,
-    completed && labels.completedBy && 'Completed by ' + labels.completedBy
+    completed && completedBy && 'Completed by ' + completedBy
   ].filter(Boolean);
   return parts.length ? <p className="text-xs text-gray-600 break-words mt-1" aria-label="Workout coach attribution">{parts.join(' · ')}</p> : null;
 }
