@@ -1091,9 +1091,9 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     // The recovery is complete only once the canonical client actually shows
     // the recovered workouts after the scoped refresh; only then may the
     // quarantined review copy for this shadow be dropped.
-    const confirmed = (current.current.find(client => client.id === canonicalId)?.workouts ?? [])
+    const recoveredVisible = (current.current.find(client => client.id === canonicalId)?.workouts ?? [])
       .filter(workout => workouts.some(recovered => recovered.id === workout.id));
-    if (confirmed.length !== workouts.length) {
+    if (recoveredVisible.length !== workouts.length) {
       throw Error('The recovered workouts are not visible yet. The review copy is kept until they appear.');
     }
     const cleanup = clearDraftReviewEntries(actor, new Set([shadowId]), owned.storage);
