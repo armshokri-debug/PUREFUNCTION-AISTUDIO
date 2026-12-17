@@ -1,0 +1,47 @@
+version: 2.1
+
+# Independent starter gate. No deployment, database jobs, contexts or secrets.
+# GitHub Actions remains the authoritative full release and browser gate.
+functions:
+  setup-node: github.com/circleci-functions/setup-node@v0.7.0
+
+jobs:
+  validate:
+    docker:
+      - image: cimg/base:stable
+    resource_class: medium
+    environment:
+      VITE_SUPABASE_URL: ""
+      VITE_SUPABASE_ANON_KEY: ""
+      VITE_ERROR_ENDPOINT: ""
+    steps:
+      - checkout
+      - setup-node:
+          with:
+            node-version: "22.14.0"
+      - run:
+          name: Verify runtime
+          command: node -e 'require("node:assert").deepStrictEqual([process.platform, process.arch, process.version], ["linux", "x64", "v22.14.0"])'
+      - run:
+          name: Install locked dependencies
+          command: npm ci --legacy-peer-deps --include=optional --no-audit --no-fund
+      - run:
+          name: Strict TypeScript and lint
+          command: |
+            node scripts/check-strict.cjs --self-test
+            npm run check:strict
+            npm run lint
+      - run:
+          name: Unit tests
+          command: npm test
+      - run:
+          name: Build isolated frontend (no backend configuration)
+          command: npm run build
+      - run:
+          name: Verify package manifests unchanged
+          command: git diff --exit-code -- package.json package-lock.json
+
+workflows:
+  pure-function-starter:
+    jobs:
+      - validate
