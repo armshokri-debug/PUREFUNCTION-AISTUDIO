@@ -9,6 +9,9 @@ DECLARE
   primary_coach uuid := '00000000-0000-4000-8000-000000000003';
   athlete uuid := '00000000-0000-4000-8000-000000000005';
   foreign_coach uuid := 'ba000000-0000-0000-0000-000000000002';
+  delivery_version timestamptz;
+  session_date date;
+  session_doc jsonb;
   context jsonb := '{"goals":[{"label":"Balance","patterns":["single-leg"],"term":"short"},{"label":"Return to training","patterns":[],"term":"long"}],"limitations":[{"kind":"exercise","value":"Jumping"}]}';
 BEGIN
   PERFORM set_config('request.jwt.claim.sub',assigned::text,true);
@@ -45,6 +48,16 @@ BEGIN
     THEN RAISE EXCEPTION 'Empty profile is not editable'; END IF;
   IF public.pf_save_training_context('client-b',0,context)<>1 THEN RAISE EXCEPTION 'Context was not created'; END IF;
   IF public.pf_get_training_context('client-b')->'data' IS DISTINCT FROM context THEN RAISE EXCEPTION 'Context did not persist'; END IF;
+  -- The earlier library acceptance has already populated eight weeks of workouts.
+  -- Allocate a free fixture date from the actual scoped schedule, not a hard-coded day.
+  SELECT coalesce(max(date), DATE '2027-01-01') + 1 INTO session_date
+    FROM public.workouts WHERE client_id='client-b';
+  session_doc := jsonb_build_object('id','collab-delivery-workout','date',session_date,
+    'status','planned','title','Shared synthetic session','blocks','[]'::jsonb);
+  PERFORM public.save_coach_workout_batch(jsonb_build_array(jsonb_build_object(
+    'id','collab-delivery-workout','client_id','client-b','date',session_date,'data',session_doc,'expected_version',NULL)));
+  IF NOT EXISTS (SELECT FROM public.workouts WHERE id='collab-delivery-workout' AND author_id=assigned
+    AND data=session_doc) THEN RAISE EXCEPTION 'Contributor plan or server attribution missing'; END IF;
   PERFORM public.pf_write_coach_note('client-b','collab-note',0,'Private synthetic note',false,false);
   PERFORM public.pf_write_coach_note('client-b','collab-note',0,'Private synthetic note',false,false);
   BEGIN
@@ -55,6 +68,9 @@ BEGIN
       AND author_id=assigned AND author_label='Trainer A' AND authored_at IS NOT NULL)
     THEN RAISE EXCEPTION 'Note attribution or retry failed'; END IF;
 
+  PERFORM set_config('request.jwt.claim.sub',athlete::text,true);
+  IF EXISTS (SELECT FROM public.coach_notes_secure WHERE id='collab-note')
+    THEN RAISE EXCEPTION 'Private coach note exposed to athlete'; END IF;
   PERFORM set_config('request.jwt.claim.sub',primary_coach::text,true);
   PERFORM public.pf_write_coach_note('client-b','collab-note',1,'Private synthetic note',true,false);
   IF NOT EXISTS (SELECT FROM public.coach_notes_secure WHERE id='collab-note' AND author_id=assigned AND revision=2)
@@ -79,6 +95,19 @@ BEGIN
   IF (public.pf_get_training_context('client-b')->>'canEdit') <> 'false'
     OR NOT EXISTS (SELECT FROM public.coach_notes_secure WHERE id='collab-note')
     THEN RAISE EXCEPTION 'Session coach read permissions incorrect'; END IF;
+  SELECT updated_at INTO STRICT delivery_version FROM public.workouts WHERE id='collab-delivery-workout';
+  BEGIN
+    PERFORM public.save_coach_workout_batch(jsonb_build_array(jsonb_build_object(
+      'id','collab-delivery-workout','client_id','client-b','date',session_date,
+      'data',session_doc || '{"title":"Forbidden edit"}'::jsonb,'expected_version',delivery_version)));
+    RAISE EXCEPTION 'Session coach edited prescription';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  PERFORM public.save_workout_results_secure('collab-delivery-workout','client-b',delivery_version,
+    '{"status":"completed","blocks":[]}'::jsonb);
+  IF NOT EXISTS (SELECT FROM public.workouts WHERE id='collab-delivery-workout'
+      AND author_id=assigned AND delivered_by=assigned AND updated_by=assigned
+      AND data->>'title'='Shared synthetic session' AND data->>'status'='completed')
+    THEN RAISE EXCEPTION 'Restricted result write or server attribution failed'; END IF;
   BEGIN
     PERFORM public.pf_save_training_context('client-b',1,context);
     RAISE EXCEPTION 'Session coach edited goals';
@@ -92,6 +121,11 @@ BEGIN
      EXISTS (SELECT FROM public.workouts WHERE client_id='client-b') OR
      EXISTS (SELECT FROM public.coach_notes_secure WHERE client_id='client-b')
      THEN RAISE EXCEPTION 'Revoked coach still has data access'; END IF;
+  BEGIN
+    PERFORM public.save_workout_results_secure('collab-delivery-workout','client-b',delivery_version,
+      '{"status":"completed","blocks":[]}'::jsonb);
+    RAISE EXCEPTION 'Revoked coach still can record results';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
   BEGIN
     PERFORM public.pf_get_training_context('client-b');
     RAISE EXCEPTION 'Revoked coach still has context access';

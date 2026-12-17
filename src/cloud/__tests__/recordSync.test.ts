@@ -439,6 +439,65 @@ describe('pending-change accounting', () => {
   });
 });
 describe('shared session coach persistence', () => {
+  it('isolates results-only changes from a mixed atomic plan batch', async () => {
+    const delivery = profile('Delivery');
+    const planner = profile('Planner');
+    const results = [workout('result-1', '2026-12-01'), workout('result-2', '2026-12-02')];
+    const plans = [workout('plan-1', '2026-12-03'), workout('plan-2', '2026-12-04')];
+    const state = maps();
+    seedClient(state, delivery);
+    seedClient(state, planner);
+    for (const session of results) seedWorkout(state, delivery, session);
+    for (const session of plans) seedWorkout(state, planner, session);
+    delivery.workouts = results.map(session => ({ ...session, status: 'completed' }));
+    planner.workouts = plans.map(session => ({ ...session, title: 'Updated plan' }));
+    const io = transport({
+      updateWorkout: vi.fn(async () => null),
+      saveWorkoutBatch: vi.fn(async () => plans.map(session => ({ workout_id: session.id, updated_version: 'plan-v2' })))
+    });
+    const result = await syncRecords({
+      getList: () => [delivery, planner], maps: state, isCoach: true,
+      actor: { id: 'shared-coach', clientId: null }, transport: io, requireActive: active
+    });
+    expect(result.failures).toEqual([]);
+    expect(io.saveWorkoutBatch).toHaveBeenCalledTimes(1);
+    expect(io.saveWorkoutBatch).toHaveBeenCalledWith(planner.workouts.map(session => ({
+      ...workoutRow(planner.id, session), expected_version: 'wv1'
+    })));
+    expect(io.saveWorkoutResults).toHaveBeenCalledTimes(2);
+    for (const session of delivery.workouts) {
+      expect(state.pushedWorkouts.get(session.id)).toBe(stableStringify(workoutRow(delivery.id, session)));
+    }
+  });
+
+  it('keeps a denied result unsaved without blocking another session result', async () => {
+    const client = profile('Delivery');
+    const first = workout('denied', '2026-12-01');
+    const second = workout('allowed', '2026-12-02');
+    const state = maps();
+    seedClient(state, client);
+    seedWorkout(state, client, first);
+    seedWorkout(state, client, second);
+    client.workouts = [first, second].map(session => ({ ...session, status: 'completed' }));
+    const io = transport({
+      updateWorkout: vi.fn(async () => null),
+      saveWorkoutResults: vi.fn(async (id) => {
+        if (id === 'denied') throw { code: '42501' };
+        return 'wv2';
+      })
+    });
+    const result = await syncRecords({
+      getList: () => [client], maps: state, isCoach: true,
+      actor: { id: 'delivery-coach', clientId: null }, transport: io, requireActive: active
+    });
+    expect(io.saveWorkoutBatch).not.toHaveBeenCalled();
+    expect(io.saveWorkoutResults).toHaveBeenCalledTimes(2);
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toMatchObject({ id: 'denied', code: '42501' });
+    expect(state.workoutVersions.get('denied')).toBe('wv1');
+    expect(state.workoutVersions.get('allowed')).toBe('wv2');
+  });
+
   it.each([true, false])('preserves prescriptions and uses the existing secure results RPC only for results (%s)', async (resultOnly) => {
     const client = profile('Shared');
     const session = workout('existing', '2026-12-01');
