@@ -9,6 +9,9 @@ describe('read-only workout attribution', () => {
       {id:'w1',createdBy:'Alex',updatedBy:null,completedBy:'Sara'}
     ]);
     expect(client.rpc).toHaveBeenCalledWith('pf_workout_coach_labels',{p_client:'c1',p_workouts:['w1']});
+    expect(await fetchWorkoutCoachLabels(client as never,'c1',['w1'],false)).toEqual([
+      {id:'w1',createdBy:'Alex Smith',updatedBy:null,completedBy:'Sara'}
+    ]);
   });
   it('never renders an unrequested record, duplicate or additional payload', async () => {
     const row = {id:'w1',createdBy:'Alex',updatedBy:null,completedBy:null};
