@@ -41,9 +41,19 @@ const workoutRow = (client_id, data) => ({ client_id, id: data.id, date: data.da
       clients: [{ id: duplicate.id, row: JSON.stringify(clientRow(duplicate)) }],
       workouts: [{ id: workout.id, clientId: duplicate.id, row: JSON.stringify(workoutRow(duplicate.id, workout)) }] };
 
+    let denyRecoveryReadback = false;
     const open = async (account, pending) => {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
-      await context.route('https://mock.supabase.co/**', mock.handler);
+      await context.route('https://mock.supabase.co/**', async route => {
+        const req = route.request();
+        const url = new URL(req.url());
+        if (denyRecoveryReadback && account.id === trainer.id && req.method() === 'GET' &&
+            url.pathname === '/rest/v1/workouts' && url.searchParams.get('id')?.startsWith('in.')) {
+          return route.fulfill({ status: 200, contentType: 'application/json', body: '[]',
+            headers: { 'access-control-allow-origin': origin } });
+        }
+        return mock.handler(route);
+      });
       await context.routeWebSocket(/wss:\/\/mock\.supabase\.co\/.*/, mock.wsHandler);
       await context.addInitScript(({ user, pending }) => {
         localStorage.setItem('sb-mock-auth-token', JSON.stringify({
@@ -101,6 +111,14 @@ const workoutRow = (client_id, data) => ({ client_id, id: data.id, date: data.da
     assert.deepEqual(mock.db.workouts, [occupied]);
     // Only remove the synthetic conflict to exercise the free-date recovery path.
     mock.db.workouts.pop();
+    // A successful RPC without visible readback must keep the recovery draft.
+    denyRecoveryReadback = true;
+    await button.click();
+    await coach.getByText(/Recovery was not confirmed by a scoped read/).waitFor();
+    assert.equal(mock.db.workouts.length, 1);
+    assert.equal(await button.count(), 1);
+    denyRecoveryReadback = false;
+    // The retry is insert-only and idempotent: no duplicate row is created.
     await button.click();
     await coach.getByText('Planned workouts recovered to the existing client.').waitFor();
     assert.equal(mock.db.clients.length, 1);
