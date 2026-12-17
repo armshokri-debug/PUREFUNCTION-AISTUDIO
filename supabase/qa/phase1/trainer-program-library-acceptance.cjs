@@ -3,6 +3,7 @@ const { Client } = require(process.env.PF_TEST_PG_MODULE ?? 'pg');
 const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 if (process.env.GITHUB_ACTIONS !== 'true' || process.env.PF_DISPOSABLE_STACK !== 'yes' ||
     process.env.PGPASSWORD !== 'synthetic-only') throw Error('Disposable GitHub PostgreSQL service required');
 const root = resolve(__dirname, '../../..');
@@ -101,8 +102,21 @@ async function main(){
     await db.query('RESET ROLE'); await copy.query('RESET ROLE');
     // The optional identity read model is tested against the same populated
     // release chain, including the grant/revoke fixture just executed.
+    // Reconstruct the recorded predecessor's additive contracts on disposable PG.
+    // The final signed release must not replay these against the live database.
+    // The historical roster proposal requires the named index already present
+    // in production; the older disposable coach fixture only has the unique
+    // (client_id,date) constraint. Reproduce the prerequisite as in the roster benchmark.
+    await db.query('CREATE INDEX workouts_client_date_idx ON public.workouts (client_id, date)');
+    await db.query(read('supabase/proposals/trainer_program_membership.sql'));
+    await db.query(read('supabase/proposals/roster_read_model.sql'));
+    const final = JSON.parse(execFileSync('python3',['-I',resolve(root,'scripts/release/final-coach-sql.py')],{encoding:'utf8'}));
     const identityBefore = await snapshot(db);
-    await db.query(read('supabase/proposals/workout_coach_identity.sql'));
+    await db.query(final.sql);
+    await db.query(final.activate);
+    await assert.rejects(db.query(final.sql),e=>e.code==='55000');
+    await db.query('ROLLBACK');
+    await db.query(final.activate);
     const labelQuery = "SELECT public.pf_workout_coach_labels('client-b',ARRAY['collab-delivery-workout']) AS labels";
     const expectedLabels = name => [{ id:'collab-delivery-workout',createdBy:name,updatedBy:name,completedBy:name }];
     for (const [actor,allowed] of [
@@ -132,8 +146,14 @@ async function main(){
     await db.query('SET ROLE anon');
     try { await assert.rejects(db.query(labelQuery),e=>e.code==='42501'); }
     finally { await db.query('RESET ROLE'); }
-    await db.query(read('supabase/proposals/workout_coach_identity_rollback.sql'));
+    await db.query(final['undo-sql']);
     assert.deepEqual(await snapshot(db),identityBefore,'identity install and rollback must not change saved rows');
+    assert.equal((await db.query("SELECT to_regprocedure('public.pf_workout_coach_labels(text,text[])') AS rpc")).rows[0].rpc,null);
+    assert.ok((await db.query("SELECT to_regprocedure('public.pf_client_workouts(text,date,int)') AS rpc")).rows[0].rpc);
+    // Missing SQL must prevent activation. Previously installed contracts stay.
+    await assert.rejects(db.query(final.activate));
+    await db.query('ROLLBACK');
+    console.log('PASS exact final release transactions, replay refusal and prior schema preservation');
     console.log('PASS scoped server-derived workout coach names, revoked/foreign/anonymous denial and read-only rollback');
     const after = await snapshot(db);
     const assignments = (await db.query('SELECT * FROM public.coach_client_assignments ORDER BY client_id,coach_id')).rows;

@@ -45,6 +45,8 @@ jobs:
           # own offline logic checks (receipt, prepare parsing, rollback target).
           /bin/bash -n PF-Contabo-P0-Hotfix.command
           /bin/bash PF-Contabo-P0-Hotfix.command --self-test
+          /bin/bash -n scripts/release/final-coach-freeze.command
+          python3 -I scripts/release/final-coach-release.py --self-test
 
   roster-benchmark:
     name: Scoped data architecture (PostgreSQL 17 and PostgREST, 25 streams)
@@ -474,3 +476,20 @@ jobs:
           path: ${{ runner.temp }}/coach-release-review/
           if-no-files-found: error
           retention-days: 7
+
+      - name: Assemble exact-tree final coach review package
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'release/final-coach-handoff'
+        env:
+          REVIEWED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 -I scripts/release/final-coach-release.py --self-test
+          python3 -I scripts/release/final-coach-release.py --package "$REVIEWED_HEAD" "$RUNNER_TEMP/final-coach-review"
+          (cd "$RUNNER_TEMP/final-coach-review" && sha256sum -c SHA256SUMS)
+      - name: Publish final coach review package
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'release/final-coach-handoff'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PF-Final-Coach-Review
+          path: ${{ runner.temp }}/final-coach-review
+          if-no-files-found: error
+          retention-days: 14
