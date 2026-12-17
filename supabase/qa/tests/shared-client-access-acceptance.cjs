@@ -140,4 +140,7 @@ async function run() {
     console.log('PASS: shared-client read access reproduces the incident, widens reads only, and keeps isolation');
   } finally { await db.close(); }
 }
-run().catch(error => { console.error(error); process.exitCode = 1; });
+run().catch(error => {
+  console.error('shared-client-access-acceptance failed:', error?.message ?? error);
+  process.exitCode = 1;
+});
