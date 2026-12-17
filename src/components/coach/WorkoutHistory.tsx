@@ -23,7 +23,7 @@ function HistorySessions({ clientId, workouts, exercise }: { clientId: string; w
   const [limit,setLimit]=useState(10);
   const today = todayISO();
   const past = [...workouts].sort((a, b) => b.date.localeCompare(a.date));
-  const labels = useWorkoutCoachLabels(clientId,past.slice(0,Math.min(limit,100)));
+  const labels = useWorkoutCoachLabels(clientId,past.slice(0,limit));
   if (!past.length) {
     return <div className="bg-white rounded-[28px] border border-gray-100 p-6 text-sm text-gray-500">No sessions yet.</div>;
   }
