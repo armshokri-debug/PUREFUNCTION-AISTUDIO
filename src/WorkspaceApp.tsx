@@ -132,7 +132,7 @@ export function CloudApp({ profile }: { profile: Profile }) {
                   <p>{record.message}</p>
                   {Boolean(shadow?.workouts?.length) && store.recoverDuplicateWorkouts ? (
                     <button type="button" disabled={recovering} className="min-h-[44px] underline" onClick={async () => {
-                      if (!window.confirm('Recover planned workouts to the existing client with the same email? Existing workouts are protected.')) return;
+                      if (!window.confirm('Recover planned workouts to the existing client with the same email? Existing workouts are protected. Client profile changes are not merged; download unsaved changes first if you need them.')) return;
                       setRecovering(true);
                       setRecoveryStatus('');
                       try {
@@ -142,6 +142,8 @@ export function CloudApp({ profile }: { profile: Profile }) {
                         setRecoveryStatus(error instanceof Error ? error.message : 'Unable to confirm recovery.');
                       } finally { setRecovering(false); }
                     }}>Recover planned workouts to existing client</button>
+                  ) : duplicate ? (
+                    <p className="text-xs">A client with this email already exists. Reload latest data or download the local draft for review.</p>
                   ) : <button type="button" className="min-h-[44px] underline" onClick={() => store.retryHeldRecord(record.kind, record.id)}>
                     Retry this save
                   </button>}
