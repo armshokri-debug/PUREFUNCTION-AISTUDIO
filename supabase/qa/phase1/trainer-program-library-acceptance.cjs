@@ -104,7 +104,7 @@ async function main(){
     const identityBefore = await snapshot(db);
     await db.query(read('supabase/proposals/workout_coach_identity.sql'));
     const labelQuery = "SELECT public.pf_workout_coach_labels('client-b',ARRAY['collab-delivery-workout']) AS labels";
-    const expectedLabels = [{ id:'collab-delivery-workout',createdBy:'Trainer',updatedBy:'Trainer',completedBy:'Trainer' }];
+    const expectedLabels = name => [{ id:'collab-delivery-workout',createdBy:name,updatedBy:name,completedBy:name }];
     for (const [actor,allowed] of [
       ['00000000-0000-4000-8000-000000000001',true],
       ['00000000-0000-4000-8000-000000000002',false],
@@ -115,11 +115,20 @@ async function main(){
       await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)",[actor]);
       await db.query('SET ROLE authenticated');
       try {
-        assert.deepEqual((await db.query(labelQuery)).rows[0].labels,allowed ? expectedLabels : []);
-        assert.deepEqual((await db.query(labelQuery.replace('public.','private.'))).rows[0].labels,allowed ? expectedLabels : []);
+        const expected = allowed ? expectedLabels(actor.endsWith('000005') ? 'Trainer' : 'Trainer A') : [];
+        assert.deepEqual((await db.query(labelQuery)).rows[0].labels,expected);
+        assert.deepEqual((await db.query(labelQuery.replace('public.','private.'))).rows[0].labels,expected);
         assert.deepEqual((await db.query("SELECT public.pf_workout_coach_labels('client-a',ARRAY['collab-delivery-workout']) AS labels")).rows[0].labels,[]);
       } finally { await db.query('RESET ROLE'); }
     }
+    // Historical identity must not fall back to an email-shaped display name.
+    await db.query('BEGIN');
+    try {
+      await db.query("UPDATE public.profiles SET display_name='synthetic@example.test' WHERE id='00000000-0000-4000-8000-000000000002'");
+      await db.query("SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true)");
+      await db.query('SET LOCAL ROLE authenticated');
+      assert.deepEqual((await db.query(labelQuery)).rows[0].labels,expectedLabels(null));
+    } finally { await db.query('ROLLBACK'); }
     await db.query('SET ROLE anon');
     try { await assert.rejects(db.query(labelQuery),e=>e.code==='42501'); }
     finally { await db.query('RESET ROLE'); }
