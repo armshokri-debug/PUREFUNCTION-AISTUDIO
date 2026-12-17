@@ -195,6 +195,35 @@ export function readDraftReview(userId: string, storage: DraftStorage = localSto
   }
 }
 
+/**
+ * Remove only byte-identical workout entries confirmed by a scoped server
+ * read after recovery. Preserve client-profile drafts and divergent revisions.
+ * The caller supplies the original shadow rows, not the canonical server rows.
+ */
+export function clearConfirmedRecoveryWorkouts(
+  userId: string, confirmed: readonly PendingWorkoutDraft[], storage: DraftStorage = localStore()
+): boolean {
+  if (!storage || !userId) return false;
+  if (!confirmed.length) return true;
+  const key = pendingDraftKey(userId) + '.review';
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return true;
+    if (raw.length > DRAFT_MAX_BYTES + 512) return false;
+    const review = validDraft(JSON.parse(raw), userId);
+    if (!review) return false;
+    const workouts = review.workouts.filter(entry => !confirmed.some(saved =>
+      saved.id === entry.id && saved.clientId === entry.clientId &&
+      saved.row === entry.row && saved.version === entry.version));
+    if (workouts.length === review.workouts.length) return true;
+    if (!review.clients.length && !workouts.length) storage.removeItem(key);
+    else storage.setItem(key, JSON.stringify({ ...review, workouts }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** A separate, randomly identified journal per document. A browser-wide Web
  * Lock is held for its lifetime. Only abandoned journals can be adopted; two
  * active tabs never clear or replace each other's local drafts. No database
