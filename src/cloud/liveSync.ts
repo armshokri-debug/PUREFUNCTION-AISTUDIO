@@ -133,6 +133,7 @@ export function startLiveSync(options: LiveSyncOptions): LiveSync {
 
   const connect = async (): Promise<void> => {
     if (stopped) return;
+    close();
     try {
       const { data } = await client.auth.getSession();
       const token = data.session?.access_token;
@@ -191,11 +192,21 @@ export function startLiveSync(options: LiveSyncOptions): LiveSync {
     }
   };
 
+  const onOnline = () => {
+    if (stopped || active || retryTimer === null) return;
+    clearRetry();
+    retryAttempt = 0;
+    void connect();
+  };
+  const hasWindow = typeof window !== 'undefined' && typeof window.addEventListener === 'function';
+  if (hasWindow) window.addEventListener('online', onOnline);
+
   void connect();
 
   return {
     stop: () => {
       stopped = true;
+      if (hasWindow) window.removeEventListener('online', onOnline);
       clearConnect();
       clearRetry();
       close();

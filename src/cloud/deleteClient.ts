@@ -87,13 +87,13 @@ export async function deleteClientRemote(input: DeleteClientInput): Promise<Dele
     if (res.status === 404) {
       return {
         ok: false,
-        error: 'Safe client deletion service is not deployed yet. No data was deleted.',
+        error: 'Safe client deletion service is not deployed yet. Use Archive instead.',
         retryable: false
       };
     }
     return {
       ok: false,
-      error: 'Could not confirm safe client deletion. Retry safely.',
+      error: 'Could not confirm safe client deletion. Retry safely or use Archive instead.',
       retryable: res.status >= 500
     };
   } catch {

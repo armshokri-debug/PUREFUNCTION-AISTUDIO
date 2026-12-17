@@ -165,6 +165,41 @@ describe('live sync', () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(stream.topics).toEqual(['user:u1', 'user:u1']);
   });
+  it('wakes a pending reconnect immediately when the browser comes back online without duplicate subscriptions', async () => {
+    const stream = fake({ states: ['CHANNEL_ERROR', 'SUBSCRIBED'] });
+    const listeners = new Map<string, Set<() => void>>();
+    const prevWindow = (globalThis as Record<string, unknown>).window;
+    (globalThis as Record<string, unknown>).window = {
+      addEventListener: (type: string, fn: () => void) => {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type)!.add(fn);
+      },
+      removeEventListener: (type: string, fn: () => void) => {
+        listeners.get(type)?.delete(fn);
+      }
+    };
+    let reconnects = 0;
+    try {
+      const live = startLiveSync({
+        client: stream.client,
+        userId: 'u1',
+        retryDelayMs: 5000,
+        onChange: () => undefined,
+        onReconnect: () => { reconnects += 1; }
+      });
+      await settle();
+      expect(stream.topics).toEqual(['user:u1']);
+      for (const fn of listeners.get('online') ?? []) fn();
+      await settle();
+      expect(stream.topics).toEqual(['user:u1', 'user:u1']);
+      expect(reconnects).toBe(1);
+      live.stop();
+      expect(listeners.get('online')?.size ?? 0).toBe(0);
+    } finally {
+      if (prevWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+      else (globalThis as Record<string, unknown>).window = prevWindow;
+    }
+  });
   it('routes each signal to the right state and holds it while edits are unsaved', () => {
     expect(liveRefreshAllowed('saved')).toBe(true);
     for (const sync of ['saving', 'error', 'offline', undefined] as const) expect(liveRefreshAllowed(sync)).toBe(false);

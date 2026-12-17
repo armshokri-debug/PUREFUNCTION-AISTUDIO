@@ -358,8 +358,8 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
           publishWorkspaceChange(liveUserId, change);
           // Revoke a cached profile even when unrelated unsaved work defers the roster refresh.
           void sb.from('clients').select('id').eq('id', change.clientId).maybeSingle().then(({ data, error }) => {
-            if (!active || error) return;
-            if (!data) liveStore.current.forgetClient(change.clientId);
+            if (!active) return;
+            if (!error && !data) liveStore.current.forgetClient(change.clientId);
             void liveStore.current.refreshRoster(change.clientId);
           });
         } else if (refreshTarget(change) === 'roster') void liveStore.current.refreshRoster(change.clientId);

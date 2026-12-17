@@ -176,7 +176,7 @@ Deno.serve(async (req) => {
       for (let i = 0; i < paths.length; i += 100) {
         const chunk = paths.slice(i, i + 100);
         const { error } = await admin.storage.from(bucket).remove(chunk);
-        if (error && !isBucketNotFound(error)) return { error };
+        if (error) return { error };
       }
       return { error: null };
     }

@@ -578,6 +578,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
       if (pending && !timer.current) {
         timer.current = window.setTimeout(() => void flushRef.current(), 600);
       }
+      setRefreshRequest(req => (req && completedRefresh.current !== req ? { userId: req.userId } : req));
       return !pending && !heldOutstanding;
     });
     inflightFlush.current = run;
@@ -643,8 +644,12 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     current.current = next;
     setState(next);
     writeDraftSnapshot();
+    if (!pendingRecords() && heldClients.current.size === 0 && heldWorkouts.current.size === 0 &&
+        !inflightFlush.current && timer.current === null && navigator.onLine !== false) {
+      setSync('saved');
+    }
     if (reviewFailed) setDraftStorageWarning('Access changed. This device could not keep a separate review copy of the unsaved changes.');
-  }, [clearHeld, writeDraftSnapshot, publishSummaries, exportPendingDrafts, profile?.id]);
+  }, [clearHeld, writeDraftSnapshot, publishSummaries, exportPendingDrafts, pendingRecords, profile?.id]);
 
   /** Drops one held record from the review set and retries just that record. */
   const retryHeldRecord = useCallback((kind: 'client' | 'workout', id: string) => {
@@ -995,7 +1000,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
           return;
         }
         const local = current.current.flatMap((c) => (c.workouts ?? []).map((w) => workoutRow(c.id, w))).find((w) => w.id === r.id);
-        if (local && pushedWorkouts.current.get(r.id) !== stableStringify(local)) return;
+        if (heldWorkouts.current.has(r.id) || (local && pushedWorkouts.current.get(r.id) !== stableStringify(local))) return;
         if (r.updated_at && workoutVersions.current.get(r.id) !== r.updated_at) {
           workoutVersions.current.set(r.id, r.updated_at);
           legacyVersionRevision.current += 1;
@@ -1046,7 +1051,7 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
         // A newly assigned coach needs the entire history, not an empty
         // workouts array reconstructed from one realtime client event.
         if (!local && isCoach) { void reconcileRosterIds(); return; }
-        if (local && pushedClients.current.get(r.id) !== stableStringify(clientRow(local))) return;
+        if (heldClients.current.has(r.id) || (local && pushedClients.current.get(r.id) !== stableStringify(clientRow(local)))) return;
         if (r.updated_at && clientVersions.current.get(r.id) !== r.updated_at) {
           clientVersions.current.set(r.id, r.updated_at);
           legacyVersionRevision.current += 1;
