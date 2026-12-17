@@ -1,0 +1,41 @@
+# Additive CI pilot. GitHub Actions remains the authoritative release gate.
+# Mock-only build; no production credentials, contexts, deployment or database access.
+version: 2.1
+jobs:
+  frontend-pilot:
+    docker:
+      - image: cimg/node:22.14.0
+    resource_class: medium
+    environment:
+      VITE_SUPABASE_URL: https://mock.supabase.co
+      VITE_SUPABASE_ANON_KEY: anon
+      VITE_ERROR_ENDPOINT: ""
+    steps:
+      - checkout
+      - run:
+          name: Verify runtime
+          command: node -e 'require("node:assert").strictEqual(process.version, "v22.14.0")'
+      - run:
+          name: Install pinned dependencies
+          command: npm ci --legacy-peer-deps --include=optional --no-audit --no-fund
+      - run:
+          name: Strict TypeScript and regression tests
+          command: |
+            node scripts/check-strict.cjs --self-test
+            node scripts/check-strict.cjs
+            npm run lint
+            npm test
+      - run:
+          name: Build mock frontend and verify lockfiles
+          command: |
+            npm run build
+            git diff --exit-code -- package.json package-lock.json
+workflows:
+  circleci-pilot:
+    jobs:
+      - frontend-pilot:
+          filters:
+            branches:
+              only:
+                - ci/circleci-pilot
+                - main
