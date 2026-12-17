@@ -123,6 +123,31 @@ it('preserves independent edits and quarantines an overwritten draft version for
   expect(writePendingDrafts('a', next, null)).toBe(false);
 });
 
+it('drops only the recovered client from the review quarantine, keeping others intact', async () => {
+  const { preserveDraftReview, readDraftReview, clearDraftReviewEntries } = await import('../draftRecovery');
+  const storage = fakeStorage();
+  const recovered = { clients: [{ id: 'dup', row: '{"id":"dup"}' }], workouts: [{ id: 'w-dup', clientId: 'dup', row: '{"id":"w-dup"}' }] };
+  const other = { clients: [{ id: 'keep', row: '{"id":"keep"}' }], workouts: [] };
+  expect(preserveDraftReview('a', recovered, storage)).toBe(true);
+  expect(preserveDraftReview('a', other, storage)).toBe(true);
+  expect(clearDraftReviewEntries('a', new Set(['dup']), storage)).toBe('removed');
+  const kept = readDraftReview('a', storage);
+  expect(kept?.clients.map(entry => entry.id)).toEqual(['keep']);
+  expect(kept?.workouts).toEqual([]);
+  expect(clearDraftReviewEntries('a', new Set(['dup']), storage)).toBe('unchanged');
+  expect(clearDraftReviewEntries('a', new Set(['dup']), null)).toBe('unchanged');
+});
+
+it('never rewrites an unreadable or oversized review quarantine', async () => {
+  const { pendingDraftKey, clearDraftReviewEntries } = await import('../draftRecovery');
+  const storage = fakeStorage();
+  storage.setItem(pendingDraftKey('a') + '.review', '{broken');
+  expect(clearDraftReviewEntries('a', new Set(['dup']), storage)).toBe('failed');
+  expect(storage.getItem(pendingDraftKey('a') + '.review')).toBe('{broken');
+  storage.setItem(pendingDraftKey('a') + '.review', 'x'.repeat(1_500_000 + 600));
+  expect(clearDraftReviewEntries('a', new Set(['dup']), storage)).toBe('failed');
+});
+
 function directoryStorage() {
   const values = new Map<string, string>();
   let denyWrites = false;

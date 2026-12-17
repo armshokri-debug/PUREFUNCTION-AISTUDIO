@@ -142,6 +142,8 @@ export function CloudApp({ profile }: { profile: Profile }) {
                         setRecoveryStatus(error instanceof Error ? error.message : 'Unable to confirm recovery.');
                       } finally { setRecovering(false); }
                     }}>Recover planned workouts to existing client</button>
+                  ) : duplicate ? (
+                    <p className="text-xs">The server already has a client with this email. Use Reload latest data to see it; this draft stays available for review or download.</p>
                   ) : <button type="button" className="min-h-[44px] underline" onClick={() => store.retryHeldRecord(record.kind, record.id)}>
                     Retry this save
                   </button>}

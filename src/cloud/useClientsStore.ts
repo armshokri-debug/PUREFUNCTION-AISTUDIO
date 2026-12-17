@@ -31,6 +31,7 @@ import {
   type DraftSession,
   readPendingDrafts,
   preserveDraftReview,
+  clearDraftReviewEntries,
   mergeOfferedDraft,
   type PendingDrafts,
   writePendingDrafts,
@@ -1087,6 +1088,18 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     forgetClient(shadowId);
     if (!pendingStrict()) setSync('saved');
     await refreshRoster(canonicalId);
+    // The recovery is complete only once the canonical client actually shows
+    // the recovered workouts after the scoped refresh; only then may the
+    // quarantined review copy for this shadow be dropped.
+    const recoveredVisible = (current.current.find(client => client.id === canonicalId)?.workouts ?? [])
+      .filter(workout => workouts.some(recovered => recovered.id === workout.id));
+    if (recoveredVisible.length !== workouts.length) {
+      throw Error('The recovered workouts are not visible yet. The review copy is kept until they appear.');
+    }
+    const cleanup = clearDraftReviewEntries(actor, new Set([shadowId]), owned.storage);
+    if (cleanup === 'failed') {
+      setRecoverableDraft({ savedAt: Date.now(), notice: 'Recovery succeeded, but the review copy could not be cleaned up. Download or discard it manually.' });
+    }
   };
 
   const reviewDraft = loaded && profile && loadedFor.current === profile.id
