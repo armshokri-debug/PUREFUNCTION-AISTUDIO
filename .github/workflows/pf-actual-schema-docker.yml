@@ -110,10 +110,14 @@ jobs:
         run: |
           set -euo pipefail
           local_db="$(node -e "let s=require(process.env.RUNNER_TEMP+'/pf-local-status.json'); console.log(s.DB_URL||s.db_url||'')")"
-          echo '--- policies on clients/workouts/coach_notes_secure ---'
-          psql "$local_db" -X -At -c "select tablename, policyname, cmd from pg_policies where schemaname='public' and tablename in ('clients','workouts','coach_notes_secure') order by tablename, policyname"
-          echo '--- authorization function definitions ---'
-          psql "$local_db" -X -At -c "select p.proname, pg_get_functiondef(p.oid) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='private' and (p.proname like 'pf_can%' or p.proname like 'pf_assigned%' or p.proname like 'can_manage%' or p.proname like 'basic_is_coach%' or p.proname like 'my_client_id%') order by p.proname"
+          echo '=== POLICIES clients ==='
+          psql "$local_db" -X -At -c "select policyname||' ['||cmd||'] '||left(qual,220) from pg_policies where schemaname='public' and tablename='clients' order by policyname"
+          echo '=== POLICIES workouts ==='
+          psql "$local_db" -X -At -c "select policyname||' ['||cmd||'] '||left(qual,220) from pg_policies where schemaname='public' and tablename='workouts' order by policyname"
+          echo '=== POLICIES coach_notes_secure ==='
+          psql "$local_db" -X -At -c "select policyname||' ['||cmd||'] '||left(qual,220) from pg_policies where schemaname='public' and tablename='coach_notes_secure' order by policyname"
+          echo '=== AUTH FUNCTIONS (name + args only) ==='
+          psql "$local_db" -X -At -c "select p.proname||'('||pg_get_function_arguments(p.oid)||')' from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='private' and (p.proname like 'pf_can%' or p.proname like 'pf_assigned%' or p.proname like 'can_manage%' or p.proname like 'basic_is_coach%' or p.proname like 'my_client_id%' or p.proname like 'pf_org%' or p.proname like 'pf_is_%') order by p.proname"
 
       - name: Apply the shared-client proposal to the real catalog and verify it
         if: github.event.pull_request.head.ref == 'p0/shared-client-collaboration'
