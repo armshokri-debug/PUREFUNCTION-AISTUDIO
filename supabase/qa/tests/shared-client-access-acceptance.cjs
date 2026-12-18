@@ -53,22 +53,23 @@ async function run() {
       CREATE FUNCTION private.my_client_id() RETURNS text
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS
         $$ SELECT client_id FROM public.profiles WHERE id = auth.uid() AND role = 'client' $$;
-      CREATE FUNCTION private.can_manage_client(client text) RETURNS boolean
+      CREATE FUNCTION private.can_manage_client(p_client text) RETURNS boolean
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS
-        $$ SELECT EXISTS (SELECT FROM public.clients WHERE id = client AND coach_id = auth.uid()) $$;
+        $$ SELECT EXISTS (SELECT FROM public.clients WHERE id = p_client AND coach_id = auth.uid()) $$;
       -- The deployed incident shape: delivery-only assignments can read.
-      -- Verbatim deployed predicates (coaching_intelligence_phase1.sql).
-      CREATE FUNCTION private.pf_can_deliver_for_client(client text) RETURNS boolean
+      -- Verbatim deployed predicates (coaching_intelligence_phase1.sql); only the
+      -- PGlite-excecuted parameter name differs (positional calls unaffected).
+      CREATE FUNCTION private.pf_can_deliver_for_client(p_client text) RETURNS boolean
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS
-        $$ SELECT private.can_manage_client(client) OR (private.basic_is_coach() AND EXISTS (
+        $$ SELECT private.can_manage_client(p_client) OR (private.basic_is_coach() AND EXISTS (
              SELECT 1 FROM public.clients c JOIN public.coach_client_assignments a ON a.client_id = c.id
              JOIN public.org_members m ON m.user_id = a.coach_id AND m.organization_id = c.organization_id
-             WHERE c.id = client AND m.user_id = auth.uid() AND m.deactivated_at IS NULL
+             WHERE c.id = p_client AND m.user_id = auth.uid() AND m.deactivated_at IS NULL
                AND a.revoked_at IS NULL AND a.assignment_role = 'delivering')) $$;
-      CREATE FUNCTION private.pf_can_read_client(client text) RETURNS boolean
+      CREATE FUNCTION private.pf_can_read_client(p_client text) RETURNS boolean
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS
-        $$ SELECT coalesce(client = private.my_client_id(), false)
-             OR private.pf_can_deliver_for_client(client) $$;
+        $$ SELECT coalesce(p_client = private.my_client_id(), false)
+             OR private.pf_can_deliver_for_client(p_client) $$;
       CREATE POLICY "clients scoped read" ON public.clients FOR SELECT TO authenticated
         USING ((SELECT private.pf_can_read_client(id)));
       CREATE POLICY "workouts scoped read" ON public.workouts FOR SELECT TO authenticated
