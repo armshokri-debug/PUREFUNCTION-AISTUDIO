@@ -155,6 +155,14 @@ async function main(){
     await db.query('ROLLBACK');
     console.log('PASS exact final release transactions, replay refusal and prior schema preservation');
     console.log('PASS scoped server-derived workout coach names, revoked/foreign/anonymous denial and read-only rollback');
+    const oversightBefore = await snapshot(db);
+    const listBefore = (await db.query("SELECT pg_get_functiondef('public.pf_list_trainer_programs()'::regprocedure) AS definition")).rows[0].definition;
+    await db.query(read('supabase/proposals/head_coach_program_oversight.sql'));
+    await db.query(read('supabase/qa/phase1/head-coach-program-oversight.sql'));
+    await db.query(read('supabase/proposals/head_coach_program_oversight_rollback.sql'));
+    assert.equal((await db.query("SELECT pg_get_functiondef('public.pf_list_trainer_programs()'::regprocedure) AS definition")).rows[0].definition,listBefore);
+    assert.deepEqual(await snapshot(db),oversightBefore,'oversight install, synthetic tests and rollback preserve saved data');
+    console.log('PASS Head Coach saved draft review, owner-only writes, draft assignment denial, inactive and cross-organization denial, exact rollback');
     const after = await snapshot(db);
     const assignments = (await db.query('SELECT * FROM public.coach_client_assignments ORDER BY client_id,coach_id')).rows;
     await db.query(read('supabase/proposals/coach_collaboration_rollback.sql'));
