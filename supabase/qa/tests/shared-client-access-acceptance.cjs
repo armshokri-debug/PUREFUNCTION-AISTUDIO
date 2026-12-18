@@ -113,6 +113,10 @@ async function run() {
       CREATE TABLE public.profiles(id uuid PRIMARY KEY, client_id text, role text, display_name text);
       CREATE TABLE public.org_members(organization_id uuid, user_id uuid, deactivated_at timestamptz);
       CREATE TABLE public.coach_client_assignments(coach_id uuid, client_id text, assignment_role text, revoked_at timestamptz);
+      CREATE TABLE public.coach_notes_secure(
+        id text PRIMARY KEY, client_id text NOT NULL, date date NOT NULL,
+        author_id uuid, text text NOT NULL, shared boolean NOT NULL DEFAULT false,
+        pinned boolean NOT NULL DEFAULT false);
       ALTER TABLE public.clients ENABLE ROW LEVEL SECURITY;
       ALTER TABLE public.workouts ENABLE ROW LEVEL SECURITY;
       ALTER TABLE public.coach_notes_secure ENABLE ROW LEVEL SECURITY;
