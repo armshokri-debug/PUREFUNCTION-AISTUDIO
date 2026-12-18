@@ -1,12 +1,13 @@
 #!/bin/bash
 # PF-Contabo-Schema-Diagnostic.command
 #
-# Self-contained macOS command: verifies the active Contabo release and exports
-# a sanitized, read-only authorization metadata report (RLS policies, private
-# function definitions, table/column names, triggers and public RPC signatures)
-# from the production database container. No user rows, no credentials, no
-# connection strings, and no full unfiltered DDL dump — only the metadata
-# needed to write SQL proposals against the real deployed contract.
+# Self-contained macOS command: verifies the active Contabo release via the
+# signed release operator, locates the database through the existing trusted
+# docker-compose backend, and exports a sanitized read-only authorization
+# metadata report (RLS policies, private function definitions, public RPC
+# signatures, table/column names and triggers) from the production database
+# container. No user rows, no credentials, no connection strings and no full
+# unfiltered DDL dump.
 #
 # Usage:
 #   bash PF-Contabo-Schema-Diagnostic.command [output-dir]
@@ -47,27 +48,37 @@ SSH="/usr/bin/ssh -F /dev/null -4 -i $IDENTITY -o BatchMode=yes -o IdentitiesOnl
   -o UseKeychain=yes -o ClearAllForwardings=yes -o ConnectTimeout=10
   -o ServerAliveInterval=10 -o ServerAliveCountMax=3"
 
-# ---- step 1: verify the active release (non-interactive, no sudo) -------------
-echo "Step 1: verifying active release..."
-LIVE=$($SSH -T "$HOST" "readlink $STORE/live 2>/dev/null || echo unknown" 2>/dev/null) \
-  || { echo "HOLD: cannot reach Contabo host"; exit 1; }
-echo "Release pointer: $LIVE"
-# The live symlink names a release digest directory; the manifest inside carries
-# the commit. Read it directly — no sudo needed for a world-readable release.
-COMMIT=$($SSH -T "$HOST" \
-  "python3 -c \"import json,os; d='$STORE/'+os.readlink('$STORE/live').strip().split('/')[-1]; m=json.load(open(os.path.join(d,'manifest.json'))); print(m.get('commit',''))\"" 2>/dev/null) \
-  || COMMIT=""
+# ---- step 1: verify the active release via the signed operator inventory ------
+echo "Step 1: verifying active release via the installed operator..."
+RAW_INVENTORY=$($SSH -T "$HOST" "sudo -n /usr/bin/python3 -I -u $OPERATOR inventory" 2>/dev/null) \
+  || { echo "HOLD: operator inventory failed (may need passwordless sudo for the operator; falling back to release pointer)"; 
+       RAW_INVENTORY=""; }
+COMMIT=""
+if [[ -n "$RAW_INVENTORY" ]]; then
+  B64="$(printf '%s\n' "$RAW_INVENTORY" | sed -n 's/^PF_INVENTORY \([A-Za-z0-9+/=]*\)$/\1/p' | head -1)"
+  if [[ -n "$B64" ]]; then
+    COMMIT="$(printf '%s' "$B64" | base64 -d 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("commit",""))' 2>/dev/null || true)"
+  fi
+fi
+if [[ -z "$COMMIT" ]]; then
+  echo "Operator inventory unavailable; reading the manifest directly..."
+  # The live symlink points to releases/<digest>/web; manifest.json is in the
+  # parent release directory (STORE/releases/<digest>/manifest.json).
+  MANIFEST_JSON=$($SSH -T "$HOST" \
+    "cat $STORE/\$(dirname \$(readlink $STORE/live))/manifest.json" 2>/dev/null) \
+    || { echo "HOLD: cannot read the release manifest"; exit 1; }
+  COMMIT="$(printf '%s' "$MANIFEST_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("commit",""))' 2>/dev/null || true)"
+fi
 if [[ "$COMMIT" == "$PIN" ]]; then
-  echo "PASS: active release matches the verified pin"
+  echo "PASS: active release matches the verified pin ($PIN)"
 else
   echo "HOLD: active release ($COMMIT) does not match the expected pin ($PIN)"
-  echo "       (the release pointer may reference a different digest; verify manually)"
   exit 1
 fi
 
-# ---- step 2: read-only database metadata export (interactive for sudo) -------
-# SQL is base64-encoded locally and decoded on the remote to eliminate all
-# nested quoting issues. NULL policy predicates are coalesced to empty strings.
+# ---- step 2: write the SQL to a remote temp file (non-interactive, no -tt) ----
+# The SQL is never sent through the -tt channel, so it cannot appear as echoed
+# commands in the interactive step's output, preventing false success markers.
 SQL=$(cat <<'PFSQL'
 BEGIN READ ONLY; SET LOCAL statement_timeout = '30s';
 
@@ -104,32 +115,30 @@ SELECT event_object_table || E'\t' || trigger_name || E'\t' || action_timing || 
   WHERE trigger_schema = 'public'
   ORDER BY event_object_table, trigger_name;
 
+\echo DIAGNOSTIC_COMPLETE
 ROLLBACK;
 PFSQL
 )
-SQL_B64="$(printf '%s' "$SQL" | base64)"
+$SSH -T "$HOST" "cat > /tmp/pf-schema-diag.sql" <<< "$SQL" \
+  || { echo "HOLD: could not upload the SQL file"; exit 1; }
 
-REMOTE_SCRIPT=$(cat <<PFREMOTE
-set -eu
-[[ "\$(hostname -s)" == "$HOSTNAME_EXPECTED" ]] || { echo "HOLD: unexpected host"; exit 1; }
-[[ -f "$OPERATOR" ]] || echo "WARN: operator script not found, using release pointer directly"
-sudo -v
-cd "$BACKEND"
-container="\$(docker compose ps -q db)"
-[[ "\$(printf '%s\n' "\$container" | wc -l | tr -d ' ')' == "1" ]] || { echo "HOLD: database container not uniquely identified"; exit 1; }
-[[ "\$container" =~ ^[0-9a-f]{12,64}\$ ]] || { echo "HOLD: invalid container identity"; exit 1; }
-echo "DB_CONTAINER=\$container"
-printf '%s' "$SQL_B64" | base64 -d | sudo -n docker exec -i "\$container" \
-  psql -XqAt -U supabase_admin -d postgres -v ON_ERROR_STOP=1
-echo "DIAGNOSTIC_COMPLETE"
-PFREMOTE
-)
-
-echo "Step 2: exporting sanitized authorization metadata (enter sudo password if prompted)..."
-if $SSH -tt "$HOST" bash -s <<< "$REMOTE_SCRIPT" 2>&1 | tee "$OUT/diagnostic-output.txt"; then
+# ---- step 3: execute via the proven docker exec + psql transport (sudo, -tt) ---
+# The completion marker DIAGNOSTIC_COMPLETE lives inside the SQL file as a
+# \echo directive: it only appears in the output when psql has executed the
+# entire file successfully. The echoed shell command line does not contain it.
+echo "Step 3: executing read-only diagnostic (enter sudo password if prompted)..."
+if $SSH -tt "$HOST" \
+  "sudo -v && cd $BACKEND && \
+   c=\$(docker compose ps -q db) && \
+   [[ \$(printf '%s\n' \"\$c\" | wc -l | tr -d ' ') == '1' ]] && \
+   [[ \"\$c\" =~ ^[0-9a-f]{12,64}$ ]] && \
+   sudo -n docker exec -i \"\$c\" psql -XqAt -U supabase_admin -d postgres \
+     -v ON_ERROR_STOP=1 -f /tmp/pf-schema-diag.sql && \
+   rm -f /tmp/pf-schema-diag.sql" \
+  2>&1 | tee "$OUT/diagnostic-output.txt"; then
   grep -q "DIAGNOSTIC_COMPLETE" "$OUT/diagnostic-output.txt" \
     && echo "DONE: sanitized authorization metadata in $OUT/diagnostic-output.txt" \
-    || { echo "HOLD: diagnostic incomplete"; exit 1; }
+    || { echo "HOLD: diagnostic incomplete (no DIAGNOSTIC_COMPLETE marker in psql output)"; exit 1; }
 else
   echo "HOLD: SSH connection or remote execution failed"
   exit 1
