@@ -89,6 +89,7 @@ async function measureOverflow(page) {
   let templateDirectPatchCount = 0;
   let rejectWorkoutWrites = false;
   let trainerLibrary = false;
+  let oversightFixture = false;
   let assistantFixture = false;
   let assignedRequest;
   const handleMockRequest = async (route) => {
@@ -108,6 +109,9 @@ async function measureOverflow(page) {
             } })),
           },
         };
+        if (oversightFixture) return fixture([ready, { ...ready, number: 26, revision: 1,
+          data: { ...ready.data, id: 'review-draft', name: 'Saved trainer design',
+            library: { ...ready.data.library, status: 'draft' } } }]);
         return fixture(assistantFixture ? [ready, {
           ...ready, number: 25, data: { ...ready.data, id: 'another-jump' },
         }] : [ready]);
@@ -1650,6 +1654,17 @@ async function measureOverflow(page) {
   ok(await mountedRows.first().evaluate(el => el === window.firstCalendarColumn),
     'closing and reopening the calendar keeps the mounted workout editor');
   await calendarSummary.click();
+  await page.getByLabel('Review client program', {exact:true}).waitFor();
+  oversightFixture = true;
+  await library.getByRole('button', {name:'Refresh programs'}).click();
+  await library.getByRole('button', {name:/PF-026/}).click();
+  const review = page.getByRole('region', {name:'Program details'});
+  await review.getByText('Read-only program review · Saved draft').waitFor();
+  ok((await review.innerText()).includes('Squat') && (await review.innerText()).includes('3 × 8'), 'saved trainer draft displays the full exercise prescription');
+  ok(await review.getByRole('button', {name:'Edit program'}).count() === 0 && await review.getByRole('button', {name:'Assign to Client'}).count() === 0, 'read-only draft cannot be edited or assigned');
+  oversightFixture = false;
+  await library.getByRole('button', {name:'Refresh programs'}).click();
+  await library.getByRole('button', {name:/PF-026/}).waitFor({state:'detached'});
   await library.getByLabel('Find by name or number').fill('PF-024');
   await library.getByRole('button', {name:/PF-024/}).click();
   await page.getByRole('region', {name:'Program details'}).getByRole('button', {name:'Assign to Client'}).click();

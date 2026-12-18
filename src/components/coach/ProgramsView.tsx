@@ -57,11 +57,18 @@ export function ProgramsView(props: ProgramsViewProps) {
   const [calendarVisited, setCalendarVisited] = useState(false);
   return <div className="max-w-[1500px] mx-auto space-y-3">
     <TrainerProgramLibrary clients={props.clients} client={props.client} onFlush={props.onFlush}
-      onAssigned={props.onAssigned} fallback={<LegacyProgramsView {...props} />} footer={<details className="pf-embed rounded-2xl bg-white border border-gray-100 p-4"
+      onAssigned={props.onAssigned} fallback={<LegacyProgramsView {...props} />} footer={<section className="space-y-2" aria-label="Client program review">
+      <label className="block text-sm font-semibold">Review client program
+        <select aria-label="Review client program" className="block w-full min-h-[44px] rounded-xl border border-gray-200 bg-white px-3" value={props.client.id}
+          onChange={event => props.onSelectClientId(event.target.value)}>
+          {props.clients.map(client => <option key={client.id} value={client.id}>{client.name}</option>)}
+        </select>
+      </label>
+      <details className="pf-embed rounded-2xl bg-white border border-gray-100 p-4"
         onToggle={(event) => { if (event.currentTarget.open) setCalendarVisited(true); }}>
       <summary className="min-h-[44px] cursor-pointer font-semibold">Client calendar · {props.client.name}</summary>
       {calendarVisited && <WorkoutBuilderView clients={props.clients} client={props.client} onSelectClientId={props.onSelectClientId}
         onUpdateClient={props.onUpdateClient} onFlush={props.onFlush} syncState={props.syncState} />}
-    </details>} />
+    </details></section>} />
   </div>;
 }

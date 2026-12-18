@@ -9,6 +9,7 @@ import { createProgramTemplate } from '../../lib/programTemplates';
 import { emptyTrainingContext, previewProgramAssignment, programNumber, validateTrainingPlan,
   type AssignmentIntent, type AssignmentPreview, type AssignmentSelection, type ProgramDetails, type ProgramLibraryRow, type TrainerProgram } from '../../lib/trainerPrograms';
 import { newId, todayISO } from '../../lib/workouts';
+import { formatWeight } from '../../lib/units';
 import type { ClientProfile } from '../../types';
 import { ProgramTemplateEditor } from './ProgramTemplateEditor';
 import { AssignmentAssistantPanel } from './AssignmentAssistantPanel';
@@ -288,7 +289,10 @@ function ScopedProgramLibrary({ clients, client, onFlush, onAssigned, fallback, 
     <section className={card} aria-label="Trainer Program Library">
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-bold">{assignmentOnly ? 'Assign to Client' : 'Trainer Program Library'}</h2>
-        {!assignmentOnly && <button type="button" className={primary} disabled={assignmentBusy} onClick={startNew}><Plus size={16}/> New Program</button>}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={action} disabled={assignmentBusy} onClick={refresh}>Refresh programs</button>
+          {!assignmentOnly && <button type="button" className={primary} disabled={assignmentBusy} onClick={startNew}><Plus size={16}/> New Program</button>}
+        </div>
       </header>
       {!assignmentOnly && profile?.id && pendingPrograms(scope).map(({ key, raw, template, revision: base }) => {
         const row = rows.find(r => r.data.id === template.id && r.editable && r.revision === base);
@@ -324,8 +328,18 @@ function ScopedProgramLibrary({ clients, client, onFlush, onAssigned, fallback, 
       <p>{designer(current)} · Revision {current.revision}</p>
       <p>{current.data.library?.goal || 'Goal not recorded'}</p>
       <p>{(current.data.library ?? defaultDetails(current.data)).duration.value} {(current.data.library ?? defaultDetails(current.data)).duration.unit} · {(current.data.library ?? defaultDetails(current.data)).sessionsPerWeek} sessions per week</p>
-      <ol className="text-sm">{[...current.data.days].sort((a,b) => a.offset-b.offset).map(day => <li key={day.offset}>
-        Week {1+Math.floor(day.offset/7)} · Day {1+day.offset%7} · {day.workout.title || 'Workout'}{day.workout.blocks.length ? ` · ${day.workout.blocks.length} exercises` : ''}
+      {!current.editable && <p className="text-sm text-gray-600">Read-only program review{isReady(current) ? '' : ' · Saved draft'}</p>}
+      <ol className="space-y-2 text-sm">{[...current.data.days].sort((a,b) => a.offset-b.offset).map(day => <li key={day.offset} className="rounded-xl border border-gray-100 p-3 break-words">
+        <p className="font-semibold">Week {1+Math.floor(day.offset/7)} · Day {1+day.offset%7} · {day.workout.title || 'Workout'}</p>
+        {day.workout.focus && <p>{day.workout.focus}</p>}
+        {day.workout.coachNotes && <p className="whitespace-pre-wrap">{day.workout.coachNotes}</p>}
+        <ul className="space-y-1 mt-2">{(Array.isArray(day.workout.blocks) ? day.workout.blocks : []).map((block, index) => <li key={block.id || index}>
+          <span className="font-medium">{block.name || 'Unnamed exercise'}</span>
+          {Number.isFinite(block.sets) && <span> · {block.sets} × {block.reps}</span>}
+          {Number.isFinite(block.loadKg) && <span> · {formatWeight(block.loadKg)}</span>}
+          {Number.isFinite(block.restSec) && <span> · Rest {block.restSec}s</span>}
+          {block.notes && <p className="whitespace-pre-wrap text-gray-600">{block.notes}</p>}
+        </li>)}</ul>
       </li>)}</ol>
       <div className="flex flex-wrap gap-2">
         {current.editable && <button type="button" className={action} disabled={assignmentBusy} onClick={() => { setEditing({ row: current, template: { ...current.data, library: current.data.library ?? defaultDetails(current.data) } }); setError(null); }}>Edit program</button>}
@@ -341,7 +355,7 @@ function ScopedProgramLibrary({ clients, client, onFlush, onAssigned, fallback, 
     {assistedProgram && assisted && <ClientAssignment key={assisted.key}
       row={assistedProgram} clients={activeClients} initialClient={assisted.clientId} intent={assisted.intent}
       onClose={clearAssisted} onBusyChange={updateAssignmentLock} onAssigned={onAssigned} onFlush={onFlush} />}
-    {current && assigning && !assisted && <ClientAssignment key={current.data.id} row={current} clients={clients} initialClient={client?.id}
+    {current && isReady(current) && assigning && !assisted && <ClientAssignment key={current.data.id} row={current} clients={clients} initialClient={client?.id}
       onClose={() => setAssigning(false)} onBusyChange={updateAssignmentLock} onAssigned={onAssigned} onFlush={onFlush} />}
     {footer}
   </div>;
