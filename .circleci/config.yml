@@ -51,6 +51,9 @@ jobs:
           with:
             node-version: "22.14.0"
       - run:
+          name: Install locked dependencies for TypeScript acceptance
+          command: npm ci --legacy-peer-deps --include=optional --no-audit --no-fund
+      - run:
           name: Existing portable PostgreSQL acceptance (no credentials)
           command: bash scripts/qa/portable-pg-acceptance.sh
 

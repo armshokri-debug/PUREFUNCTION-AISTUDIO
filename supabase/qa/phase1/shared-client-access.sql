@@ -81,4 +81,39 @@ BEGIN
     OR EXISTS (SELECT FROM jsonb_array_elements(public.pf_roster_summaries()) r WHERE r->>'id'='client-b')
     OR public.pf_client_workouts('client-b')<>'[]'::jsonb THEN RAISE EXCEPTION 'Revocation did not take effect'; END IF;
 END $checks$;
+-- Check that private-only invalidations are not sent to contributors while
+-- shared->private transitions still invalidate a formerly visible note.
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+SELECT public.pf_set_client_coach_access('client-b','00000000-0000-4000-8000-000000000002','contributing',NULL);
+RESET ROLE;
+SELECT set_config('pf.test.note_signals_before',(SELECT count(*)::text FROM realtime.messages
+  WHERE topic='user:00000000-0000-4000-8000-000000000002' AND payload->>'table'='coach_notes_secure'
+    AND payload->>'client_id'='client-b'),true);
+SET LOCAL ROLE authenticated;
+SELECT public.pf_write_coach_note('client-b','p0-private-signal',0,'Private synthetic signal',false,false);
+RESET ROLE;
+DO $signal$
+DECLARE patched boolean := to_regprocedure('private.pf_can_read_private_coach_note(text)') IS NOT NULL;
+BEGIN
+  IF (SELECT count(*) FROM realtime.messages
+      WHERE topic='user:00000000-0000-4000-8000-000000000002' AND payload->>'table'='coach_notes_secure'
+        AND payload->>'client_id'='client-b') <> current_setting('pf.test.note_signals_before')::bigint + (CASE WHEN patched THEN 0 ELSE 1 END)
+  THEN RAISE EXCEPTION 'Private note signal reached contributing trainer'; END IF;
+END $signal$;
+SELECT set_config('pf.test.note_signals_before',(SELECT count(*)::text FROM realtime.messages
+  WHERE topic='user:00000000-0000-4000-8000-000000000002' AND payload->>'table'='coach_notes_secure'
+    AND payload->>'client_id'='client-b'),true);
+SET LOCAL ROLE authenticated;
+SELECT public.pf_write_coach_note('client-b','p0-transition',0,'Shared synthetic signal',true,false);
+SELECT public.pf_write_coach_note('client-b','p0-transition',1,'Private synthetic transition',false,false);
+RESET ROLE;
+DO $signal$
+BEGIN
+  IF (SELECT count(*) FROM realtime.messages
+      WHERE topic='user:00000000-0000-4000-8000-000000000002' AND payload->>'table'='coach_notes_secure'
+        AND payload->>'client_id'='client-b') <> current_setting('pf.test.note_signals_before')::bigint + 2
+  THEN RAISE EXCEPTION 'Shared-note invalidation lost on privacy transition'; END IF;
+END $signal$;
 ROLLBACK;
