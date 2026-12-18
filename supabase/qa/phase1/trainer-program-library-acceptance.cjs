@@ -117,6 +117,29 @@ async function main(){
     await assert.rejects(db.query(final.sql),e=>e.code==='55000');
     await db.query('ROLLBACK');
     await db.query(final.activate);
+    // Reproduce the actual deployed authorization behavior, including the
+    // contributor's private-note leak, then verify the minimal hardening.
+    const privacyCatalog = async () => (await db.query(`SELECT jsonb_build_array(
+      (SELECT jsonb_agg(jsonb_build_array(oid::regprocedure::text,pg_get_functiondef(oid),proacl,proowner) ORDER BY oid::regprocedure::text)
+       FROM pg_proc WHERE oid IN ('public.pf_write_coach_note(text,text,bigint,text,boolean,boolean)'::regprocedure,
+        'private.pf_broadcast_client_change()'::regprocedure)),
+      (SELECT jsonb_agg(to_jsonb(p) ORDER BY policyname) FROM pg_policies p
+       WHERE schemaname='public' AND tablename='coach_notes_secure')) AS state`)).rows[0].state;
+    const privacyBefore = await privacyCatalog();
+    const privacyRows = await snapshot(db);
+    const privacySql = read('supabase/proposals/shared_client_access.sql');
+    const privacyUndo = read('supabase/proposals/shared_client_access_rollback.sql');
+    await db.query(read('supabase/qa/phase1/shared-client-access.sql'));
+    await db.query(privacySql);
+    await assert.rejects(db.query(privacySql),e=>e.code==='55000');
+    await db.query('ROLLBACK');
+    await db.query(read('supabase/qa/phase1/shared-client-access.sql'));
+    await db.query(privacyUndo);
+    assert.deepEqual(await privacyCatalog(),privacyBefore,'byte-exact functions, ACL and RLS rollback');
+    assert.deepEqual(await snapshot(db),privacyRows,'privacy release and rollback preserve stored rows');
+    await assert.rejects(db.query(privacyUndo),e=>e.code==='55000');
+    await db.query('ROLLBACK');
+    console.log('PASS deployed shared-client grant, roster, history, private-note isolation, workout writes/attribution, revocation and exact rollback');
     const labelQuery = "SELECT public.pf_workout_coach_labels('client-b',ARRAY['collab-delivery-workout']) AS labels";
     const expectedLabels = name => [{ id:'collab-delivery-workout',createdBy:name,updatedBy:name,completedBy:name }];
     for (const [actor,allowed] of [

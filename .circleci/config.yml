@@ -1,6 +1,6 @@
 version: 2.1
 
-# Independent starter gate. No deployment, database jobs, contexts or secrets.
+# Independent starter gate. No deployment, live database access, contexts or secrets.
 # GitHub Actions remains the authoritative full release and browser gate.
 functions:
   setup-node: github.com/circleci-functions/setup-node@v0.7.0
@@ -41,7 +41,24 @@ jobs:
           name: Verify package manifests unchanged
           command: git diff --exit-code -- package.json package-lock.json
 
+  integration:
+    docker:
+      - image: cimg/base:stable
+    resource_class: medium
+    steps:
+      - checkout
+      - setup-node:
+          with:
+            node-version: "22.14.0"
+      - run:
+          name: Install locked dependencies for TypeScript acceptance
+          command: npm ci --legacy-peer-deps --include=optional --no-audit --no-fund
+      - run:
+          name: Existing portable PostgreSQL acceptance (no credentials)
+          command: bash scripts/qa/portable-pg-acceptance.sh
+
 workflows:
   pure-function-starter:
     jobs:
       - validate
+      - integration
