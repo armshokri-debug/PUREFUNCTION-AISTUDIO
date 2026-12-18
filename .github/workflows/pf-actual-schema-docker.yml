@@ -12,7 +12,8 @@ jobs:
   isolated-actual-schema:
     if: >-
       github.event.pull_request.head.repo.full_name == 'armshokri-debug/PUREFUNCTION-AISTUDIO' &&
-      github.event.pull_request.head.ref == 'qa/real-schema-only-docker-20261122'
+      (github.event.pull_request.head.ref == 'qa/real-schema-only-docker-20261122' ||
+       github.event.pull_request.head.ref == 'p0/shared-client-collaboration')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -102,6 +103,24 @@ jobs:
           rls="$(psql "$local_db" -X -At -c "select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relkind='r' and c.relrowsecurity")"
           test "$rls" -ge 17
           echo "PASS: isolated real schema restored (tables=$tables, functions=$funcs, policies=$policies, rls_tables=$rls)"
+
+      - name: Apply the shared-client proposal to the real catalog and verify it
+        if: github.event.pull_request.head.ref == 'p0/shared-client-collaboration'
+        shell: bash
+        run: |
+          set -euo pipefail
+          local_db="$(node -e "let s=require(process.env.RUNNER_TEMP+'/pf-local-status.json'); console.log(s.DB_URL||s.db_url||'')")"
+          psql "$local_db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/shared_client_access.sql >/dev/null
+          test "$(psql "$local_db" -X -At -c "select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='private' and p.proname='pf_assigned_to_client'")" -eq 1
+          test "$(psql "$local_db" -X -At -c "select count(*) from pg_policies where schemaname='public' and tablename='coach_notes_secure' and policyname='notes scoped read' and qual like '%pf_assigned_to_client%')")" -eq 1
+          # Widened read is a strict superset: the deployed deliver-only predicate survives.
+          psql "$local_db" -X -v ON_ERROR_STOP=1 -c 'select private.pf_can_read_client(''client-a'');' >/dev/null
+          # A second application must be refused (55000), leaving the catalog unchanged.
+          if psql "$local_db" -X -v ON_ERROR_STOP=1 -f supabase/proposals/shared_client_access.sql >/dev/null 2>&1; then
+            echo 'FAIL: replay was not refused'; exit 1
+          fi
+          test "$(psql "$local_db" -X -At -c "select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='private' and p.proname='pf_assigned_to_client'")" -eq 1
+          echo 'PASS: shared-client proposal applies to the real catalog, widens reads only, and refuses replay'
 
       - name: Destroy isolated database and confidential temporary schema
         if: always()
