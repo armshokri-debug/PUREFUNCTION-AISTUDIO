@@ -37,12 +37,17 @@ export function useSecureNotes(client: ClientProfile, update?: (c: ClientProfile
       if (result.error?.code === '42703') result = await query(baseColumns);
       if (result.error) throw result.error;
       if (active) setSnapshot({ scope, notes: result.data as unknown as CoachNote[], versioned });
-    })().catch(() => { if (active) setError('Could not reload notes. Try refreshing.'); });
+    })().catch(() => { if (active) { setSnapshot(undefined); setError('Could not reload notes. Try refreshing.'); } });
     return () => { active = false; };
   }, [actor, client.id, scope, reload]);
   useEffect(() => {
     if (actor) return subscribeWorkspaceChanges(actor, change => {
-      if ((change.table === 'coach_notes_secure' || change.table === 'coach_client_assignments') && change.clientId === client.id) refresh();
+      if (change.clientId !== client.id) return;
+      if (change.table === 'coach_client_assignments') {
+        // A grant, downgrade or revocation invalidates the previous visibility.
+        setSnapshot(undefined);
+        refresh();
+      } else if (change.table === 'coach_notes_secure') refresh();
     });
   }, [actor, client.id, refresh]);
 
@@ -60,7 +65,7 @@ export function useSecureNotes(client: ClientProfile, update?: (c: ClientProfile
           setError('Another coach changed this note. The latest copy is loading. Review it before trying again.');
           refresh();
         } else if (problem.code === '42501') {
-          setError('Your account cannot edit notes for this client.');
+          setError('Your account cannot make this note change. Check whether you have permission for private notes.');
         } else {
           setError('Could not confirm the note change. Try again.');
         }
