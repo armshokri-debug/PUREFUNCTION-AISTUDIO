@@ -3,6 +3,7 @@ FROM node:22-alpine
 
 WORKDIR /app
 COPY receiver.mjs ./receiver.mjs
+COPY report.mjs ./report.mjs
 COPY serve.mjs ./serve.mjs
 
 ENV MONITOR_PORT=8099 \
