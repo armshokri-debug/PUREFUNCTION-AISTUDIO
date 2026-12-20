@@ -4,7 +4,7 @@ import { Link2, Play, X } from 'lucide-react';
 import { ProgramTemplate } from '../../lib/programTemplates';
 import { durationEnd, emptyTrainingContext, validateTrainingPlan, type TrainerProgram, type TrainingContext } from '../../lib/trainerPrograms';
 import { WEIGHT_UNIT } from '../../lib/units';
-import { addDays, blankWorkout, cloneWorkout, emptySets, newId, orderLabels, todayISO } from '../../lib/workouts';
+import { addDays, blankWorkout, cloneWorkout, customWorkoutBlock, emptySets, newId, orderLabels, todayISO } from '../../lib/workouts';
 import type { Workout, WorkoutBlock } from '../../types';
 import { WeightInput } from '../WeightInput';
 import { ExerciseVideoPlayer } from '../ExerciseMedia';
@@ -123,6 +123,8 @@ export const ProgramTemplateEditor: React.FC<{
   const { getExercise, exercises } = useExerciseLibrary();
   const [week, setWeek] = useState(1);
   const [exerciseQuery, setExerciseQuery] = useState('');
+  const [customNames, setCustomNames] = useState<Record<string, string>>({});
+  const [customErrors, setCustomErrors] = useState<Record<string, string>>({});
   const [reviewed, setReviewed] = useState('');
   const initialDraft = React.useRef(draft);
   const modified = !!onDraft && JSON.stringify(snapshot) !== JSON.stringify(draft);
@@ -363,6 +365,22 @@ export const ProgramTemplateEditor: React.FC<{
                   }}>Remove workout</button>
                 </div>}
 
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="flex-1 min-w-0 text-xs font-medium text-gray-600">Custom exercise
+                    <input className={fieldCls} aria-label={`Custom exercise for ${workoutTitle}`} disabled={saving}
+                      value={customNames[workout.id] ?? ''} maxLength={120}
+                      onChange={e => { const name = e.target.value; setCustomNames(prev => ({ ...prev, [workout.id]: name })); setCustomErrors(prev => ({ ...prev, [workout.id]: '' })); }} />
+                  </label>
+                  <button type="button" className="pf-program-secondary min-h-[44px]" disabled={saving || !(customNames[workout.id] ?? '').trim()} onClick={() => {
+                    try {
+                      const block = customWorkoutBlock(customNames[workout.id] ?? '');
+                      replaceDay(dayIdx, d => ({ ...d, workout: { ...d.workout, blocks: [...d.workout.blocks, block] } }));
+                      setCustomNames(prev => ({ ...prev, [workout.id]: '' }));
+                      setCustomErrors(prev => ({ ...prev, [workout.id]: '' }));
+                    } catch (issue) { setCustomErrors(prev => ({ ...prev, [workout.id]: issue instanceof Error ? issue.message : 'Invalid exercise name' })); }
+                  }}>Add custom exercise</button>
+                </div>
+                {customErrors[workout.id] && <p role="alert" className="text-xs text-red-700">{customErrors[workout.id]}</p>}
                 {blocks.length === 0 ? (
                   <p className="text-xs text-gray-500">No exercises in this workout.</p>
                 ) : (
