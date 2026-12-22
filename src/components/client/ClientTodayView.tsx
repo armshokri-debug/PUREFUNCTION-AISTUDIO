@@ -428,7 +428,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
                           inputMode="numeric"
                           min={0}
                           value={target.kind === 'time' && s.durationSec === undefined ? '' : s.reps ?? ''}
-                          placeholder={target.kind === 'reps' && target.max ? String(target.max) : '–'}
+                          placeholder={target.kind === 'time' ? 'Use the time field' : target.kind === 'reps' && target.max ? String(target.max) : '–'}
                           onChange={(e) =>
                             patchSet(block, s.setNumber, {
                               reps: e.target.value === '' ? null : Math.max(0, Math.round(Number(e.target.value))),
