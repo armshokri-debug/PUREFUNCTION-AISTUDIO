@@ -604,7 +604,9 @@ describe('progress report', () => {
       expect(block.exerciseId).toBe('manual:pallof press');
       expect(block.name).toBe('Pallof Press');
       expect(block.sets).toBe(3);
-      expect(block.reps).toBe('10');
+      // defaultBlockFor gives a general default rep range, matching every
+      // other coach-added block.
+      expect(block.reps).toBe('8-10');
       expect(block.loggedSets.every(s => !s.completed)).toBe(true);
     });
   });

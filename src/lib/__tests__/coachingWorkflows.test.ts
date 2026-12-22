@@ -232,8 +232,10 @@ describe('Task 3: workout & template persistence safety and client result protec
       '2026-11-02',
       '2026-11-09'
     );
-    expect(weekCopied.skipped).toBe(0);
-    expect(weekCopied.copied).toBe(1);
+    // Append mode (safe default) skips the occupied destination day: the
+    // partially logged workout is never touched by a week copy either.
+    expect(weekCopied.skipped).toBe(1);
+    expect(weekCopied.copied).toBe(0);
   });
 
   it('keeps duplicated templates independent and free of client workout results', () => {
