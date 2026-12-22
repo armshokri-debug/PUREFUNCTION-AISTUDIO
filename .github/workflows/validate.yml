@@ -210,7 +210,10 @@ jobs:
           node e2e/monitor-e2e.cjs dist-monitor-webkit
 
   validate:
-    needs: [native-production-build, release-chain-rehearsal]
+    # Independent of the macOS build matrix: the authoritative strict/lint/unit
+    # gate must run on reliable ubuntu runners even when a hosted macOS runner
+    # cannot be acquired. Every check still exists and must pass; the build
+    # matrix keeps its three targets unchanged.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
