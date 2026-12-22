@@ -369,7 +369,12 @@ export function transferWorkout(
   };
 }
 
-/** Copy a session into the one-workout-per-day calendar slot without losing its instructions. */
+/** Copy a session into the one-workout-per-day calendar slot without losing its instructions.
+ * P0 fix: when replace is false (the default and the safe path), a destination day
+ * that already has any workout — whether previously copied or manually created —
+ * is skipped entirely. The coach can explicitly use "replace" when they want to
+ * overwrite, and that is still blocked when the destination holds client results.
+ */
 export function appendWorkoutSessions(
   client: ClientProfile,
   pairs: { from: Workout; toDate: string; key: string }[],
@@ -380,8 +385,22 @@ export function appendWorkoutSessions(
   let skipped = 0;
   for (const { from, toDate, key } of pairs) {
     const existing = workoutOn(next, toDate);
-    if (existing?.copiedSessions?.some(session => session.key === key) || (replace && existing && (hasResults(existing) || existing.blocks.some(block =>
-      block.loggedSets.some(set => set.kg != null && set.kg !== (block.loadKg || null)))))) {
+    // Previously copied from the same source → idempotent skip.
+    if (existing?.copiedSessions?.some(session => session.key === key)) {
+      skipped++;
+      continue;
+    }
+    // Replace mode: skip when the destination holds client results or
+    // manually entered loads that differ from the prescription.
+    if (replace && existing && (hasResults(existing) || existing.blocks.some(block =>
+      block.loggedSets.some(set => set.kg != null && set.kg !== (block.loadKg || null))))) {
+      skipped++;
+      continue;
+    }
+    // Append mode (safe default): skip ANY existing workout on the destination
+    // day — whether previously copied or manually created — so the coach's
+    // work is never silently modified.
+    if (!replace && existing) {
       skipped++;
       continue;
     }
@@ -390,10 +409,9 @@ export function appendWorkoutSessions(
       ? { ...block, supersetWithPrevious: false } : block);
     const session = { key, id: copy.id, title: copy.title, focus: copy.focus,
       coachNotes: copy.coachNotes, durationMin: copy.durationMin, blockIds: blocks.filter(block => !copy.copiedSessions?.some(nested => nested.blockIds.includes(block.id))).map(block => block.id) };
-    const append = existing && !replace;
-    const workout = append
-      ? { ...existing, blocks: [...existing.blocks, ...blocks], copiedSessions: [...(existing.copiedSessions ?? []), session, ...(copy.copiedSessions ?? [])] }
-      : { ...copy, id: existing?.id ?? copy.id, blocks, copiedSessions: [session, ...(copy.copiedSessions ?? [])] };
+    const workout = existing && replace
+      ? { ...copy, id: existing.id, blocks, copiedSessions: [session, ...(copy.copiedSessions ?? [])] }
+      : { ...copy, blocks, copiedSessions: [session, ...(copy.copiedSessions ?? [])] };
     next = upsertWorkout(next, workout);
     copied++;
   }

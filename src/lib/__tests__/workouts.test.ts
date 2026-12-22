@@ -227,25 +227,39 @@ describe('history & copying', () => {
     expect(lastPerformance(c, 'ex-goblet-squat', '2026-10-12')).toBeNull();
   });
 
-  it('copies a week without overwriting logged days', () => {
+  it('copies a week without overwriting existing workouts — logged or planned', () => {
     let c = upsertWorkout(baseClient, wo('2026-10-19'));
     c = upsertWorkout(c, wo('2026-10-21'));
     c = upsertWorkout(c, wo('2026-10-28', { status: 'completed' })); // already done next Wed
     const r = copyWeek(c, '2026-10-19', '2026-10-26');
-    expect(r.copied).toBe(2);
-    expect(r.skipped).toBe(0);
+    // Only the empty Monday is copied; the occupied Wednesday is skipped.
+    expect(r.copied).toBe(1);
+    expect(r.skipped).toBe(1);
     const mon = r.client.workouts!.find((w) => w.date === '2026-10-26')!;
     expect(mon.status).toBe('planned');
     expect(mon.id).not.toBe('w-2026-10-19');
     expect(mon.blocks[0].loggedSets.every((s) => !s.completed)).toBe(true);
+    // The completed Wednesday is completely untouched — no appended blocks.
     const occupied = workoutOn(r.client, '2026-10-28')!;
     expect(occupied.status).toBe('completed');
-    expect(occupied.blocks[0]).toEqual(workoutOn(c, '2026-10-28')!.blocks[0]);
-    expect(occupied.blocks[1].id).not.toBe(workoutOn(c, '2026-10-21')!.blocks[0].id);
+    expect(occupied.blocks).toEqual(workoutOn(c, '2026-10-28')!.blocks);
+    // Idempotent: a second copy finds the Monday already populated.
     expect(copyWeek(r.client, '2026-10-19', '2026-10-26').copied).toBe(0);
+    // Replace mode still refuses to overwrite a logged day.
     const replaced = copyWeek(c, '2026-10-19', '2026-10-26', true);
     expect(replaced.skipped).toBe(1);
     expect(workoutOn(replaced.client, '2026-10-28')).toEqual(workoutOn(c, '2026-10-28'));
+  });
+
+  it('skips a planned (not just completed) destination workout in append mode', () => {
+    let c = upsertWorkout(baseClient, wo('2026-10-19'));
+    c = upsertWorkout(c, wo('2026-10-26', { status: 'planned' })); // planned destination Mon
+    const r = copyWeek(c, '2026-10-19', '2026-10-26');
+    expect(r.copied).toBe(0);
+    expect(r.skipped).toBe(1);
+    // The planned destination is unchanged — no appended blocks.
+    const mon = workoutOn(r.client, '2026-10-26')!;
+    expect(mon.blocks).toEqual(wo('2026-10-26', { status: 'planned' }).blocks);
   });
 
   it('moves a planned workout to an empty day without losing its prescription or ID', () => {
@@ -532,5 +546,28 @@ describe('progress report', () => {
     expect(r.newRecords).toHaveLength(1);
     expect(r.newRecords[0].record.kg).toBe(90);
     expect(r.newRecords[0].previous?.kg).toBe(80);
+  });
+
+  it('copies an individual workout to an empty destination without modifying the source', () => {
+    const source = wo('2026-11-24', {
+      title: 'Deadlift day', focus: 'Posterior chain', coachNotes: 'Brace before each rep',
+      durationMin: 45, blocks: [
+        { id: 'blk-dl', exerciseId: 'ex-rdl', name: 'RDL', sets: 4, reps: '8', loadKg: 60, restSec: 90, notes: '', loggedSets: [] }
+      ]
+    });
+    const base = upsertWorkout(baseClient, source);
+    const result = transferWorkout(base, '2026-11-24', '2026-11-27', 'copy');
+    expect(result.status).toBe('done');
+    const copied = workoutOn(result.client, '2026-11-27')!;
+    expect(copied.title).toBe('Deadlift day');
+    expect(copied.coachNotes).toBe('Brace before each rep');
+    expect(copied.durationMin).toBe(45);
+    expect(copied.blocks).toHaveLength(1);
+    expect(copied.blocks[0].exerciseId).toBe('ex-rdl');
+    expect(copied.blocks[0].loggedSets.every(s => !s.completed)).toBe(true);
+    // The source workout is completely unchanged.
+    expect(workoutOn(result.client, '2026-11-24')).toEqual(source);
+    // The copied workout has a different ID (independent record).
+    expect(copied.id).not.toBe(source.id);
   });
 });
