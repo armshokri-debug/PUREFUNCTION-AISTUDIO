@@ -1012,12 +1012,11 @@ async function measureOverflow(page) {
   );
   const occupied = mock.db.workouts.find(w => w.id === 'wo-lc-comp-mon');
   ok(occupied.data.status === completedBenchmarkBefore.data.status &&
-    occupied.data.blocks.length > completedBenchmarkBefore.data.blocks.length &&
-    JSON.stringify(occupied.data.blocks.slice(0, completedBenchmarkBefore.data.blocks.length)) ===
-      JSON.stringify(completedBenchmarkBefore.data.blocks), 'completed workout results retained and prescription appended');
+    JSON.stringify(occupied.data.blocks) ===
+      JSON.stringify(completedBenchmarkBefore.data.blocks), 'completed workout results retained and prescription not overwritten');
   const beforeRetry = JSON.stringify(mock.db.workouts);
   await page.getByRole('button', { name: 'Apply template' }).click();
-  await page.getByText('Applied 0 workouts to 1 clients. 2 already applied.').waitFor();
+  await page.getByText('Applied 0 workouts to 1 clients. 3 already applied.').waitFor();
   ok(JSON.stringify(mock.db.workouts) === beforeRetry, 'duplicate assignment does not write or add blocks');
 
   // Sign in from a clean browser context to verify persistence without a cached session.
