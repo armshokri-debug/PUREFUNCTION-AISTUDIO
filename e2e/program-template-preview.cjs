@@ -744,8 +744,10 @@ async function measureOverflow(page) {
   const thisMonday = mondayOf(toISO(new Date()));
   const sourceMon = addDaysISO(thisMonday, -14);
   const sourceWed = addDaysISO(sourceMon, 2);
+  const sourceFri = addDaysISO(sourceMon, 4);
   const destMon = addDaysISO(thisMonday, 7);
   const destWed = addDaysISO(destMon, 2);
+  const destFri = addDaysISO(destMon, 4);
 
   const makeSyntheticClient = (id, name, email) => ({
     id,
@@ -841,6 +843,32 @@ async function measureOverflow(page) {
       }
     },
     {
+      id: 'wo-lc-src-fri',
+      client_id: 'client-syn-1',
+      date: sourceFri,
+      updated_at: new Date().toISOString(),
+      data: {
+        id: 'wo-lc-src-fri',
+        date: sourceFri,
+        title: 'Lifecycle Core C',
+        focus: 'Core stability',
+        status: 'planned',
+        blocks: [
+          {
+            id: 'blk-lc-3',
+            exerciseId: 'ex-core',
+            name: 'Pallof Press',
+            sets: 3,
+            reps: '10',
+            loadKg: 15,
+            restSec: 60,
+            notes: '',
+            loggedSets: [{ setNumber: 1, kg: 15, reps: null, completed: false }]
+          }
+        ]
+      }
+    },
+    {
       id: 'wo-lc-comp-mon',
       client_id: 'client-syn-2',
       date: destMon,
@@ -906,10 +934,10 @@ async function measureOverflow(page) {
   await page.getByLabel('Template length').selectOption('week');
   await page.getByLabel('Source week').fill(sourceMon);
   await page.getByRole('button', { name: 'Save as template' }).click();
-  await page.getByText('Saved 2 workouts as Lifecycle Week Template.').waitFor();
+  await page.getByText('Saved 3 workouts as Lifecycle Week Template.').waitFor();
 
   const savedTplRow = mock.db.program_templates.find((r) => r.data && r.data.name === 'Lifecycle Week Template');
-  ok(!!savedTplRow && savedTplRow.data.days.length === 2, 'lifecycle: saved template persisted in mock program_templates');
+  ok(!!savedTplRow && savedTplRow.data.days.length === 3, 'lifecycle: saved template persisted in mock program_templates');
 
   // 2. Reload and verify saved template and prescriptions remain
   await reloadSettled(page);
@@ -923,7 +951,7 @@ async function measureOverflow(page) {
   ok(
     lcPreview.includes('Lifecycle Week Template') &&
       lcPreview.includes('One week') &&
-      lcPreview.includes('2 workouts') &&
+      lcPreview.includes('3 workouts') &&
       lcPreview.includes('Lifecycle Push A') &&
       lcPreview.includes('Incline Dumbbell Press') &&
       lcPreview.includes('3 × 8-10') &&
@@ -931,7 +959,9 @@ async function measureOverflow(page) {
       lcPreview.includes('Lifecycle Pull B') &&
       lcPreview.includes('Chest Supported Row') &&
       lcPreview.includes('4 × 12') &&
-      lcPreview.includes('88.2 lb'),
+      lcPreview.includes('88.2 lb') &&
+      lcPreview.includes('Lifecycle Core C') &&
+      lcPreview.includes('Pallof Press'),
     'lifecycle: saved template and prescriptions survive reload'
   );
 
@@ -982,12 +1012,11 @@ async function measureOverflow(page) {
   );
   const occupied = mock.db.workouts.find(w => w.id === 'wo-lc-comp-mon');
   ok(occupied.data.status === completedBenchmarkBefore.data.status &&
-    occupied.data.blocks.length > completedBenchmarkBefore.data.blocks.length &&
-    JSON.stringify(occupied.data.blocks.slice(0, completedBenchmarkBefore.data.blocks.length)) ===
-      JSON.stringify(completedBenchmarkBefore.data.blocks), 'completed workout results retained and prescription appended');
+    JSON.stringify(occupied.data.blocks) ===
+      JSON.stringify(completedBenchmarkBefore.data.blocks), 'completed workout results retained and prescription not overwritten');
   const beforeRetry = JSON.stringify(mock.db.workouts);
   await page.getByRole('button', { name: 'Apply template' }).click();
-  await page.getByText('Applied 0 workouts to 1 clients. 2 already applied.').waitFor();
+  await page.getByText('Applied 0 workouts to 1 clients. 3 already applied.').waitFor();
   ok(JSON.stringify(mock.db.workouts) === beforeRetry, 'duplicate assignment does not write or add blocks');
 
   // Sign in from a clean browser context to verify persistence without a cached session.

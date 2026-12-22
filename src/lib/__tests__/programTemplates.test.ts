@@ -23,13 +23,15 @@ describe('program templates', () => {
     const template = createProgramTemplate(source, 'Basics', 'week', '2026-11-03');
     expect(template.days).toHaveLength(1);
     expect(template.days[0].offset).toBe(0);
+    // An occupied destination (even completed) is skipped in the safe default.
     const target = upsertWorkout(client('target'), { ...blankWorkout('2026-11-09'), status: 'completed' });
     const skipped = applyProgramTemplate([target], template, [target.id], '2026-11-09');
-    expect(skipped.skipped).toBe(0);
-    expect(skipped.copied).toBe(1);
+    expect(skipped.skipped).toBe(1);
+    expect(skipped.copied).toBe(0);
     expect(skipped.clients[0].workouts?.[0].status).toBe('completed');
     const next = applyProgramTemplate([client('another')], template, ['not-selected'], '2026-11-09');
     expect(next.copied).toBe(0);
+    // An empty destination gets the template workout.
     const recipient = client('recipient');
     const applied = applyProgramTemplate([recipient], template, [recipient.id], '2026-11-09');
     expect(applied.copied).toBe(1);
@@ -81,9 +83,11 @@ describe('program templates', () => {
       ]
     });
 
+    // An occupied destination with logged sets is skipped entirely — the
+    // coach's work is never modified by a template apply.
     const result = applyProgramTemplate([target], template, [target.id], '2026-11-09');
-    expect(result.skipped).toBe(0);
-    expect(result.copied).toBe(1);
+    expect(result.skipped).toBe(1);
+    expect(result.copied).toBe(0);
     expect(result.clients[0].workouts?.[0].title).toBe('Existing Logged Bench');
     expect(result.clients[0].workouts?.[0].blocks[0].loggedSets[0]).toEqual({
       setNumber: 1,
@@ -106,6 +110,33 @@ describe('program templates', () => {
     expect(result.clients[0].workouts?.[0].title).toBe('Monday Plan');
     expect(result.clients[1]).toBe(unselected);
     expect(result.clients[1]).toEqual(unselectedBefore);
+  });
+
+  it('applies a week template starting on any weekday, not only Monday', () => {
+    const source = upsertWorkout(client('source'), { ...blankWorkout('2026-11-02'), title: 'Mon plan' });
+    const template = createProgramTemplate(source, 'Any Day', 'week', '2026-11-02');
+    expect(template.days).toHaveLength(1);
+    expect(template.days[0].offset).toBe(0);
+    // Apply starting on a Thursday: the workout lands on Thursday, not Monday.
+    for (const [startDate, expectedDate] of [
+      ['2026-11-05', '2026-11-05'], // Thursday
+      ['2026-11-06', '2026-11-06'], // Friday
+      ['2026-11-07', '2026-11-07'], // Saturday
+      ['2026-11-08', '2026-11-08'], // Sunday
+      ['2026-11-09', '2026-11-09'], // Monday (normal)
+      ['2026-11-10', '2026-11-10'], // Tuesday
+      ['2026-11-11', '2026-11-11'], // Wednesday
+      // Month boundary
+      ['2026-12-01', '2026-12-01'],
+      // Year boundary
+      ['2027-01-01', '2027-01-01'],
+    ] as const) {
+      const recipient = client(`r-${startDate}`);
+      const result = applyProgramTemplate([recipient], template, [recipient.id], startDate);
+      expect(result.copied).toBe(1);
+      expect(result.clients[0].workouts?.[0].date).toBe(expectedDate);
+      expect(result.clients[0].workouts?.[0].title).toBe('Mon plan');
+    }
   });
 
   it('confirms copied workouts contain no source client results', () => {
