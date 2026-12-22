@@ -120,7 +120,7 @@ export const ProgramTemplateEditor: React.FC<{
   details?: { designer: string; number?: string; context?: TrainingContext; clientWorkouts?: Workout[]; categories: string[] };
 }> = ({ snapshot, onDraft, saving, error, onSave, onCancel, details }) => {
   const [draft, setDraft] = useState<TrainerProgram>(() => cloneTemplate(snapshot));
-  const { getExercise, exercises } = useExerciseLibrary();
+  const { getExercise, exercises, saveExercise } = useExerciseLibrary();
   const [week, setWeek] = useState(1);
   const [exerciseQuery, setExerciseQuery] = useState('');
   const [customNames, setCustomNames] = useState<Record<string, string>>({});
