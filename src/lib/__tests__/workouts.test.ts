@@ -3,6 +3,7 @@ import { ClientProfile, Workout } from '../../types';
 import {
   addDays,
   copyWeek,
+  customExercise,
   customWorkoutBlock,
   cloneWorkout,
   effectiveStatus,
@@ -569,5 +570,42 @@ describe('progress report', () => {
     expect(workoutOn(result.client, '2026-11-24')).toEqual(source);
     // The copied workout has a different ID (independent record).
     expect(copied.id).not.toBe(source.id);
+  });
+
+  describe('custom exercise creation and persistence', () => {
+    it('creates a deterministic Exercise with coach ownership markers', () => {
+      const exercise = customExercise('Pallof Press with Rotation');
+      expect(exercise.id).toBe('manual:pallof press with rotation');
+      expect(exercise.name).toBe('Pallof Press with Rotation');
+      expect(exercise.isCustom).toBe(true);
+      expect(exercise.source).toBe('coach');
+      expect(exercise.bodyPart).toBe('Full Body');
+    });
+
+    it('normalizes whitespace: same name with extra spaces → same ID (no duplicates)', () => {
+      const a = customExercise('Pallof  Press');
+      const b = customExercise('Pallof Press');
+      expect(a.id).toBe(b.id);
+    });
+
+    it('is case-insensitive: same name different case → same ID', () => {
+      const a = customExercise('pallof press');
+      const b = customExercise('PALLOF PRESS');
+      expect(a.id).toBe(b.id);
+    });
+
+    it('rejects names shorter than 2 or longer than 120 characters', () => {
+      expect(() => customExercise('x')).toThrow();
+      expect(() => customExercise('x'.repeat(121))).toThrow();
+    });
+
+    it('creates a workout block from the exercise with correct defaults', () => {
+      const block = customWorkoutBlock('Pallof Press');
+      expect(block.exerciseId).toBe('manual:pallof press');
+      expect(block.name).toBe('Pallof Press');
+      expect(block.sets).toBe(3);
+      expect(block.reps).toBe('10');
+      expect(block.loggedSets.every(s => !s.completed)).toBe(true);
+    });
   });
 });

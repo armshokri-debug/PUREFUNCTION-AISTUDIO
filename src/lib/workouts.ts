@@ -196,22 +196,29 @@ export function restAfterExercise(
   return index >= 0 && !blocks[index + 1]?.supersetWithPrevious;
 }
 
-/** A free-text exercise lives in the workout itself; it is not added to the
- * coach's shared exercise library. Deterministic names keep workout history
- * meaningful across sessions and copied workout dates. */
-export function customWorkoutBlock(input: string): WorkoutBlock {
+/** A coach-created exercise with a deterministic ID. Same name → same ID,
+ * so repeated creation never produces duplicates in the exercise library. */
+export function customExercise(input: string): Exercise {
   const name = input.replace(/\s+/g, ' ').trim();
   if (name.length < 2 || name.length > 120 || /[\u0000-\u001F\u007F]/.test(input)) {
     throw new Error('Enter a movement name between 2 and 120 characters.');
   }
-  const exercise: Exercise = {
+  return {
     id: `manual:${name.toLocaleLowerCase('en-US')}`,
     name,
     bodyPart: 'Full Body',
     equipment: 'Other',
-    cues: []
+    cues: [],
+    isCustom: true,
+    source: 'coach'
   };
-  return defaultBlockFor(exercise);
+}
+
+/** A free-text exercise lives in the workout itself; it is not added to the
+ * coach's shared exercise library. Deterministic names keep workout history
+ * meaningful across sessions and copied workout dates. */
+export function customWorkoutBlock(input: string): WorkoutBlock {
+  return defaultBlockFor(customExercise(input));
 }
 
 export function blankWorkout(date: string): Workout {

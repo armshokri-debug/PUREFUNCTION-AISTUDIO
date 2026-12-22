@@ -4,7 +4,7 @@ import { Link2, Play, X } from 'lucide-react';
 import { ProgramTemplate } from '../../lib/programTemplates';
 import { durationEnd, emptyTrainingContext, validateTrainingPlan, type TrainerProgram, type TrainingContext } from '../../lib/trainerPrograms';
 import { WEIGHT_UNIT } from '../../lib/units';
-import { addDays, blankWorkout, cloneWorkout, customWorkoutBlock, emptySets, newId, orderLabels, todayISO } from '../../lib/workouts';
+import { addDays, blankWorkout, cloneWorkout, customExercise, customWorkoutBlock, emptySets, newId, orderLabels, todayISO } from '../../lib/workouts';
 import type { Workout, WorkoutBlock } from '../../types';
 import { WeightInput } from '../WeightInput';
 import { ExerciseVideoPlayer } from '../ExerciseMedia';
@@ -373,10 +373,14 @@ export const ProgramTemplateEditor: React.FC<{
                   </label>
                   <button type="button" className="pf-program-secondary min-h-[44px]" disabled={saving || !(customNames[workout.id] ?? '').trim()} onClick={() => {
                     try {
-                      const block = customWorkoutBlock(customNames[workout.id] ?? '');
+                      const name = customNames[workout.id] ?? '';
+                      const block = customWorkoutBlock(name);
                       replaceDay(dayIdx, d => ({ ...d, workout: { ...d.workout, blocks: [...d.workout.blocks, block] } }));
                       setCustomNames(prev => ({ ...prev, [workout.id]: '' }));
                       setCustomErrors(prev => ({ ...prev, [workout.id]: '' }));
+                      // Library save is fire-and-forget: a failed library save
+                      // never blocks the workout block from being added.
+                      saveExercise(customExercise(name)).catch(() => {});
                     } catch (issue) { setCustomErrors(prev => ({ ...prev, [workout.id]: issue instanceof Error ? issue.message : 'Invalid exercise name' })); }
                   }}>Add custom exercise</button>
                 </div>

@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import type { ProgramTemplate } from '../../lib/programTemplates';
 import type { WorkoutBlock } from '../../types';
-import { addDays, blankWorkout, customWorkoutBlock, defaultBlockFor, newId, startOfWeek, todayISO } from '../../lib/workouts';
+import { addDays, blankWorkout, customExercise, customWorkoutBlock, defaultBlockFor, newId, startOfWeek, todayISO } from '../../lib/workouts';
 import { searchExercises, useExerciseLibrary } from '../../state/ExerciseLibrary';
 
 /** A reusable program draft is independent of all client records until explicitly assigned. */
@@ -18,16 +18,20 @@ export const StandaloneTemplateBuilder: React.FC<{
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const savingRef = useRef(false);
-  const { exercises } = useExerciseLibrary();
+  const { exercises, saveExercise } = useExerciseLibrary();
   const matches = useMemo(() => query.trim() ? searchExercises(exercises, query, { scope: 'all', group: 'All', equipment: 'All', plane: 'All', pattern: 'All' }, { favorites: new Set<string>(), sort: 'best' }).slice(0, 12) : [], [exercises, query]);
   const day = days.find(d => d.offset === offset);
   const updateBlock = (id: string, patch: Partial<WorkoutBlock>) => setDays(prev => prev.map(d => d.offset !== offset ? d : { ...d, workout: { ...d.workout, blocks: d.workout.blocks.map(b => b.id === id ? { ...b, ...patch } : b) } }));
   const addCustom = () => {
     try {
-      const block = customWorkoutBlock(query);
+      const name = query;
+      const block = customWorkoutBlock(name);
       setDays(prev => prev.some(d => d.offset === offset)
         ? prev.map(d => d.offset === offset ? { ...d, workout: { ...d.workout, blocks: [...d.workout.blocks, block] } } : d)
         : [...prev, { offset, workout: { ...blankWorkout(addDays(startOfWeek(todayISO()), offset)), blocks: [block] } }]);
+      // Library save is fire-and-forget: a failed library save
+      // never blocks the workout block from being added.
+      saveExercise(customExercise(name)).catch(() => {});
       setQuery(''); setError('');
     } catch (issue) { setError(issue instanceof Error ? issue.message : 'Invalid exercise name'); }
   };
