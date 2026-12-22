@@ -23,13 +23,15 @@ describe('program templates', () => {
     const template = createProgramTemplate(source, 'Basics', 'week', '2026-11-03');
     expect(template.days).toHaveLength(1);
     expect(template.days[0].offset).toBe(0);
+    // An occupied destination (even completed) is skipped in the safe default.
     const target = upsertWorkout(client('target'), { ...blankWorkout('2026-11-09'), status: 'completed' });
     const skipped = applyProgramTemplate([target], template, [target.id], '2026-11-09');
-    expect(skipped.skipped).toBe(0);
-    expect(skipped.copied).toBe(1);
+    expect(skipped.skipped).toBe(1);
+    expect(skipped.copied).toBe(0);
     expect(skipped.clients[0].workouts?.[0].status).toBe('completed');
     const next = applyProgramTemplate([client('another')], template, ['not-selected'], '2026-11-09');
     expect(next.copied).toBe(0);
+    // An empty destination gets the template workout.
     const recipient = client('recipient');
     const applied = applyProgramTemplate([recipient], template, [recipient.id], '2026-11-09');
     expect(applied.copied).toBe(1);
@@ -81,9 +83,11 @@ describe('program templates', () => {
       ]
     });
 
+    // An occupied destination with logged sets is skipped entirely — the
+    // coach's work is never modified by a template apply.
     const result = applyProgramTemplate([target], template, [target.id], '2026-11-09');
-    expect(result.skipped).toBe(0);
-    expect(result.copied).toBe(1);
+    expect(result.skipped).toBe(1);
+    expect(result.copied).toBe(0);
     expect(result.clients[0].workouts?.[0].title).toBe('Existing Logged Bench');
     expect(result.clients[0].workouts?.[0].blocks[0].loggedSets[0]).toEqual({
       setNumber: 1,

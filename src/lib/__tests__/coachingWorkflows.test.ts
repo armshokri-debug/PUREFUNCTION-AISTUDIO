@@ -219,9 +219,11 @@ describe('Task 3: workout & template persistence safety and client result protec
     expect(hasResults(partialWorkout)).toBe(true);
 
     const client = upsertWorkout(mkClient('Athlete'), partialWorkout);
+    // The occupied destination is skipped in the safe default; the partial
+    // workout is never modified by a template apply.
     const applied = applyProgramTemplate([client], template, [client.id], '2026-11-09');
-    expect(applied.copied).toBe(1);
-    expect(applied.skipped).toBe(0);
+    expect(applied.copied).toBe(0);
+    expect(applied.skipped).toBe(1);
     expect(applied.clients[0].workouts?.[0].title).toBe('Client Partially Logged Day');
     expect(applied.clients[0].workouts?.[0].blocks[0].loggedSets[0].reps).toBe(8);
 
