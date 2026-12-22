@@ -9,7 +9,9 @@ function applyVisceralInput(current: number | null, raw: string): number | null 
 }
 
 describe('visceral fat level clearing and entry', () => {
-  const base = createClientProfile({ name: 'Test', email: 't@e.invalid', avatarId: 'a' });
+  const base = createClientProfile({
+    name: 'Test', email: 't@e.invalid', phaseNumber: 1, phaseName: 'Reposition'
+  });
 
   it('clears the field when the input is emptied', () => {
     const client = { ...base, inBody: { ...base.inBody, visceralFatLevel: 8 } };
