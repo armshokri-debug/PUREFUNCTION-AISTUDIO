@@ -112,6 +112,33 @@ describe('program templates', () => {
     expect(result.clients[1]).toEqual(unselectedBefore);
   });
 
+  it('applies a week template starting on any weekday, not only Monday', () => {
+    const source = upsertWorkout(client('source'), { ...blankWorkout('2026-11-02'), title: 'Mon plan' });
+    const template = createProgramTemplate(source, 'Any Day', 'week', '2026-11-02');
+    expect(template.days).toHaveLength(1);
+    expect(template.days[0].offset).toBe(0);
+    // Apply starting on a Thursday: the workout lands on Thursday, not Monday.
+    for (const [startDate, expectedDate] of [
+      ['2026-11-05', '2026-11-05'], // Thursday
+      ['2026-11-06', '2026-11-06'], // Friday
+      ['2026-11-07', '2026-11-07'], // Saturday
+      ['2026-11-08', '2026-11-08'], // Sunday
+      ['2026-11-09', '2026-11-09'], // Monday (normal)
+      ['2026-11-10', '2026-11-10'], // Tuesday
+      ['2026-11-11', '2026-11-11'], // Wednesday
+      // Month boundary
+      ['2026-12-01', '2026-12-01'],
+      // Year boundary
+      ['2027-01-01', '2027-01-01'],
+    ] as const) {
+      const recipient = client(`r-${startDate}`);
+      const result = applyProgramTemplate([recipient], template, [recipient.id], startDate);
+      expect(result.copied).toBe(1);
+      expect(result.clients[0].workouts?.[0].date).toBe(expectedDate);
+      expect(result.clients[0].workouts?.[0].title).toBe('Mon plan');
+    }
+  });
+
   it('confirms copied workouts contain no source client results', () => {
     const source = upsertWorkout(client('source'), {
       ...blankWorkout('2026-11-02'),
