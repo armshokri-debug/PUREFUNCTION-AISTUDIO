@@ -96,7 +96,9 @@ describe('program templates', () => {
       expect(untouched.clients[1].workouts).toEqual([]);
       expect(() => copyTemplateWorkoutToClient([a], template, 5, a.id, '2026-12-16')).toThrow('Choose a workout');
       expect(() => copyTemplateWorkoutToClient([a], template, 0, a.id, '2026-2-31')).toThrow('Choose a valid date');
-      expect(() => copyTemplateWorkoutToClient([a], template, 0, 'nobody', '2026-12-16').copied).toBe(0);
+      const nobody = copyTemplateWorkoutToClient([a], template, 0, 'nobody', '2026-12-16');
+      expect(nobody.copied).toBe(0);
+      expect(nobody.skipped).toBe(0);
     });
   });
 
