@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ClientProfile, Workout, WorkoutBlock } from '../../types';
 import {
   addDays,
+  applyCustomEditor,
   blockIsReplaceable,
   copyWeek,
   customExercise,
@@ -757,6 +758,122 @@ describe('progress report', () => {
       expect(hasDuplicateBlockName([blocks[0]], 'Goblet Squat', blocks[0].id)).toBe(false);
       expect(hasDuplicateBlockName(blocks, 'Single-leg RDL')).toBe(false);
       expect(hasDuplicateBlockName(blocks, '   ')).toBe(false);
+    });
+  });
+
+  describe('open custom-exercise editor against newer state', () => {
+    const base = wo('2026-12-20');
+    const editor = { clientId: 'c1', date: '2026-12-20', workoutId: 'w-2026-12-20' };
+    const replaceEditor = { ...editor, blockId: 'b-2026-12-20' };
+    const draft = { name: 'Copenhagen Plank Hold', notes: 'Brace the near side', sets: 3, reps: '30s' };
+
+    it('refuses when the selected client changed: another client never owns the workout', () => {
+      const otherClient = [{ ...wo('2026-12-20'), id: 'w-someone-else' }];
+      expect(applyCustomEditor(otherClient, editor, draft)).toEqual({ ok: false, reason: 'workout-changed' });
+      expect(applyCustomEditor(undefined, editor, draft)).toEqual({ ok: false, reason: 'workout-changed' });
+    });
+
+    it('refuses when the selected date changed', () => {
+      expect(applyCustomEditor([base], { ...editor, date: '2026-12-27' }, draft))
+        .toEqual({ ok: false, reason: 'workout-changed' });
+    });
+
+    it('refuses when the workout was replaced or removed before saving', () => {
+      // A re-created workout on the same day gets a fresh id (blankWorkout).
+      expect(applyCustomEditor([{ ...base, id: 'w-recreated' }], editor, draft))
+        .toEqual({ ok: false, reason: 'workout-changed' });
+      expect(applyCustomEditor([], editor, draft)).toEqual({ ok: false, reason: 'workout-changed' });
+    });
+
+    it('refuses when the target block was removed, and writes nothing', () => {
+      expect(applyCustomEditor([base], replaceEditor, draft)).toEqual({ ok: false, reason: 'block-removed' });
+    });
+
+    it('refuses replacement once any result exists on the target block', () => {
+      const withBlock = (patch: Partial<WorkoutBlock>): Workout => ({ ...base, blocks: [{ ...base.blocks[0], ...patch }] });
+      const cases: Workout[] = [
+        withBlock({ loggedSets: [{ setNumber: 1, kg: 30, reps: 8, completed: true }] }),
+        withBlock({ loggedSets: [{ setNumber: 1, kg: 30, reps: 6, completed: false }] }),
+        withBlock({ loggedSets: [{ setNumber: 1, kg: null, reps: null, completed: false, durationSec: 45 }] }),
+        withBlock({ loggedSets: [{ setNumber: 1, kg: null, reps: null, completed: false, durationLeftSec: 30, durationRightSec: 31 }] }),
+        withBlock({ loggedSets: [{ setNumber: 1, kg: 35, reps: null, completed: false }] }),
+        withBlock({ rpe: 8 }),
+        withBlock({ pain: true }),
+        withBlock({ clientNote: 'Sharp pinch' }),
+        { ...base, status: 'completed' as const },
+        { ...base, completedAt: '2026-12-20T10:00:00.000Z' },
+        { ...base, sessionRpe: 7 },
+        { ...base, clientFeedback: 'Felt strong' }
+      ];
+      for (const workout of cases) {
+        expect(applyCustomEditor([workout], replaceEditor, draft)).toEqual({ ok: false, reason: 'block-has-results' });
+      }
+    });
+
+    it('refuses a duplicate movement name and never mutates its inputs', () => {
+      const workouts = [base];
+      const frozen = JSON.stringify(workouts);
+      expect(applyCustomEditor(workouts, replaceEditor, { ...draft, name: 'goblet   squat' }))
+        .toEqual({ ok: false, reason: 'duplicate-name' });
+      expect(JSON.stringify(workouts)).toBe(frozen);
+    });
+
+    it('applies a replacement in place with identity, order, superset and prescribed load kept', () => {
+      const workout: Workout = { ...base, blocks: [
+        base.blocks[0],
+        { id: 'b-a2', exerciseId: 'ex-row', name: 'Chest Supported Row', sets: 4, reps: '12', loadKg: 25, restSec: 75, notes: '', loggedSets: emptySets(4, 25) },
+        { id: 'b-a3', exerciseId: 'manual:stability ball body saw', name: 'Stability Ball Body Saw', sets: 3, reps: '10', loadKg: 0, restSec: 45, notes: '', supersetWithPrevious: true, loggedSets: emptySets(3, null) }
+      ] };
+      const result = applyCustomEditor([workout], { ...replaceEditor, blockId: 'b-a2' }, draft);
+      if (!result.ok) throw new Error('expected the replacement to apply');
+      expect(result.workout.id).toBe(workout.id);
+      expect(result.workout.title).toBe(workout.title);
+      expect(result.workout.blocks.map(b => b.id)).toEqual([base.blocks[0].id, 'b-a2', 'b-a3']);
+      // Neighbouring movements keep their exact objects, superset link included.
+      expect(result.workout.blocks[0]).toBe(workout.blocks[0]);
+      expect(result.workout.blocks[2]).toBe(workout.blocks[2]);
+      expect(result.workout.blocks[2].supersetWithPrevious).toBe(true);
+      const replaced = result.workout.blocks[1];
+      expect(replaced.exerciseId).toBe('manual:copenhagen plank hold');
+      expect(replaced.name).toBe('Copenhagen Plank Hold');
+      expect(replaced.sets).toBe(3);
+      expect(replaced.reps).toBe('30s');
+      expect(replaced.notes).toBe('Brace the near side');
+      expect(replaced.loadKg).toBe(25);
+      expect(replaced.restSec).toBe(75);
+      expect(replaced.loggedSets).toEqual(emptySets(3, 25));
+      expect(replaced.supersetWithPrevious).toBeFalsy();
+      // The source workout object is never touched.
+      expect(workout.blocks).toHaveLength(3);
+      expect(workout.blocks[1].name).toBe('Chest Supported Row');
+    });
+
+    it('applies a new movement after the existing blocks without touching the inputs', () => {
+      const workouts = [base];
+      const frozen = JSON.stringify(workouts);
+      const result = applyCustomEditor(workouts, editor, draft);
+      if (!result.ok) throw new Error('expected the creation to apply');
+      expect(JSON.stringify(workouts)).toBe(frozen);
+      expect(result.workout.id).toBe(base.id);
+      expect(result.workout.blocks[0]).toEqual(base.blocks[0]);
+      const added = result.workout.blocks[1];
+      expect(added.id).not.toBe(base.blocks[0].id);
+      expect(added.name).toBe('Copenhagen Plank Hold');
+      expect(added.sets).toBe(3);
+      expect(added.reps).toBe('30s');
+      expect(added.notes).toBe('Brace the near side');
+      expect(added.loggedSets).toEqual(emptySets(3, null));
+    });
+
+    it('a valid save still succeeds after a refusal', () => {
+      const logged = { ...base, blocks: [{ ...base.blocks[0], loggedSets: [{ setNumber: 1, kg: 30, reps: 8, completed: true }] }] };
+      expect(applyCustomEditor([logged], replaceEditor, draft)).toEqual({ ok: false, reason: 'block-has-results' });
+      // The coach reopens the editor on the still-unlogged movement next to it.
+      const two = { ...base, blocks: [
+        base.blocks[0],
+        { ...base.blocks[0], id: 'b-second', name: 'Bulgarian Split Squat', exerciseId: 'ex-sls', sets: 3, reps: '10-12', loadKg: 15, restSec: 60, notes: '', loggedSets: emptySets(3, 15) }
+      ] };
+      expect(applyCustomEditor([two], { ...replaceEditor, blockId: 'b-second' }, draft).ok).toBe(true);
     });
   });
 });

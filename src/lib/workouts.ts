@@ -326,6 +326,52 @@ export function hasDuplicateBlockName(blocks: WorkoutBlock[], name: string, exce
   return blocks.some((b) => b.id !== exceptId && normalizeBlockName(b.name) === key);
 }
 
+export type CustomEditorRefusal = 'workout-changed' | 'block-removed' | 'block-has-results' | 'duplicate-name';
+export interface CustomEditorDraft { name: string; notes: string; sets: number; reps: string }
+export interface CustomEditorTarget { clientId: string; date: string; workoutId: string; blockId?: string }
+
+export type CustomEditorResult =
+  | { ok: true; workout: Workout }
+  | { ok: false; reason: CustomEditorRefusal };
+
+/** Decides whether an open custom-exercise editor may still write. Pure: it
+ * never mutates anything and never invents IDs, so the caller can apply the
+ * result through the ordinary save path or stop with a refusal. The workout
+ * must still exist under the editor's own date and id — a changed client,
+ * date, removed or re-created workout all refuse as 'workout-changed' — and a
+ * replacement refuses when the movement recorded any result in between. */
+export function applyCustomEditor(
+  clientWorkouts: readonly Workout[] | undefined,
+  editor: CustomEditorTarget,
+  draft: CustomEditorDraft
+): CustomEditorResult {
+  const existing = (clientWorkouts ?? []).find(w => w.date === editor.date && w.id === editor.workoutId);
+  if (!existing) return { ok: false, reason: 'workout-changed' };
+  if (editor.blockId) {
+    const current = existing.blocks.find(b => b.id === editor.blockId);
+    if (!current) return { ok: false, reason: 'block-removed' };
+    if (hasDuplicateBlockName(existing.blocks, draft.name, editor.blockId)) return { ok: false, reason: 'duplicate-name' };
+    if (!blockIsReplaceable(existing, current)) return { ok: false, reason: 'block-has-results' };
+    const fresh = customWorkoutBlock(draft.name);
+    return { ok: true, workout: { ...existing, blocks: existing.blocks.map(b => b.id === current.id ? {
+      ...fresh,
+      id: current.id,
+      supersetWithPrevious: current.supersetWithPrevious,
+      sets: draft.sets,
+      reps: draft.reps,
+      notes: draft.notes,
+      loadKg: current.loadKg,
+      restSec: current.restSec,
+      loggedSets: resizeSets([], draft.sets, current.loadKg || null)
+    } : b) } };
+  }
+  if (hasDuplicateBlockName(existing.blocks, draft.name)) return { ok: false, reason: 'duplicate-name' };
+  const fresh = customWorkoutBlock(draft.name);
+  return { ok: true, workout: { ...existing, blocks: [...existing.blocks, {
+    ...fresh, sets: draft.sets, reps: draft.reps, notes: draft.notes,
+    loggedSets: resizeSets([], draft.sets, null) }] } };
+}
+
 export function workoutOn(client: ClientProfile, date: string): Workout | undefined {
   return (client.workouts ?? []).find((w) => w.date === date);
 }

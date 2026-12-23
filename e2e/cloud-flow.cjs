@@ -554,6 +554,30 @@ const today = iso(new Date());
   ok(await R.getByRole('heading', { name: 'QA replacement balance drill', exact: true }).isVisible(),
     'workout-only custom exercise persists after a client reload');
 
+  // A save that cannot reach the server must never claim persistence: while
+  // offline the movement exists only locally, the explicit offline status
+  // shows instead of a saved state, and reconnecting flushes the exact fields
+  // through the ordinary save path.
+  await goOffline(C);
+  await C.getByRole('button', { name: 'Custom Exercise', exact: true }).click();
+  await C.getByLabel('Custom exercise name', { exact: true }).fill('QA offline glute bridge');
+  await C.getByLabel('Custom exercise instructions', { exact: true }).fill('Squeeze at the top.');
+  await C.getByLabel('Custom exercise sets', { exact: true }).fill('3');
+  await C.getByLabel('Custom exercise reps or duration', { exact: true }).fill('10');
+  await C.getByRole('button', { name: 'Add custom exercise', exact: true }).click();
+  await C.getByText('Added QA offline glute bridge to this workout only', { exact: false }).waitFor();
+  await C.waitForTimeout(1200);
+  ok(!mock.db.workouts.some((row) => (row.data?.blocks ?? []).some((b) => b.name === 'QA offline glute bridge')),
+    'an unreachable save is never reported as persisted to the server');
+  ok(await C.getByText('Offline — will save', { exact: true }).first().isVisible(),
+    'the offline save status is explicit instead of a false saved state');
+  await C.context().setOffline(false);
+  const offlineRow = await waitForBlock((b) => b.name === 'QA offline glute bridge');
+  ok(offlineRow?.sets === 3 && offlineRow?.reps === '10' && offlineRow?.notes === 'Squeeze at the top.',
+    'the deferred custom exercise persists with its exact fields after reconnecting');
+  ok(JSON.stringify(mock.db.exercises) === libraryBeforeCustom,
+    'an offline custom creation also stays out of the shared library');
+
   // client logs and finishes
   const postsBefore = mock.log.filter((l) => l.startsWith('POST /rest/v1/workouts')).length;
   await R.getByLabel('Set 1 duration', { exact: true }).first().fill('1 min');

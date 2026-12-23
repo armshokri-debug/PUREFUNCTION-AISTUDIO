@@ -31,10 +31,10 @@ import { WorkoutCoachAttribution } from '../WorkoutCoachAttribution';
 import { safeCoachDisplayName } from '../../cloud/workoutCoachLabels';
 import {
   addDays,
+  applyCustomEditor,
   blankWorkout,
   blockIsReplaceable,
   copyWeek,
-  hasDuplicateBlockName,
   hasSetDuration,
   copyWorkouts,
   customWorkoutBlock,
@@ -324,43 +324,27 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
   };
 
   /** Applies the custom form to the latest client, never to the snapshot the
-   * form was opened with: a changed workout, movement or recorded result stops
-   * the write instead of overwriting what arrived in between. */
+   * form was opened with: applyCustomEditor re-checks the workout, movement
+   * and recorded results against the latest state, so a changed client, date,
+   * removed workout or newly recorded result stops the write instead of
+   * overwriting what arrived in between. */
   const saveCustomEditor = (draft: { name: string; notes: string; sets: number; reps: string }): boolean => {
     if (!customEditor || customEditor.clientId !== client.id || customEditor.date !== selectedDate) return false;
-    const existing = workoutOn(latestClientRef.current, selectedDate);
-    if (!existing || existing.id !== customEditor.workoutId) return false;
-    const fresh = customWorkoutBlock(draft.name);
-    if (hasDuplicateBlockName(existing.blocks, fresh.name, customEditor.blockId)) {
-      throw new Error(`“${fresh.name}” is already in this workout. Edit that exercise instead.`);
-    }
-    if (customEditor.blockId) {
-      const current = existing.blocks.find((b) => b.id === customEditor.blockId);
-      if (!current) return false;
-      if (!blockIsReplaceable(existing, current)) {
+    const result = applyCustomEditor(latestClientRef.current?.workouts, customEditor, draft);
+    if (!result.ok) {
+      if (result.reason === 'duplicate-name') {
+        throw new Error(`“${draft.name.trim().replace(/\s+/g, ' ')}” is already in this workout. Edit that exercise instead.`);
+      }
+      if (result.reason === 'block-has-results') {
         throw new Error('This exercise already has recorded results, so it cannot be replaced.');
       }
-      const replacement: WorkoutBlock = {
-        ...fresh,
-        id: current.id,
-        supersetWithPrevious: current.supersetWithPrevious,
-        sets: draft.sets,
-        reps: draft.reps,
-        notes: draft.notes,
-        loadKg: current.loadKg,
-        restSec: current.restSec,
-        loggedSets: resizeSets([], draft.sets, current.loadKg || null)
-      };
-      saveWorkout({ ...existing, blocks: existing.blocks.map((b) => (b.id === current.id ? replacement : b)) });
-      flash(`Replaced in this workout only (${formatDate(selectedDate, { weekday: true })})`);
-    } else {
-      saveWorkout({
-        ...existing,
-        blocks: [...existing.blocks, { ...fresh, sets: draft.sets, reps: draft.reps, notes: draft.notes,
-          loggedSets: resizeSets([], draft.sets, null) }]
-      });
-      flash(`Added ${fresh.name} to this workout only (not the shared library)`);
+      return false;
     }
+    saveWorkout(result.workout);
+    const freshName = draft.name.trim().replace(/\s+/g, ' ');
+    flash(customEditor.blockId
+      ? `Replaced in this workout only (${formatDate(selectedDate, { weekday: true })})`
+      : `Added ${freshName} to this workout only (not the shared library)`);
     setCustomEditor(null);
     return true;
   };
