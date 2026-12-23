@@ -609,5 +609,45 @@ describe('progress report', () => {
       expect(block.reps).toBe('8-10');
       expect(block.loggedSets.every(s => !s.completed)).toBe(true);
     });
+
+    it('applies an explicit classification from the existing taxonomy', () => {
+      const exercise = customExercise('Nasal Inhale Drill', { pattern: 'Breathing', bodyPart: 'Core', equipment: 'Bodyweight' });
+      expect(exercise.pattern).toBe('Breathing');
+      expect(exercise.bodyPart).toBe('Core');
+      expect(exercise.equipment).toBe('Bodyweight');
+      // The deterministic ID stays name-only.
+      expect(exercise.id).toBe('manual:nasal inhale drill');
+    });
+
+    it('keeps the deterministic ID independent of classification', () => {
+      const plain = customExercise('Hindu Calisthenic Flow');
+      const classified = customExercise('Hindu Calisthenic Flow', { pattern: 'Push', bodyPart: 'Upper' });
+      expect(plain.id).toBe(classified.id);
+      expect(plain.pattern).toBeUndefined();
+      expect(classified.pattern).toBe('Push');
+      // Editing the classification changes future uses only, never the ID.
+      expect(customExercise('Hindu Calisthenic Flow', { pattern: 'Pull' }).id).toBe(plain.id);
+    });
+
+    it('lets the pattern drive the workout block defaults', () => {
+      const breathing = customWorkoutBlock('Nasal Inhale Drill', { pattern: 'Breathing' });
+      expect(breathing.reps).toBe('5');
+      expect(breathing.exerciseId).toBe('manual:nasal inhale drill');
+      const mobility = customWorkoutBlock('Ankle CAR Ladder', { pattern: 'Mobility', equipment: 'Bodyweight' });
+      expect(mobility.reps).toBe('8');
+      expect(mobility.loadKg).toBe(0);
+      expect(mobility.restSec).toBe(45);
+    });
+
+    it('classifies a classified custom exercise for progression analytics', () => {
+      // Without an explicit pattern, an unmatched name stays unclassified…
+      const unclassified = axisOf(customExercise('Hindu Calisthenic Flow'), 'Hindu Calisthenic Flow');
+      expect(unclassified).toBeNull();
+      // …and the chosen pattern classifies it into the same movement families
+      // every library exercise uses.
+      expect(axisOf(customExercise('Hindu Calisthenic Flow', { pattern: 'Push' }), 'Hindu Calisthenic Flow')).toBe('Push');
+      expect(axisOf(customExercise('Hindu Calisthenic Flow', { pattern: 'Lunge / Single Leg' }), 'Hindu Calisthenic Flow')).toBe('Single leg');
+      expect(axisOf(customExercise('Hindu Calisthenic Flow', { pattern: 'Breathing' }), 'Hindu Calisthenic Flow')).toBe('Mobility & breathing');
+    });
   });
 });

@@ -1,7 +1,12 @@
 import {
   ClientProfile,
   DayWorkout,
+  Equipment,
   Exercise,
+  MovementPattern,
+  PlaneOfMotion,
+  ProgramPhase,
+  BodyPart,
   SetLog,
   Workout,
   WorkoutBlock,
@@ -196,18 +201,35 @@ export function restAfterExercise(
   return index >= 0 && !blocks[index + 1]?.supersetWithPrevious;
 }
 
+/** Classification reuses the existing taxonomy: an explicit pattern keeps
+ * progression analytics (axisOf / patternSpectrum) classifying the movement,
+ * while an empty pattern keeps the existing name-based fallback. */
+export interface CustomExerciseClassification {
+  bodyPart?: BodyPart;
+  pattern?: MovementPattern;
+  equipment?: Equipment;
+  plane?: PlaneOfMotion;
+  phase?: ProgramPhase;
+}
+
 /** A coach-created exercise with a deterministic ID. Same name → same ID,
- * so repeated creation never produces duplicates in the exercise library. */
-export function customExercise(input: string): Exercise {
+ * so repeated creation never produces duplicates in the exercise library and
+ * every logged result of that name stays attached to it. Classification never
+ * changes the ID: editing the classification updates future uses only. */
+export function customExercise(input: string, classification?: CustomExerciseClassification): Exercise {
   const name = input.replace(/\s+/g, ' ').trim();
   if (name.length < 2 || name.length > 120 || /[\u0000-\u001F\u007F]/.test(input)) {
     throw new Error('Enter a movement name between 2 and 120 characters.');
   }
+  const c = classification ?? {};
   return {
     id: `manual:${name.toLocaleLowerCase('en-US')}`,
     name,
-    bodyPart: 'Full Body',
-    equipment: 'Other',
+    bodyPart: c.bodyPart ?? 'Full Body',
+    equipment: c.equipment ?? 'Other',
+    ...(c.pattern ? { pattern: c.pattern } : {}),
+    ...(c.plane ? { plane: c.plane } : {}),
+    ...(c.phase ? { phase: c.phase } : {}),
     cues: [],
     isCustom: true,
     source: 'coach'
@@ -217,8 +239,8 @@ export function customExercise(input: string): Exercise {
 /** A free-text exercise lives in the workout itself; it is not added to the
  * coach's shared exercise library. Deterministic names keep workout history
  * meaningful across sessions and copied workout dates. */
-export function customWorkoutBlock(input: string): WorkoutBlock {
-  return defaultBlockFor(customExercise(input));
+export function customWorkoutBlock(input: string, classification?: CustomExerciseClassification): WorkoutBlock {
+  return defaultBlockFor(customExercise(input, classification));
 }
 
 export function blankWorkout(date: string): Workout {
