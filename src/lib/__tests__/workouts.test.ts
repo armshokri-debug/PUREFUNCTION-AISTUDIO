@@ -268,7 +268,7 @@ describe('history & copying', () => {
 
   it('leaves an occupied destination workout byte-identical in the default copy mode', () => {
     const occupied: Workout = {
-      ...wo('2026-10-28', { status: 'planned' }),
+      ...wo('2026-10-26', { status: 'planned' }),
       id: 'occupied-kept',
       title: 'Coach wrote this',
       focus: 'Carry',
@@ -276,7 +276,7 @@ describe('history & copying', () => {
       durationMin: 35,
       blocks: [
         {
-          ...wo('2026-10-28').blocks[0],
+          ...wo('2026-10-26').blocks[0],
           id: 'occupied-block',
           notes: 'Do not relabel me',
           loggedSets: [
@@ -288,18 +288,19 @@ describe('history & copying', () => {
         }
       ]
     };
+    // Monday 19th copies to Monday 26th, which already holds the coach's day.
     const source = upsertWorkout(baseClient, wo('2026-10-19'));
     const c = upsertWorkout(source, occupied);
-    const snapshot = JSON.stringify(workoutOn(c, '2026-10-28'));
+    const snapshot = JSON.stringify(workoutOn(c, '2026-10-26'));
     const r = copyWeek(c, '2026-10-19', '2026-10-26');
     expect(r.copied).toBe(0);
     expect(r.skipped).toBe(1);
     // Default copy mode never touches the occupied day: same ID, title, notes,
     // block IDs, logged results and coach metadata.
-    expect(JSON.stringify(workoutOn(r.client, '2026-10-28'))).toBe(snapshot);
-    // The explicit replace mode keeps its own guard: an occupied day is still
-    // skipped unless the caller asks for replacement, and results block it.
-    expect(JSON.stringify(workoutOn(copyWeek(c, '2026-10-19', '2026-10-26', true).client, '2026-10-28'))).toBe(snapshot);
+    expect(JSON.stringify(workoutOn(r.client, '2026-10-26'))).toBe(snapshot);
+    // The explicit replace mode keeps its own guard: recorded results still stop
+    // it, so the occupied day survives that path too.
+    expect(JSON.stringify(workoutOn(copyWeek(c, '2026-10-19', '2026-10-26', true).client, '2026-10-26'))).toBe(snapshot);
   });
 
   it('moves a planned workout to an empty day without losing its prescription or ID', () => {
