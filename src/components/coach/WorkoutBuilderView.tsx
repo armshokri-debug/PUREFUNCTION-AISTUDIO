@@ -43,6 +43,7 @@ import {
   formatPerformance,
   formatWeekRange,
   lastPerformance,
+  parseReps,
   workoutExerciseGroups,
   parseISODate,
   removeWorkout,
@@ -97,7 +98,10 @@ const SetsInput: React.FC<{ value: number; onCommit: (n: number) => void }> = ({
 const RepsInput: React.FC<{ value: string; onCommit: (text: string) => void }> = ({ value, onCommit }) => {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
-  return <input aria-label="Reps" value={draft} placeholder="8-10" className={numInput}
+  // Time prescriptions ("30s", "45 sec") drive duration inputs for the client,
+  // so the placeholder teaches the format instead of showing a rep range.
+  const timed = parseReps(draft).kind === 'time' || parseReps(value).kind === 'time';
+  return <input aria-label="Reps" value={draft} placeholder={timed ? 'Time per set, e.g. 30s' : '8-10'} className={numInput}
     onChange={(event) => setDraft(event.target.value)}
     onBlur={() => { if (draft !== value) onCommit(draft); }}
     onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} />;
@@ -569,6 +573,11 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                           <div className="min-w-0">
                             <div className="text-sm sm:text-base font-semibold text-[#111827] leading-snug">{b.name}</div>
                             {b.exerciseId.startsWith('manual:') && <div className="text-[11px] text-gray-500 mt-0.5">Custom exercise</div>}
+                            {parseReps(b.reps).kind === 'time' && (
+                              <div className="mt-0.5 inline-flex items-center rounded-full bg-[#FFF4CF] px-2 py-0.5 text-[10px] font-bold text-[#92400E]" role="status">
+                                Time-based — the client logs duration per set
+                              </div>
+                            )}
                             {last && (
                               <div className="text-[11px] text-gray-500 mt-0.5">
                                 Last ({formatDate(last.date)}): {formatPerformance(last)}

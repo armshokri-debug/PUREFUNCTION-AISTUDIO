@@ -284,6 +284,17 @@ const today = iso(new Date());
   await repsField.blur();
   ok(await waitForSavedWorkout(w.id, 'reps', '8-10'), 'repetition range persists');
 
+  // Time-based prescriptions teach the format and mark the block: the client
+  // logs duration per set through the existing duration inputs.
+  await repsField.fill('30s');
+  await repsField.blur();
+  ok(await waitForSavedWorkout(w.id, 'reps', '30s'), 'time prescription persists');
+  ok(await C.getByText(/Time-based — the client logs duration/i).first().isVisible(), 'time-based badge shows on the block');
+  ok((await C.locator('input[placeholder="Time per set, e.g. 30s"]').count()) === 1, 'reps field teaches the time format');
+  await repsField.fill('8-10');
+  await repsField.blur();
+  ok(await waitForSavedWorkout(w.id, 'reps', '8-10'), 'rep prescription restored after the time affordance check');
+
   // Offline edits must remain local until reconnection, then persist without reload.
   await goOffline(C);
   await setsField.fill('5');
