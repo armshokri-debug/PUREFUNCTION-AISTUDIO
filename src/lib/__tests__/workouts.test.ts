@@ -786,7 +786,8 @@ describe('progress report', () => {
     });
 
     it('refuses when the target block was removed, and writes nothing', () => {
-      expect(applyCustomEditor([base], replaceEditor, draft)).toEqual({ ok: false, reason: 'block-removed' });
+      expect(applyCustomEditor([base], { ...replaceEditor, blockId: 'b-removed' }, draft))
+        .toEqual({ ok: false, reason: 'block-removed' });
     });
 
     it('refuses replacement once any result exists on the target block', () => {
@@ -811,11 +812,15 @@ describe('progress report', () => {
     });
 
     it('refuses a duplicate movement name and never mutates its inputs', () => {
-      const workouts = [base];
-      const frozen = JSON.stringify(workouts);
-      expect(applyCustomEditor(workouts, replaceEditor, { ...draft, name: 'goblet   squat' }))
+      // The movement being replaced never blocks itself, so the duplicate is
+      // another block sharing the new display name.
+      const two: Workout = { ...base, blocks: [
+        { ...base.blocks[0], id: 'b-second', name: 'Bulgarian Split Squat', exerciseId: 'ex-sls', sets: 3, reps: '10-12', loadKg: 15, restSec: 60, notes: '', loggedSets: emptySets(3, 15) }
+      ] };
+      const frozen = JSON.stringify([two]);
+      expect(applyCustomEditor([two], { ...replaceEditor, blockId: 'b-second' }, { ...draft, name: 'goblet   squat' }))
         .toEqual({ ok: false, reason: 'duplicate-name' });
-      expect(JSON.stringify(workouts)).toBe(frozen);
+      expect(JSON.stringify([two])).toBe(frozen);
     });
 
     it('applies a replacement in place with identity, order, superset and prescribed load kept', () => {
