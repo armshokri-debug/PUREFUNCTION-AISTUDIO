@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { ClientProfile, Workout } from '../../types';
+import { ClientProfile, Workout, WorkoutBlock } from '../../types';
 import {
   addDays,
+  blockIsReplaceable,
   copyWeek,
   customExercise,
   customWorkoutBlock,
   cloneWorkout,
   effectiveStatus,
+  emptySets,
+  hasDuplicateBlockName,
   lastPerformance,
   migrateClient,
   orderLabels,
@@ -261,6 +264,42 @@ describe('history & copying', () => {
     // The planned destination is unchanged — no appended blocks.
     const mon = workoutOn(r.client, '2026-10-26')!;
     expect(mon.blocks).toEqual(wo('2026-10-26', { status: 'planned' }).blocks);
+  });
+
+  it('leaves an occupied destination workout byte-identical in the default copy mode', () => {
+    const occupied: Workout = {
+      ...wo('2026-10-28', { status: 'planned' }),
+      id: 'occupied-kept',
+      title: 'Coach wrote this',
+      focus: 'Carry',
+      coachNotes: 'Keep this session as written',
+      durationMin: 35,
+      blocks: [
+        {
+          ...wo('2026-10-28').blocks[0],
+          id: 'occupied-block',
+          notes: 'Do not relabel me',
+          loggedSets: [
+            { setNumber: 1, kg: 32.5, reps: 8, completed: true, durationSec: 45 },
+            { setNumber: 2, kg: null, reps: null, completed: false }
+          ],
+          rpe: 8,
+          clientNote: 'Felt heavy'
+        }
+      ]
+    };
+    const source = upsertWorkout(baseClient, wo('2026-10-19'));
+    const c = upsertWorkout(source, occupied);
+    const snapshot = JSON.stringify(workoutOn(c, '2026-10-28'));
+    const r = copyWeek(c, '2026-10-19', '2026-10-26');
+    expect(r.copied).toBe(0);
+    expect(r.skipped).toBe(1);
+    // Default copy mode never touches the occupied day: same ID, title, notes,
+    // block IDs, logged results and coach metadata.
+    expect(JSON.stringify(workoutOn(r.client, '2026-10-28'))).toBe(snapshot);
+    // The explicit replace mode keeps its own guard: an occupied day is still
+    // skipped unless the caller asks for replacement, and results block it.
+    expect(JSON.stringify(workoutOn(copyWeek(c, '2026-10-19', '2026-10-26', true).client, '2026-10-28'))).toBe(snapshot);
   });
 
   it('moves a planned workout to an empty day without losing its prescription or ID', () => {
@@ -648,6 +687,75 @@ describe('progress report', () => {
       expect(axisOf(customExercise('Hindu Calisthenic Flow', { pattern: 'Push' }), 'Hindu Calisthenic Flow')).toBe('Push');
       expect(axisOf(customExercise('Hindu Calisthenic Flow', { pattern: 'Lunge / Single Leg' }), 'Hindu Calisthenic Flow')).toBe('Single leg');
       expect(axisOf(customExercise('Hindu Calisthenic Flow', { pattern: 'Breathing' }), 'Hindu Calisthenic Flow')).toBe('Mobility & breathing');
+    });
+  });
+
+  describe('workout-only replacement safety', () => {
+    const planned = () => wo('2026-12-20');
+    const withBlock = (patch: Partial<WorkoutBlock>): Workout => {
+      const w = planned();
+      return { ...w, blocks: [{ ...w.blocks[0], ...patch }] };
+    };
+
+    it('allows replacing a movement with no recorded result of any kind', () => {
+      expect(blockIsReplaceable(planned(), planned().blocks[0])).toBe(true);
+      // Prescribed load only: the untouched placeholder sets are not results.
+      const loaded = withBlock({ loadKg: 40, loggedSets: emptySets(3, 40) });
+      expect(blockIsReplaceable(loaded, loaded.blocks[0])).toBe(true);
+    });
+
+    it('refuses when a set is completed or partially logged', () => {
+      const completed = withBlock({ loggedSets: [{ setNumber: 1, kg: 40, reps: 8, completed: true }] });
+      expect(blockIsReplaceable(completed, completed.blocks[0])).toBe(false);
+      // Partially logged: reps recorded but the set not ticked off yet.
+      const partial = withBlock({ loggedSets: [{ setNumber: 1, kg: 40, reps: 6, completed: false }] });
+      expect(blockIsReplaceable(partial, partial.blocks[0])).toBe(false);
+    });
+
+    it('refuses when a time-based result was recorded', () => {
+      // A timed set is a result even before it is marked complete.
+      const timed = withBlock({ loggedSets: [{ setNumber: 1, kg: null, reps: null, completed: false, durationSec: 45 }] });
+      expect(blockIsReplaceable(timed, timed.blocks[0])).toBe(false);
+      const perSide = withBlock({ loggedSets: [{ setNumber: 1, kg: null, reps: null, completed: false, durationLeftSec: 30, durationRightSec: 31 }] });
+      expect(blockIsReplaceable(perSide, perSide.blocks[0])).toBe(false);
+    });
+
+    it('refuses when the client changed a load away from the prescription', () => {
+      const heavier = withBlock({ loadKg: 40, loggedSets: [{ setNumber: 1, kg: 45, reps: null, completed: false }] });
+      expect(blockIsReplaceable(heavier, heavier.blocks[0])).toBe(false);
+      // The prescription itself is not a result: the same load is allowed.
+      const same = withBlock({ loadKg: 40, loggedSets: [{ setNumber: 1, kg: 40, reps: null, completed: false }] });
+      expect(blockIsReplaceable(same, same.blocks[0])).toBe(true);
+    });
+
+    it('refuses when RPE, pain or a client note exists', () => {
+      for (const patch of [{ rpe: 8 }, { pain: true }, { clientNote: 'Sharp pain on the left' }]) {
+        const w = withBlock(patch);
+        expect(blockIsReplaceable(w, w.blocks[0])).toBe(false);
+      }
+    });
+
+    it('refuses once the session itself carries results', () => {
+      const completed = { ...planned(), status: 'completed' as const };
+      expect(blockIsReplaceable(completed, completed.blocks[0])).toBe(false);
+      const stamped = { ...planned(), completedAt: '2026-12-20T10:00:00.000Z' };
+      expect(blockIsReplaceable(stamped, stamped.blocks[0])).toBe(false);
+      const rated = { ...planned(), sessionRpe: 7 };
+      expect(blockIsReplaceable(rated, rated.blocks[0])).toBe(false);
+      const feedback = { ...planned(), clientFeedback: 'Felt strong' };
+      expect(blockIsReplaceable(feedback, feedback.blocks[0])).toBe(false);
+    });
+
+    it('detects a duplicate movement name, ignoring case and spacing', () => {
+      const blocks = [wo('2026-12-20').blocks[0], { ...wo('2026-12-20').blocks[0], id: 'b-two', name: 'Wall  Sit' }];
+      expect(hasDuplicateBlockName(blocks, 'wall sit')).toBe(true);
+      expect(hasDuplicateBlockName(blocks, '  WALL   SIT ')).toBe(true);
+      // The movement being replaced never blocks itself, but others still do.
+      expect(hasDuplicateBlockName(blocks, 'Wall Sit', 'b-two')).toBe(false);
+      expect(hasDuplicateBlockName(blocks, 'Goblet Squat', 'b-two')).toBe(true);
+      expect(hasDuplicateBlockName([blocks[0]], 'Goblet Squat', blocks[0].id)).toBe(false);
+      expect(hasDuplicateBlockName(blocks, 'Single-leg RDL')).toBe(false);
+      expect(hasDuplicateBlockName(blocks, '   ')).toBe(false);
     });
   });
 });

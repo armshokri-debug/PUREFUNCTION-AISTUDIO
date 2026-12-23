@@ -297,6 +297,35 @@ export function hasResults(w: Workout): boolean {
   );
 }
 
+/** One movement may be relabelled only while it carries no result of any kind:
+ * no completed or partially logged set, no timed result, no changed load, no
+ * RPE, pain or client note, and no session-level result that would then
+ * describe a different movement. Everything else keeps its recorded history. */
+export function blockIsReplaceable(workout: Workout, block: WorkoutBlock): boolean {
+  return (
+    workout.status === 'planned' &&
+    !workout.completedAt &&
+    workout.sessionRpe == null &&
+    !workout.clientFeedback?.trim() &&
+    !block.rpe &&
+    !block.pain &&
+    !block.clientNote?.trim() &&
+    !block.loggedSets.some(
+      (s) => s.completed || s.reps != null || hasSetDuration(s) || (s.kg != null && s.kg !== block.loadKg)
+    )
+  );
+}
+
+/** Two movements sharing one display name would make the client's history and
+ * the coach's log ambiguous, so a custom name must be unique in a workout. */
+const normalizeBlockName = (name: string) => name.replace(/\s+/g, ' ').trim().toLocaleLowerCase('en-US');
+
+export function hasDuplicateBlockName(blocks: WorkoutBlock[], name: string, exceptId?: string): boolean {
+  const key = normalizeBlockName(name);
+  if (!key) return false;
+  return blocks.some((b) => b.id !== exceptId && normalizeBlockName(b.name) === key);
+}
+
 export function workoutOn(client: ClientProfile, date: string): Workout | undefined {
   return (client.workouts ?? []).find((w) => w.date === date);
 }
