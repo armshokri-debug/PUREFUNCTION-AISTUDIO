@@ -9,7 +9,7 @@ import {
   ProgramTemplate
 } from '../../lib/programTemplates';
 import { formatWeight } from '../../lib/units';
-import { orderLabels, todayISO } from '../../lib/workouts';
+import { addDays, orderLabels, todayISO } from '../../lib/workouts';
 import { StandaloneTemplateBuilder } from './StandaloneTemplateBuilder';
 import { ProgramTemplateEditor } from './ProgramTemplateEditor';
 
@@ -73,9 +73,10 @@ export const ProgramTemplates: React.FC<{
   clients: ClientProfile[];
   client?: ClientProfile;
   onApply: (template: ProgramTemplate, ids: string[], start: string) => Promise<{ copied: number; skipped: number }>;
+  onCopyWorkout?: (template: ProgramTemplate, dayOffset: number, clientId: string, date: string) => Promise<{ copied: number; skipped: number }>;
   onFlush?: () => Promise<boolean>;
   blankRequest?: number;
-}> = ({ clients, client, onApply, onFlush, blankRequest = 0 }) => {
+}> = ({ clients, client, onApply, onCopyWorkout, onFlush, blankRequest = 0 }) => {
   const { templates, designerNames, ready, loading, error, reload, save, update, remove } = useProgramTemplates();
   const [name, setName] = useState('');
   const [templateQuery, setTemplateQuery] = useState('');
@@ -99,6 +100,11 @@ export const ProgramTemplates: React.FC<{
   const [savingDuplicate, setSavingDuplicate] = useState(false);
   const [duplicateError, setDuplicateError] = useState<string | null>(null);
   const savingDuplicateRef = useRef(false);
+  // Copy-one-workout editor in the preview: keyed by template day, so two
+  // forms never fight over one destination day.
+  const [copyTarget, setCopyTarget] = useState<{ offset: number; workoutId: string; clientId: string; date: string } | null>(null);
+  const [copyBusy, setCopyBusy] = useState(false);
+  const firstTemplateOffset = selected ? Math.min(...selected.days.map(d => d.offset)) : 0;
   const lastBlankRequest = useRef(blankRequest);
   useEffect(() => {
     if (!ready || blankRequest === lastBlankRequest.current) return;
@@ -166,6 +172,25 @@ export const ProgramTemplates: React.FC<{
       setFeedback(`Applied ${preview.copied} workouts to ${activeTargets.length} clients. ${preview.skipped} already applied.`);
     } catch (e) { setFeedback(e instanceof Error ? e.message : 'Unable to apply template.'); }
     finally { setBusy(false); }
+  };
+  const copyWorkoutToClient = async (offset: number, clientId: string, date: string) => {
+    if (!selected || !onCopyWorkout || operationLocked || copyBusy) return;
+    try {
+      setCopyBusy(true);
+      const preview = await onCopyWorkout(selected, offset, clientId, date);
+      if (onFlush && preview.copied > 0) {
+        const saved = await onFlush();
+        if (!saved) {
+          setFeedback('Workouts could not be saved to the server yet. Retry save before leaving.');
+          return;
+        }
+      }
+      setCopyTarget(null);
+      setFeedback(preview.copied > 0
+        ? `Copied to ${clients.find(c => c.id === clientId)?.name ?? 'the client'} on ${date}.`
+        : 'That day already has a workout, so nothing was copied or overwritten.');
+    } catch (e) { setFeedback(e instanceof Error ? e.message : 'Could not copy this workout.'); }
+    finally { setCopyBusy(false); }
   };
   const startEditing = () => {
     if (!selected || operationLocked || savingEditRef.current) return;
@@ -495,6 +520,47 @@ export const ProgramTemplates: React.FC<{
                                     );
                                   })}
                                 </ul>
+                              )}
+                              {onCopyWorkout && clients.length > 0 && (
+                                <div className="pt-1.5 border-t border-gray-100 min-w-0">
+                                  {copyTarget && copyTarget.offset === (day?.offset ?? -1) ? (
+                                    <div className="flex flex-wrap items-end gap-2 min-w-0">
+                                      <label className="text-xs font-semibold text-gray-600 min-w-[9rem] flex-1 min-w-0">Copy to client
+                                        <select aria-label={`Copy ${title} to client`} disabled={copyBusy}
+                                          className="mt-1 block w-full min-h-[44px] border rounded-xl px-3 text-base"
+                                          value={copyTarget.clientId}
+                                          onChange={e => setCopyTarget(prev => prev && prev.offset === copyTarget.offset
+                                            ? { ...prev, clientId: e.target.value } : prev)}>
+                                          <option value="">Choose client</option>
+                                          {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                                        </select>
+                                      </label>
+                                      <label className="text-xs font-semibold text-gray-600 min-w-0">Date
+                                        <input aria-label={`Copy ${title} to date`} type="date" disabled={copyBusy}
+                                          className="mt-1 block min-h-[44px] border rounded-xl px-3 text-base"
+                                          value={copyTarget.date}
+                                          onChange={e => setCopyTarget(prev => prev && prev.offset === copyTarget.offset
+                                            ? { ...prev, date: e.target.value } : prev)} />
+                                      </label>
+                                      <button type="button" disabled={copyBusy || operationLocked || !copyTarget.clientId || !copyTarget.date}
+                                        onClick={() => void copyWorkoutToClient(copyTarget.offset, copyTarget.clientId, copyTarget.date)}
+                                        className="min-h-[44px] pf-program-secondary">Copy workout</button>
+                                      <button type="button" onClick={() => setCopyTarget(null)} disabled={copyBusy}
+                                        className="min-h-[44px] text-xs font-semibold text-gray-600 underline">Cancel</button>
+                                    </div>
+                                  ) : (
+                                    <button type="button" aria-label={`Copy ${title} to a client`} disabled={operationLocked || copyBusy}
+                                      onClick={() => setCopyTarget({
+                                        offset: day?.offset ?? -1,
+                                        workoutId: workout?.id ?? '',
+                                        clientId: client?.id ?? '',
+                                        date: addDays(startDate, (day?.offset ?? 0) - firstTemplateOffset)
+                                      })}
+                                      className="min-h-[44px] text-xs font-semibold text-[#111827] underline">
+                                      Copy to a client
+                                    </button>
+                                  )}
+                                </div>
                               )}
                             </li>
                           );

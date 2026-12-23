@@ -17,9 +17,10 @@ interface ProgramsViewProps {
   syncState?: SyncState;
   onFlush?: () => Promise<boolean>;
   onApplyTemplate: (template: ProgramTemplate, ids: string[], start: string) => Promise<{ copied: number; skipped: number }>;
+  onCopyTemplateWorkout?: (template: ProgramTemplate, dayOffset: number, clientId: string, date: string) => Promise<{ copied: number; skipped: number }>;
   onAssigned?: () => void;
 }
-const LegacyProgramsView: React.FC<ProgramsViewProps> = ({ clients, client, onSelectClientId, onUpdateClient, onApplyTemplate, syncState, onFlush }) => {
+const LegacyProgramsView: React.FC<ProgramsViewProps> = ({ clients, client, onSelectClientId, onUpdateClient, onApplyTemplate, onCopyTemplateWorkout, syncState, onFlush }) => {
   const builderRef = useRef<HTMLDivElement>(null);
   const templateRef = useRef<HTMLDivElement>(null);
   const [blankRequest, setBlankRequest] = useState(0);
@@ -45,7 +46,7 @@ const LegacyProgramsView: React.FC<ProgramsViewProps> = ({ clients, client, onSe
       </select><button type="button" className="pf-gold-action pf-glass-button min-h-[44px] rounded-full px-4 inline-flex items-center gap-2 font-semibold text-sm" onClick={openBlank}><Plus className="w-4 h-4"/> New program</button></div>
     </div>
     <div className="pf-program-create"><span className="font-bold">Create program</span><button type="button" onClick={() => scrollToWorkspaceControl(templateRef.current)} className="pf-program-primary"><Layers className="w-4 h-4"/> From template</button><button type="button" className="pf-program-secondary" onClick={openBlank}><Plus className="w-4 h-4"/> Blank</button><button type="button" onClick={() => scrollToWorkspaceControl(builderRef.current)} className="pf-program-secondary"><CalendarDays className="w-4 h-4"/> Client calendar</button></div>
-    <div ref={templateRef}><ProgramTemplates key={client.id} blankRequest={blankRequest} clients={clients} client={client} onApply={onApplyTemplate} onFlush={onFlush} /></div>
+    <div ref={templateRef}><ProgramTemplates key={client.id} blankRequest={blankRequest} clients={clients} client={client} onApply={onApplyTemplate} onCopyWorkout={onCopyTemplateWorkout} onFlush={onFlush} /></div>
     <div ref={builderRef} className="pf-embed pf-programs pf-program-calendar"><div className="pf-program-calendar-title"><h2 className="text-lg font-bold">Program for {client.name.split(' ')[0]}</h2></div>
       <WorkoutBuilderView clients={[client]} client={client} onSelectClientId={() => {}} onUpdateClient={onUpdateClient} syncState={syncState} onFlush={onFlush} />
     </div>

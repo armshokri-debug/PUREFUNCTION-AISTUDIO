@@ -60,7 +60,7 @@ import { ProgramsView } from './components/coach/ProgramsView';
 import { ProgramTemplates } from './components/coach/ProgramTemplates';
 import { TrainerProgramLibrary } from './components/coach/TrainerProgramLibrary';
 import { CoachMessages, ClientMessages, useUnreadCount } from './components/MessagesView';
-import { ProgramTemplate, applyProgramTemplate } from './lib/programTemplates';
+import { ProgramTemplate, applyProgramTemplate, copyTemplateWorkoutToClient } from './lib/programTemplates';
 import { canCreateTestClient, createTestClient } from './lib/testClient';
 import { NutritionTodayCard } from './components/NutritionPanel';
 import { CoachNotesCard } from './components/client/CoachNotesCard';
@@ -541,6 +541,17 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
     return applied;
   };
 
+  const handleCopyTemplateWorkout = async (template: ProgramTemplate, dayOffset: number, clientId: string, date: string) => {
+    if (loadClient && !(await loadClient(clientId))) throw Error('Unable to load the selected client. Try again.');
+    let copied: { copied: number; skipped: number } = { copied: 0, skipped: 0 };
+    setClients((prev) => {
+      const result = copyTemplateWorkoutToClient(prev, template, dayOffset, clientId, date);
+      copied = result;
+      return result.clients;
+    });
+    return copied;
+  };
+
   const handleAddExerciseToClientWorkout = async (
     clientId: string,
     date: string,
@@ -926,6 +937,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 syncState={profile ? store.sync : undefined}
                 onFlush={profile ? store.flush : undefined}
                 onApplyTemplate={handleApplyTemplate}
+                onCopyTemplateWorkout={handleCopyTemplateWorkout}
                 onAssigned={() => void store.refreshRoster(selectedClient.id)}
               />
             )}

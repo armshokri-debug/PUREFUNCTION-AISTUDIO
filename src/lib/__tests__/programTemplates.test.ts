@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createClientProfile } from '../clients';
 import { blankWorkout, upsertWorkout } from '../workouts';
-import { applyProgramTemplate, createProgramTemplate, duplicateProgramTemplate, ProgramTemplate } from '../programTemplates';
+import { applyProgramTemplate, copyTemplateWorkoutToClient, createProgramTemplate, duplicateProgramTemplate, ProgramTemplate } from '../programTemplates';
 
 const client = (name: string) => createClientProfile({ name, email: `${name}@example.invalid`, phaseNumber: 1, phaseName: 'Reposition' });
 
@@ -41,6 +41,58 @@ describe('program templates', () => {
   });
   it('rejects empty source periods', () => {
     expect(() => createProgramTemplate(client('empty'), 'No workouts', 'program', '2026-11-02')).toThrow('No workouts');
+  });
+
+  describe('copy one template workout to a client', () => {
+    const template: ProgramTemplate = {
+      id: 'tpl-1', name: 'Basics', scope: 'week', createdAt: '2026-12-01',
+      days: [
+        { offset: 0, workout: { ...blankWorkout('2026-12-07'), id: 'tw-mon', title: 'Upper Push', blocks: blankWorkout('2026-12-07').blocks.map(b => ({ ...b, notes: 'Control the tempo' })) } },
+        { offset: 2, workout: { ...blankWorkout('2026-12-09'), id: 'tw-wed', title: 'Lower Pull' } }
+      ]
+    };
+
+    it('copies one workout to the chosen client and date with its exact prescription', () => {
+      const recipient = client('recipient');
+      const result = copyTemplateWorkoutToClient([recipient], template, 0, recipient.id, '2026-12-14');
+      expect(result.copied).toBe(1);
+      expect(result.skipped).toBe(0);
+      const copied = result.clients[0].workouts?.find(w => w.date === '2026-12-14');
+      expect(copied?.title).toBe('Upper Push');
+      expect(copied?.status).toBe('planned');
+      expect(copied?.blocks[0].notes).toBe('Control the tempo');
+      expect(copied?.blocks[0].loggedSets.every(s => !s.completed)).toBe(true);
+      // The other client is untouched, and the template stays byte-for-byte.
+      expect(JSON.stringify(template)).toBe(JSON.stringify({
+        id: 'tpl-1', name: 'Basics', scope: 'week', createdAt: '2026-12-01',
+        days: [
+          { offset: 0, workout: { ...blankWorkout('2026-12-07'), id: 'tw-mon', title: 'Upper Push', blocks: blankWorkout('2026-12-07').blocks.map(b => ({ ...b, notes: 'Control the tempo' })) } },
+          { offset: 2, workout: { ...blankWorkout('2026-12-09'), id: 'tw-wed', title: 'Lower Pull' } }
+        ]
+      }));
+      // Only one client was written.
+      expect(result.clients).toHaveLength(1);
+    });
+
+    it('skips an occupied destination day and never overwrites it', () => {
+      const target = upsertWorkout(client('target'), { ...blankWorkout('2026-12-14'), title: 'Coach-made plan', blocks: [{ ...blankWorkout('2026-12-14').blocks[0], notes: 'Keep this one' }] });
+      const before = JSON.stringify(target.workouts);
+      const result = copyTemplateWorkoutToClient([target], template, 0, target.id, '2026-12-14');
+      expect(result.copied).toBe(0);
+      expect(result.skipped).toBe(1);
+      expect(JSON.stringify(result.clients[0].workouts)).toBe(before);
+    });
+
+    it('does not touch other clients and refuses unknown days or invalid dates', () => {
+      const a = client('a');
+      const b = client('b');
+      const untouched = copyTemplateWorkoutToClient([a, b], template, 2, a.id, '2026-12-16');
+      expect(untouched.copied).toBe(1);
+      expect(untouched.clients[1].workouts).toBeUndefined();
+      expect(() => copyTemplateWorkoutToClient([a], template, 5, a.id, '2026-12-16')).toThrow('Choose a workout');
+      expect(() => copyTemplateWorkoutToClient([a], template, 0, a.id, '2026-2-31')).toThrow('Choose a valid date');
+      expect(() => copyTemplateWorkoutToClient([a], template, 0, 'nobody', '2026-12-16').copied).toBe(0);
+    });
   });
 
   it('captures a 12-week program with correct day offsets', () => {
