@@ -376,7 +376,11 @@ export const ProgramTemplateEditor: React.FC<{
                   <label className="min-w-[9rem] text-xs font-medium text-gray-600">Pattern
                     <select className={fieldCls} aria-label={`Movement pattern for ${workoutTitle} custom exercise`} disabled={saving}
                       value={customClass[workout.id]?.pattern ?? ''}
-                      onChange={e => setCustomClass(prev => ({ ...prev, [workout.id]: { pattern: '', bodyPart: '', equipment: '', ...prev[workout.id], pattern: e.target.value } }))}>
+                      onChange={e => setCustomClass(prev => ({ ...prev, [workout.id]: {
+                        pattern: e.target.value,
+                        bodyPart: prev[workout.id]?.bodyPart ?? '',
+                        equipment: prev[workout.id]?.equipment ?? ''
+                      } }))}>
                       <option value="">Auto from name</option>
                       {PATTERNS.map(p => <option key={p} value={p}>{p}</option>)}
                     </select>
@@ -384,7 +388,11 @@ export const ProgramTemplateEditor: React.FC<{
                   <label className="min-w-[8rem] text-xs font-medium text-gray-600">Body part
                     <select className={fieldCls} aria-label={`Body part for ${workoutTitle} custom exercise`} disabled={saving}
                       value={customClass[workout.id]?.bodyPart ?? ''}
-                      onChange={e => setCustomClass(prev => ({ ...prev, [workout.id]: { pattern: '', bodyPart: '', equipment: '', ...prev[workout.id], bodyPart: e.target.value } }))}>
+                      onChange={e => setCustomClass(prev => ({ ...prev, [workout.id]: {
+                        pattern: prev[workout.id]?.pattern ?? '',
+                        bodyPart: e.target.value,
+                        equipment: prev[workout.id]?.equipment ?? ''
+                      } }))}>
                       <option value="">Auto</option>
                       {BODY_PARTS.map(p => <option key={p} value={p}>{p}</option>)}
                     </select>
@@ -392,7 +400,11 @@ export const ProgramTemplateEditor: React.FC<{
                   <label className="min-w-[9rem] text-xs font-medium text-gray-600">Equipment
                     <select className={fieldCls} aria-label={`Equipment for ${workoutTitle} custom exercise`} disabled={saving}
                       value={customClass[workout.id]?.equipment ?? ''}
-                      onChange={e => setCustomClass(prev => ({ ...prev, [workout.id]: { pattern: '', bodyPart: '', equipment: '', ...prev[workout.id], equipment: e.target.value } }))}>
+                      onChange={e => setCustomClass(prev => ({ ...prev, [workout.id]: {
+                        pattern: prev[workout.id]?.pattern ?? '',
+                        bodyPart: prev[workout.id]?.bodyPart ?? '',
+                        equipment: e.target.value
+                      } }))}>
                       <option value="">Other</option>
                       {EQUIPMENT.map(p => <option key={p} value={p}>{p}</option>)}
                     </select>
