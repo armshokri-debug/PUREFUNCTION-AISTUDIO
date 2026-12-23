@@ -102,6 +102,16 @@ cross-organization / no-membership denials are unchanged.
    roster, opens the client, creates and assigns workouts, cannot see private
    notes/assessments/messages, and access disappears after revocation.
 
+## Frontend activation (separate approval; outside this SQL window)
+
+This package ships no frontend byte. The next frontend release goes out through
+§4 of `docs/CONTABO_RELEASE_PROCEDURE.md` on the signed chain
+(`database=retain`: prepare → seal → a separate activation approval), or, for
+the GitHub Pages build, with the manual `Deploy to GitHub Pages` dispatch on
+`main` carrying its full reviewed commit SHA as `reviewed_sha` — a wrong branch
+or a short/mismatching SHA fails before building. Neither path depends on this
+SQL, so the two approvals cannot block each other.
+
 ## Rollback
 
 `psql -X -v ON_ERROR_STOP=1 -f supabase/proposals/shared_client_access_rollback.sql`
