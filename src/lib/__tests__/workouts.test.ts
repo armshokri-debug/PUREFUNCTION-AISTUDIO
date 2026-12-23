@@ -815,6 +815,7 @@ describe('progress report', () => {
       // The movement being replaced never blocks itself, so the duplicate is
       // another block sharing the new display name.
       const two: Workout = { ...base, blocks: [
+        base.blocks[0],
         { ...base.blocks[0], id: 'b-second', name: 'Bulgarian Split Squat', exerciseId: 'ex-sls', sets: 3, reps: '10-12', loadKg: 15, restSec: 60, notes: '', loggedSets: emptySets(3, 15) }
       ] };
       const frozen = JSON.stringify([two]);
