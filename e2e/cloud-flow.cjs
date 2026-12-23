@@ -497,6 +497,87 @@ const today = iso(new Date());
   await R.getByRole('heading', { name: 'Romanian Deadlift' }).waitFor({ timeout: 8000 }).catch(() => {});
   ok(await R.getByRole('heading', { name: 'Romanian Deadlift' }).isVisible(), 'coach change appears live on the client’s phone');
 
+  // Workout-only custom prescription: explicit form, exact fields, client
+  // visibility, reload persistence, and a safe in-place replacement that never
+  // touches the shared exercise library.
+  const libraryBeforeCustom = JSON.stringify(mock.db.exercises);
+  // Wait for the saved block instead of a fixed delay: the label can already be
+  // lit from an earlier save.
+  const waitForBlock = async (matches) => {
+    const stop = Date.now() + 10_000;
+    while (Date.now() < stop) {
+      const block = mock.db.workouts.find((x) => x.id === w.id)?.data.blocks.find(matches);
+      if (block) return block;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return undefined;
+  };
+  await C.getByRole('button', { name: 'Custom Exercise', exact: true }).click();
+  await C.getByLabel('Custom exercise name', { exact: true }).fill('QA no-video balance drill');
+  await C.getByLabel('Custom exercise instructions', { exact: true }).fill('Hold steady and breathe slowly.');
+  await C.getByLabel('Custom exercise sets', { exact: true }).fill('2');
+  await C.getByLabel('Custom exercise reps or duration', { exact: true }).fill('30s');
+  await C.getByRole('button', { name: 'Add custom exercise', exact: true }).click();
+  const customRow = await waitForBlock((b) => b.name === 'QA no-video balance drill');
+  ok(customRow?.exerciseId === 'manual:qa no-video balance drill' && customRow?.sets === 2 &&
+    customRow?.reps === '30s' && customRow?.notes === 'Hold steady and breathe slowly.',
+    'custom exercise saves its exact name, instructions, sets and duration prescription');
+  ok(JSON.stringify(mock.db.exercises) === libraryBeforeCustom, 'a workout-only custom exercise never enters the shared library');
+  await R.getByRole('heading', { name: 'QA no-video balance drill', exact: true }).waitFor({ timeout: 8000 }).catch(() => {});
+  ok(await R.getByRole('heading', { name: 'QA no-video balance drill', exact: true }).isVisible(), 'client sees the custom movement live');
+  ok(await R.getByText('Hold steady and breathe slowly.', { exact: true }).isVisible() &&
+    await R.getByText('2 × 30s', { exact: false }).isVisible(), 'client sees the exact prescription and instructions');
+
+  // Duplicate names are refused instead of creating two identical movements.
+  await C.getByRole('button', { name: 'Edit or replace QA no-video balance drill in this workout', exact: true }).click();
+  await C.getByLabel('Custom exercise name', { exact: true }).fill('romanian deadlift');
+  await C.getByRole('button', { name: 'Save replacement', exact: true }).click();
+  ok(await C.getByRole('alert').filter({ hasText: 'already in this workout' }).isVisible(),
+    'a duplicate movement name is refused with a clear message');
+  ok(mock.db.workouts.find((x) => x.id === w.id).data.blocks.some((b) => b.name === 'QA no-video balance drill'),
+    'a refused replacement writes nothing');
+
+  // An unlogged movement may be replaced in place: same block ID and position.
+  await C.getByLabel('Custom exercise name', { exact: true }).fill('QA replacement balance drill');
+  await C.getByRole('button', { name: 'Save replacement', exact: true }).click();
+  const replacedRow = await waitForBlock((b) => b.id === customRow.id && b.name === 'QA replacement balance drill');
+  ok(replacedRow?.reps === '30s' && replacedRow?.sets === 2 && replacedRow?.notes === 'Hold steady and breathe slowly.',
+    'an eligible unlogged movement is replaced in place with its identity and prescription kept');
+  ok(mock.db.workouts.find((x) => x.id === w.id).data.blocks.filter((b) => b.id === customRow.id).length === 1,
+    'replacement keeps one movement in the same position instead of adding another');
+  ok(JSON.stringify(mock.db.exercises) === libraryBeforeCustom, 'replacement leaves the shared library byte-for-byte');
+  await R.getByRole('heading', { name: 'QA replacement balance drill', exact: true }).waitFor({ timeout: 8000 }).catch(() => {});
+  ok(await R.getByRole('heading', { name: 'QA replacement balance drill', exact: true }).isVisible() &&
+    await R.getByText('Hold steady and breathe slowly.', { exact: true }).isVisible(), 'replacement reaches the client without a reload');
+  await reloadSettled(R);
+  await R.getByRole('heading', { name: 'QA replacement balance drill', exact: true }).waitFor({ timeout: 10000 }).catch(() => {});
+  ok(await R.getByRole('heading', { name: 'QA replacement balance drill', exact: true }).isVisible(),
+    'workout-only custom exercise persists after a client reload');
+
+  // A save that cannot reach the server must never claim persistence: while
+  // offline the movement exists only locally, the explicit offline status
+  // shows instead of a saved state, and reconnecting flushes the exact fields
+  // through the ordinary save path.
+  await goOffline(C);
+  await C.getByRole('button', { name: 'Custom Exercise', exact: true }).click();
+  await C.getByLabel('Custom exercise name', { exact: true }).fill('QA offline glute bridge');
+  await C.getByLabel('Custom exercise instructions', { exact: true }).fill('Squeeze at the top.');
+  await C.getByLabel('Custom exercise sets', { exact: true }).fill('3');
+  await C.getByLabel('Custom exercise reps or duration', { exact: true }).fill('10');
+  await C.getByRole('button', { name: 'Add custom exercise', exact: true }).click();
+  await C.getByText('Added QA offline glute bridge to this workout only', { exact: false }).waitFor();
+  await C.waitForTimeout(1200);
+  ok(!mock.db.workouts.some((row) => (row.data?.blocks ?? []).some((b) => b.name === 'QA offline glute bridge')),
+    'an unreachable save is never reported as persisted to the server');
+  ok(await C.getByText('Offline — will save', { exact: true }).first().isVisible(),
+    'the offline save status is explicit instead of a false saved state');
+  await C.context().setOffline(false);
+  const offlineRow = await waitForBlock((b) => b.name === 'QA offline glute bridge');
+  ok(offlineRow?.sets === 3 && offlineRow?.reps === '10' && offlineRow?.notes === 'Squeeze at the top.',
+    'the deferred custom exercise persists with its exact fields after reconnecting');
+  ok(JSON.stringify(mock.db.exercises) === libraryBeforeCustom,
+    'an offline custom creation also stays out of the shared library');
+
   // client logs and finishes
   const postsBefore = mock.log.filter((l) => l.startsWith('POST /rest/v1/workouts')).length;
   await R.getByLabel('Set 1 duration', { exact: true }).first().fill('1 min');
@@ -528,6 +609,10 @@ const today = iso(new Date());
   const beforeCoach = JSON.parse(JSON.stringify(mock.db.workouts.find(x => x.id === w.id).data));
   await C.getByRole('combobox', {name:'Workout status'}).selectOption('planned');
   await C.getByText('All changes saved', {exact:true}).waitFor();
+  // Status alone is not the guard: this session is planned again but still holds
+  // a logged set, session RPE and client feedback, so nothing may be relabelled.
+  ok((await C.getByRole('button', { name: /^Edit or replace .* in this workout$/ }).count()) === 0,
+    'a planned session that already holds results offers no replacement');
   await C.getByRole('button', {name:'Log workout results',exact:true}).click();
   await C.getByRole('button', {name:'Complete set 2',exact:true}).first().click();
   const coachSet = C.getByRole('spinbutton', {name:'Set 2 reps',exact:true}).first();
@@ -545,6 +630,10 @@ const today = iso(new Date());
   await R.getByRole('button', {name:'Undo set 2',exact:true}).first().waitFor();
   ok(await R.getByRole('spinbutton', {name:'Set 2 reps',exact:true}).first().inputValue() === '9', 'coach results appear live on client device');
   await C.getByRole('button', {name:'Back to program',exact:true}).click();
+  ok((await C.getByRole('button', { name: /^Edit or replace .* in this workout$/ }).count()) === 0,
+    'a completed session offers no replacement at all');
+  ok(mock.db.workouts.find((x) => x.id === w.id).data.blocks.find((b) => b.id === customRow.id)?.name === 'QA replacement balance drill',
+    'recorded history keeps the movement names it was completed with');
 
   // client photo syncs to the coach
   await R.locator('input[type=file][accept^="image"]').setInputFiles(path.join(__dirname, 'fixtures', 'face.png'));
