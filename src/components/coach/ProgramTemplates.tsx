@@ -104,7 +104,6 @@ export const ProgramTemplates: React.FC<{
   // forms never fight over one destination day.
   const [copyTarget, setCopyTarget] = useState<{ offset: number; workoutId: string; clientId: string; date: string } | null>(null);
   const [copyBusy, setCopyBusy] = useState(false);
-  const firstTemplateOffset = selected ? Math.min(...selected.days.map(d => d.offset)) : 0;
   const lastBlankRequest = useRef(blankRequest);
   useEffect(() => {
     if (!ready || blankRequest === lastBlankRequest.current) return;
@@ -135,6 +134,7 @@ export const ProgramTemplates: React.FC<{
   const selected = templates.find((t) => t.id === selectedId) ?? templates[0];
   const designerName = selected ? designerNames[selected.id] ?? null : null;
   const previewData = selected ? groupTemplateDaysByWeek(selected) : null;
+  const firstTemplateOffset = selected ? Math.min(...selected.days.map(d => d.offset)) : 0;
   const previewScopeLabel =
     selected?.scope === 'program'
       ? '12 weeks'
