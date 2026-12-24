@@ -29,7 +29,8 @@ concurrency:
 
 jobs:
   deploy-and-verify-daily-reminders:
-    if: ${{ github.event_name == 'workflow_dispatch' }}
+    if: ${{ github.repository == 'armshokri-debug/PUREFUNCTION-AISTUDIO' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}
+    environment: production-reminders
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -40,7 +41,7 @@ jobs:
           ACTUAL_SHA: ${{ github.sha }}
           REVIEWED_SHA: ${{ inputs.reviewed_sha }}
           CONFIRM_DEPLOY: ${{ inputs.confirm_deploy }}
-          HAS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN != '' }}
+          HAS_TOKEN: ${{ secrets.PF_REMINDERS_ACCESS_TOKEN != '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -83,7 +84,7 @@ jobs:
       - name: Verify DAILY_REMINDERS_ENABLED=false secret digest before deploy
         env:
           SUPABASE_PROJECT_REF: rugwzvztweiffprkxfdc
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.PF_REMINDERS_ACCESS_TOKEN }}
         run: node scripts/email/verify-daily-reminders-paused.cjs --pre-deploy
 
       - uses: supabase/setup-cli@v1
@@ -92,7 +93,7 @@ jobs:
 
       - name: Deploy ONLY daily-reminders Edge Function (--no-verify-jwt)
         env:
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.PF_REMINDERS_ACCESS_TOKEN }}
         run: |
           supabase functions deploy daily-reminders \
             --project-ref rugwzvztweiffprkxfdc \
@@ -102,5 +103,5 @@ jobs:
       - name: Verify deployed pause configuration, active status and 401 auth gate (zero emails sent)
         env:
           SUPABASE_PROJECT_REF: rugwzvztweiffprkxfdc
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.PF_REMINDERS_ACCESS_TOKEN }}
         run: node scripts/email/verify-daily-reminders-paused.cjs --post-deploy
