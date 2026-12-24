@@ -30,6 +30,13 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
   });
   const json = (route, status, body) =>
     route.fulfill({ status, headers: { ...corsFor(route.request()), 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  /** JSON with sorted keys, so the same data compares equal regardless of the
+   * key order each side builds (the SQL RPC compares jsonb, not text). */
+  const stableJson = (v) => Array.isArray(v) ? '[' + v.map(stableJson).join(',') + ']'
+    : v && typeof v === 'object'
+      ? '{' + Object.keys(v).filter((k) => v[k] !== undefined).sort()
+          .map((k) => JSON.stringify(k) + ':' + stableJson(v[k])).join(',') + '}'
+      : JSON.stringify(v) ?? 'null';
   const sessionFor = (u) => ({
     access_token: 'tok-' + u.id,
     token_type: 'bearer',
@@ -517,31 +524,55 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
     // must answer it always, not only for the organization fixture: a
     // multi-row coach write (a week copy replace, a template apply) would
     // otherwise hit an unmocked 404 and hold records that production saves.
+    // Mirror the SQL contract (phase1_coach_acceptance.sql): an
+    // order-insensitive data match acknowledges an identical retry, a matching
+    // expected_version authorizes the CAS update, a null version stays
+    // insert-only behind the (client_id, date) uniqueness, and any refusal
+    // leaves every row unchanged.
     if (path === '/rest/v1/rpc/save_coach_workout_batch') {
       const prof = profileOf(uidFrom(req));
       const batch = JSON.parse(req.postData() || '{}').p_changes;
-      const staged = [];
-      const ack = [];
+      const stagedInserts = [];
+      const stagedUpdates = [];
+      const identical = [];
       for (const { expected_version, ...row } of batch) {
         if (prof?.role !== 'coach' || !db.clients.some(client => client.id === row.client_id && mayReadClient(prof, client))) {
           return json(route, 403, { code: '42501' });
         }
         const found = db.workouts.find(existing => existing.id === row.id);
         if (found) {
-          if (found.client_id !== row.client_id || found.date !== row.date || JSON.stringify(found.data) !== JSON.stringify(row.data))
+          if (found.client_id !== row.client_id) return json(route, 409, { code: '40001' });
+          if (stableJson(found.data) === stableJson(row.data) && found.date === row.date) {
+            // A retry after a lost response must acknowledge an identical write.
+            identical.push({ workout_id: found.id, updated_version: found.updated_at });
+            continue;
+          }
+          if (expected_version == null || found.updated_at !== expected_version) {
             return json(route, 409, { code: '40001' });
-          ack.push({ workout_id: found.id, updated_version: found.updated_at });
+          }
+          if ([...db.workouts, ...stagedInserts].some(existing =>
+              existing.id !== found.id && existing.client_id === row.client_id && existing.date === row.date)) {
+            return json(route, 409, { code: '23505' });
+          }
+          stagedUpdates.push({ found, row });
           continue;
         }
-        if (expected_version || [...db.workouts, ...staged].some(existing => existing.client_id === row.client_id && existing.date === row.date))
+        if (expected_version || [...db.workouts, ...stagedInserts].some(existing => existing.client_id === row.client_id && existing.date === row.date))
           return json(route, 409, { code: '23505' });
-        const created = { ...row, updated_at: new Date().toISOString() };
-        staged.push(created);
-        ack.push({ workout_id: created.id, updated_version: created.updated_at });
+        stagedInserts.push(row);
       }
-      for (const workout of staged) {
-        db.workouts.push(workout);
-        broadcast('workouts', 'INSERT', workout);
+      const now = new Date().toISOString();
+      const ack = [...identical];
+      for (const { found, row } of stagedUpdates) {
+        Object.assign(found, { data: row.data, date: row.date, updated_at: now });
+        broadcast('workouts', 'UPDATE', found);
+        ack.push({ workout_id: found.id, updated_version: now });
+      }
+      for (const row of stagedInserts) {
+        const created = { ...row, updated_at: now };
+        db.workouts.push(created);
+        broadcast('workouts', 'INSERT', created);
+        ack.push({ workout_id: created.id, updated_version: now });
       }
       return json(route, 200, ack);
     }
