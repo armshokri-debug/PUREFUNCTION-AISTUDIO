@@ -513,7 +513,11 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       if (c.organization_id) broadcast('clients', 'UPDATE', c);
       return json(route,200,true);
     }
-    if (db.orgOwners && path === '/rest/v1/rpc/save_coach_workout_batch') {
+    // The atomic coach batch RPC exists in every deployed schema, so the mock
+    // must answer it always, not only for the organization fixture: a
+    // multi-row coach write (a week copy replace, a template apply) would
+    // otherwise hit an unmocked 404 and hold records that production saves.
+    if (path === '/rest/v1/rpc/save_coach_workout_batch') {
       const prof = profileOf(uidFrom(req));
       const batch = JSON.parse(req.postData() || '{}').p_changes;
       const staged = [];
