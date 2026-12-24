@@ -104,6 +104,15 @@ export async function sendEmailWith(
   }
   const body = await res.json().catch(() => ({}));
   const msg = String((body as { message?: string }).message ?? res.statusText ?? '').trim();
+  // A rate limit is unambiguous by status: it keeps its own cooldown answer,
+  // whatever words the provider puts in the message.
+  if (res.status === 429) {
+    return {
+      ok: false,
+      status: 429,
+      error: 'Too many emails sent right now. Wait a moment and try again.'
+    };
+  }
   // A refused key is a setup fault, not a transient provider failure: say so plainly.
   if (res.status === 401 || /api key/i.test(msg)) {
     return {
@@ -117,13 +126,6 @@ export async function sendEmailWith(
       ok: false,
       status: 403,
       error: 'Email works only to your own address until a domain is verified in Resend.'
-    };
-  }
-  if (res.status === 429) {
-    return {
-      ok: false,
-      status: 429,
-      error: 'Too many emails sent right now. Wait a moment and try again.'
     };
   }
   return { ok: false, status: 502, error: 'Email service rejected the request. Please contact support if this persists.' };

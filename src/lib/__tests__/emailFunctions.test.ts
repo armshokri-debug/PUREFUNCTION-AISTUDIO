@@ -158,6 +158,27 @@ describe('Shared email-core (_shared/email-core.ts)', () => {
     // A refused key is a definite rejection, never an ambiguous delivery.
     if (!err401.ok) expect(classifyMailFailure(err401)).toBe('mail_key_rejected');
   });
+
+  it('keeps a provider rate limit as a rate limit even when the message mentions a key', async () => {
+    const limited = await sendEmailWith(
+      {
+        apiKey: 'mock-key',
+        fetchImpl: (async () =>
+          new Response(JSON.stringify({ statusCode: 429, message: 'Too many requests for this API key' }), {
+            status: 429
+          })) as typeof fetch
+      },
+      'client@example.invalid',
+      'Test',
+      '<p>Hello</p>'
+    );
+    expect(limited).toEqual({
+      ok: false,
+      status: 429,
+      error: 'Too many emails sent right now. Wait a moment and try again.'
+    });
+    if (!limited.ok) expect(classifyMailFailure(limited)).toBe('rate_limited');
+  });
 });
 
 describe('Route 1: send-invite (client invitation)', () => {
@@ -465,6 +486,71 @@ describe('Route 1: send-invite (client invitation)', () => {
     });
     expect(deps.generateInviteLink).not.toHaveBeenCalled();
     expect(deps.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('rejects an unknown session token and a missing client id before any lookup', async () => {
+    const deps = baseDeps();
+    const unknownToken = await handleSendInvite(
+      postJson('https://fn.local/send-invite', { clientId: 'client-1' }, { Authorization: 'Bearer stale-token' }),
+      deps
+    );
+    expect(unknownToken.status).toBe(401);
+    expect(await unknownToken.json()).toEqual({ error: 'Sign in again.' });
+    expect(deps.getCoachProfile).not.toHaveBeenCalled();
+
+    const noClient = await handleSendInvite(
+      postJson('https://fn.local/send-invite', { clientId: '   ' }, { Authorization: 'Bearer coach-jwt' }),
+      deps
+    );
+    expect(noClient.status).toBe(400);
+    expect(await noClient.json()).toEqual({ error: 'Save the client before sending an invite.' });
+    expect(deps.getOwnedClient).not.toHaveBeenCalled();
+    expect(deps.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('returns 503 without mail or cleanup when an unconfirmed resend cannot create its magic link', async () => {
+    const deps = baseDeps();
+    deps.getExistingAccount.mockResolvedValueOnce({
+      data: { email: 'athlete@example.invalid', confirmed: false, hasPassword: false, clientId: 'client-1' },
+      error: null
+    });
+    deps.generateMagicLink.mockResolvedValueOnce({ hashedToken: undefined, error: { message: 'Auth down' } } as never);
+    const response = await handleSendInvite(
+      postJson('https://fn.local/send-invite', { clientId: 'client-1' }, { Authorization: 'Bearer coach-jwt' }),
+      deps
+    );
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: 'Could not create a secure invitation. Please try again.' });
+    expect(deps.generateInviteLink).not.toHaveBeenCalled();
+    expect(deps.sendEmail).not.toHaveBeenCalled();
+    expect(deps.deleteNewUser).not.toHaveBeenCalled();
+  });
+
+  it('keeps an existing account and starts the cooldown when a resend outcome is unknown', async () => {
+    const deps = baseDeps();
+    deps.getExistingAccount.mockResolvedValue({
+      data: { email: 'athlete@example.invalid', confirmed: false, hasPassword: false, clientId: 'client-1' },
+      error: null
+    });
+    deps.sendEmail.mockResolvedValueOnce({
+      ok: false, status: 502, deliveryUnknown: true, error: 'Unknown delivery'
+    });
+    const invite = () =>
+      handleSendInvite(
+        postJson('https://fn.local/send-invite', { clientId: 'client-1' }, { Authorization: 'Bearer coach-jwt' }),
+        deps
+      );
+
+    const first = await invite();
+    expect(first.status).toBe(502);
+    expect(deps.generateMagicLink).toHaveBeenCalledTimes(1);
+    expect(deps.generateInviteLink).not.toHaveBeenCalled();
+    expect(deps.deleteNewUser).not.toHaveBeenCalled();
+
+    // The ambiguous send holds the cooldown so a second click cannot mail twice.
+    const second = await invite();
+    expect(second.status).toBe(429);
+    expect(deps.sendEmail).toHaveBeenCalledTimes(1);
   });
 });
 
