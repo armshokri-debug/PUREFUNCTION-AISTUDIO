@@ -89,7 +89,11 @@ export async function handleSendInvite(req: Request, deps: SendInviteDeps): Prom
   if (existing.data && existing.data.clientId !== client.id) {
     // Even the Gmail/googlemail spelling of another linked account must
     // never be re-used to activate an unrelated client profile.
-    return json(409, { error: 'This address is linked to a different client record. Review duplicate client emails before inviting.' });
+    return json(409, {
+      error: existing.data.clientId
+        ? 'This address is linked to a different client record. Review duplicate client emails before inviting.'
+        : 'An account already exists for this email but is not linked to this client. Ask the client to sign in, or contact support to link the account.'
+    });
   }
   if (existing.data?.confirmed && existing.data.hasPassword) {
     return json(409, {

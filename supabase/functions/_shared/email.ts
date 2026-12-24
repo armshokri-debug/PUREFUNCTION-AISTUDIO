@@ -21,13 +21,19 @@ export const APP_URL = resolveAppUrl(Deno.env.get('APP_URL'));
 export { classifyMailFailure, CooldownTracker, cors, DEFAULT_FROM, isValidEmail, json, layout, resolveFromAddress };
 export type { SendEmailOptions, SendResult };
 
+/** A blank secret reads as unset: an empty value must never shadow a configured sender. */
+function configuredSecret(name?: string): string | undefined {
+  if (!name) return undefined;
+  const value = Deno.env.get(name)?.trim();
+  return value || undefined;
+}
+
 function emailSender(senderSecret?: 'TRANSACTIONAL_EMAIL_FROM') {
   return async (to: string, subject: string, html: string, options?: SendEmailOptions): Promise<SendResult> => {
     const result = await sendEmailWith(
       {
         apiKey: Deno.env.get('RESEND_API_KEY'),
-        from: (senderSecret ? Deno.env.get(senderSecret) : undefined)
-          ?? Deno.env.get('EMAIL_FROM')
+        from: configuredSecret(senderSecret) ?? configuredSecret('EMAIL_FROM')
       },
       to,
       subject,

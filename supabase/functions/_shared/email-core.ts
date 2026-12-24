@@ -104,6 +104,14 @@ export async function sendEmailWith(
   }
   const body = await res.json().catch(() => ({}));
   const msg = String((body as { message?: string }).message ?? res.statusText ?? '').trim();
+  // A refused key is a setup fault, not a transient provider failure: say so plainly.
+  if (res.status === 401 || /api key/i.test(msg)) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'Email is not set up correctly: the mail service rejected the API key.'
+    };
+  }
   if (/testing emails|verify a domain|own email address|domain is not verified/i.test(msg)) {
     return {
       ok: false,
@@ -126,6 +134,7 @@ export function classifyMailFailure(result: Extract<SendResult, { ok: false }>):
   if (result.deliveryUnknown) return 'delivery_unknown';
   if (/only to your own address|verify.*domain/i.test(result.error)) return 'test_sender_restricted';
   if (/RESEND_API_KEY missing/.test(result.error)) return 'mail_not_configured';
+  if (/rejected the API key/.test(result.error)) return 'mail_key_rejected';
   if (result.status === 429) return 'rate_limited';
   if (/could not be reached/i.test(result.error)) return 'provider_unreachable';
   return 'provider_rejected';
