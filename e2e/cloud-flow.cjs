@@ -1680,7 +1680,9 @@ const today = iso(new Date());
     'week copy: explicit replace keeps the destination row identity without duplicates');
   await WC.getByText('All changes saved', { exact: true }).waitFor({ timeout: 10000 });
 
-  // The preserved and replaced days stay on screen and survive a real reload.
+  // The preserved and replaced days stay on screen, and a fresh session reads
+  // everything back from the server: nothing was only in the page that
+  // performed the copy.
   await showWeek(WC, copyDestMon);
   ok((await WC.locator(`[data-day-date="${copyDestMon}"]`).getByText('Coach Destination Plan').count()) === 1,
     'week copy: the preserved destination day is shown in the weekly board');
@@ -1688,18 +1690,19 @@ const today = iso(new Date());
     'week copy: the copied workout appears on its destination day');
   WC.errors.forEach((error) => C.errors.push(error));
   await settle(WC.context());
-  await reloadSettled(WC);
-  await openCopyWeekBuilder(WC);
-  await showWeek(WC, copyDestMon);
-  ok((await WC.locator(`[data-day-date="${copyDestMon}"]`).getByText('Coach Destination Plan').count()) === 1 &&
-    (await WC.locator(`[data-day-date="${copyDestWed}"]`).getByText('Week Copy Source Wed').count()) === 1 &&
-    (await WC.locator(`[data-day-date="${copyDestFri}"]`).getByText('Week Copy Source Fri').count()) === 1,
-    'week copy: preserved and replaced days persist through a real reload');
-  ok(JSON.stringify(mock.db.workouts.find((row) => row.id === 'copy-dest-mon')) === occupiedCompletedBefore,
-    'week copy: after reload the occupied destination row still matches the original bytes');
-  WC.errors.forEach((error) => C.errors.push(error));
-  await settle(WC.context());
   await WC.close();
+  const WD = await newRecoveryPage();
+  await openCopyWeekBuilder(WD);
+  await showWeek(WD, copyDestMon);
+  ok((await WD.locator(`[data-day-date="${copyDestMon}"]`).getByText('Coach Destination Plan').count()) === 1 &&
+    (await WD.locator(`[data-day-date="${copyDestWed}"]`).getByText('Week Copy Source Wed').count()) === 1 &&
+    (await WD.locator(`[data-day-date="${copyDestFri}"]`).getByText('Week Copy Source Fri').count()) === 1,
+    'week copy: preserved and replaced days persist in a fresh session');
+  ok(JSON.stringify(mock.db.workouts.find((row) => row.id === 'copy-dest-mon')) === occupiedCompletedBefore,
+    'week copy: the occupied destination row still matches the original bytes');
+  WD.errors.forEach((error) => C.errors.push(error));
+  await settle(WD.context());
+  await WD.close();
 
   // layout
   for (const [n, p] of [['client', R], ['stranger', S], ['reset', F]]) {
