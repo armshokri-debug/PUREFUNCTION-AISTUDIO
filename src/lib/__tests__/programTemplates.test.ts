@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import type { Workout } from '../../types';
 import { createClientProfile } from '../clients';
-import { blankWorkout, upsertWorkout } from '../workouts';
+import { blankWorkout, upsertWorkout, workoutOn } from '../workouts';
 import { applyProgramTemplate, copyTemplateWorkoutToClient, createProgramTemplate, duplicateProgramTemplate, ProgramTemplate } from '../programTemplates';
 
 const client = (name: string) => createClientProfile({ name, email: `${name}@example.invalid`, phaseNumber: 1, phaseName: 'Reposition' });
@@ -169,6 +170,103 @@ describe('program templates', () => {
     expect(result.clients[0].workouts?.[0].title).toBe('Monday Plan');
     expect(result.clients[1]).toBe(unselected);
     expect(result.clients[1]).toEqual(unselectedBefore);
+  });
+
+  it('skips occupied days while filling empty ones, preserving the template, results and other clients', () => {
+    const squat = {
+      id: 'tpl-a', exerciseId: 'ex-squat', name: 'Back Squat', sets: 3, reps: '5', loadKg: 70,
+      restSec: 120, notes: 'Brace hard', loggedSets: []
+    };
+    const row = {
+      id: 'tpl-b', exerciseId: 'ex-row', name: 'Row', sets: 3, reps: '8', loadKg: 40,
+      restSec: 90, notes: 'Pause at chest', supersetWithPrevious: true, loggedSets: []
+    };
+    const template: ProgramTemplate = {
+      id: 'tpl-safe', name: 'Safe Week', scope: 'week', createdAt: '2026-12-01',
+      days: [
+        {
+          offset: 0,
+          workout: {
+            ...blankWorkout('2026-12-07'), id: 'tpl-day-1', title: 'Template Push', focus: 'Strength',
+            coachNotes: 'Follow the order', durationMin: 45, blocks: [squat, row]
+          }
+        },
+        {
+          offset: 2,
+          workout: {
+            ...blankWorkout('2026-12-09'), id: 'tpl-day-2', title: 'Template Pull',
+            blocks: [{ ...squat, id: 'tpl-c', exerciseId: 'ex-rdl', name: 'RDL', reps: '8' }]
+          }
+        }
+      ]
+    };
+    const occupied: Workout = {
+      ...blankWorkout('2026-11-09'),
+      id: 'occupied-day',
+      title: 'Coach Session',
+      status: 'completed',
+      completedAt: '2026-11-09T18:00:00.000Z',
+      sessionRpe: 9,
+      clientFeedback: 'Tough but good',
+      blocks: [
+        {
+          ...squat, id: 'occupied-block',
+          loggedSets: [{ setNumber: 1, kg: 70, reps: 5, completed: true }], rpe: 9, clientNote: 'Heavy'
+        },
+        { ...row, id: 'occupied-block-2', loggedSets: [{ setNumber: 1, kg: 40, reps: 8, completed: true }] }
+      ]
+    };
+    const target = upsertWorkout(client('target'), occupied);
+    const other = upsertWorkout(client('other'), { ...blankWorkout('2026-11-12'), title: 'Other existing day' });
+    const unselected = upsertWorkout(client('unselected'), { ...blankWorkout('2026-11-09'), title: 'Keep me' });
+    const templateBefore = JSON.stringify(template);
+    const occupiedBefore = JSON.stringify(workoutOn(target, '2026-11-09'));
+    const otherExistingBefore = JSON.stringify(workoutOn(other, '2026-11-12'));
+    const unselectedBefore = JSON.stringify(unselected);
+
+    const applied = applyProgramTemplate([target, other, unselected], template, [target.id, other.id], '2026-11-09');
+    // Target day 0 is occupied and skipped; its day 2 is empty and copied. The
+    // other client receives both days. The unselected client is not processed.
+    expect(applied.copied).toBe(3);
+    expect(applied.skipped).toBe(1);
+
+    const [appliedTarget, appliedOther, appliedUnselected] = applied.clients;
+    expect(JSON.stringify(workoutOn(appliedTarget, '2026-11-09'))).toBe(occupiedBefore);
+    expect(JSON.stringify(workoutOn(appliedOther, '2026-11-12'))).toBe(otherExistingBefore);
+    expect(appliedUnselected).toBe(unselected);
+    expect(JSON.stringify(appliedUnselected)).toBe(unselectedBefore);
+    expect(JSON.stringify(template)).toBe(templateBefore);
+
+    const copiedPull = workoutOn(appliedTarget, '2026-11-11')!;
+    expect(copiedPull.status).toBe('planned');
+    expect(copiedPull.title).toBe('Template Pull');
+    expect(copiedPull.blocks).toHaveLength(1);
+    expect(copiedPull.blocks[0]).toMatchObject({
+      exerciseId: 'ex-rdl', name: 'RDL', sets: 3, reps: '8', loadKg: 70, restSec: 120, notes: 'Brace hard'
+    });
+    expect(copiedPull.blocks[0].id).not.toBe('tpl-c');
+    expect(copiedPull.blocks[0].loggedSets.every((s) => !s.completed && s.reps === null)).toBe(true);
+
+    const copiedPush = workoutOn(appliedOther, '2026-11-09')!;
+    expect(copiedPush.title).toBe('Template Push');
+    expect(copiedPush.focus).toBe('Strength');
+    expect(copiedPush.coachNotes).toBe('Follow the order');
+    expect(copiedPush.durationMin).toBe(45);
+    expect(copiedPush.status).toBe('planned');
+    expect(copiedPush.blocks.map((b) => [b.name, Boolean(b.supersetWithPrevious), b.notes])).toEqual([
+      ['Back Squat', false, 'Brace hard'],
+      ['Row', true, 'Pause at chest']
+    ]);
+    expect(copiedPush.blocks.map((b) => b.id)).not.toEqual(['tpl-a', 'tpl-b']);
+    expect(copiedPush.blocks.every((b) => b.loggedSets.length === b.sets &&
+      b.loggedSets.every((s) => !s.completed && s.reps === null))).toBe(true);
+
+    // Repeating the same apply is a no-op: no duplicate days, no writes.
+    const beforeRepeat = JSON.stringify(applied.clients);
+    const again = applyProgramTemplate(applied.clients, template, [target.id, other.id], '2026-11-09');
+    expect(again.copied).toBe(0);
+    expect(again.skipped).toBe(4);
+    expect(JSON.stringify(again.clients)).toBe(beforeRepeat);
   });
 
   it('applies a week template starting on any weekday, not only Monday', () => {
