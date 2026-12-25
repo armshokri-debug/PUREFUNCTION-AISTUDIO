@@ -191,9 +191,91 @@ async function run(viewport) {
     await assertGroup(after.getByRole('article',{name:/^Thu, .* workout$/}), ['A1','A2','A3'],3);
     await requireTrue('rest day remains unplanned after Refresh',
       after.getByRole('article',{name:/^Fri, .* workout$/}).getByText('No workout planned').isVisible());
-    await requireTrue('all days accessible',after.getByRole('article').count().then(n=>n===7));
-    const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth);
-    await requireTrue('calendar has no global horizontal overflow',Promise.resolve(overflow<=1));
+
+    // W01 deletion/removal/replacement coverage on a clean future week.
+    await page.getByRole('button',{name:'Next week'}).click();
+    await page.getByRole('button',{name:'Next week'}).click();
+    const dayCard = (weekday) => board.getByRole('article',{name:new RegExp('^'+weekday+', .* workout$')});
+    const createEmptyDay = async (weekday, customName) => {
+      const day = dayCard(weekday);
+      await activate(day.getByText('No workout planned',{exact:true}));
+      await page.getByRole('button',{name:'Create workout'}).click();
+      await search.fill(customName);
+      await page.getByRole('button',{name:`Add custom exercise ${customName}`,exact:true}).click();
+      return day;
+    };
+
+    const deleteDay = await createEmptyDay('Mon', 'QA delete session');
+    await requireTrue('QA delete session created', deleteDay.getByText('QA delete session').isVisible());
+    await page.getByRole('button',{name:'Workout actions'}).click();
+    await page.getByRole('menuitem',{name:'Delete workout',exact:true}).click();
+    const confirmDelete = page.getByRole('button',{name:'Confirm delete workout',exact:true});
+    await requireTrue('Delete workout asks for confirmation', confirmDelete.isVisible());
+    await page.getByRole('button',{name:'Cancel',exact:true}).click();
+    await requireTrue('Cancel keeps the session', deleteDay.getByText('QA delete session').isVisible());
+    await page.getByRole('button',{name:'Workout actions'}).click();
+    await page.getByRole('menuitem',{name:'Delete workout',exact:true}).click();
+    await confirmDelete.click();
+    await requireTrue('confirmed session deletion removes it', deleteDay.getByText('No workout planned',{exact:true}).isVisible());
+
+    const removeDay = await createEmptyDay('Tue', 'QA remove me');
+    await search.fill('QA keep me');
+    await page.getByRole('button',{name:'Add custom exercise QA keep me',exact:true}).click();
+    const removeBlock = page.locator('[data-editor-exercise]').filter({hasText:'QA remove me'});
+    await removeBlock.getByRole('button',{name:'Remove exercise',exact:true}).click();
+    await requireTrue('removing an unlogged exercise leaves the other movement',
+      removeDay.getByText('QA remove me').count().then(n=>n===0) && removeDay.getByText('QA keep me').isVisible());
+
+    const staleDay = await createEmptyDay('Fri', 'QA stale keep');
+    await page.getByRole('button',{name:'Workout actions'}).click();
+    await page.getByRole('menuitem',{name:'Delete workout',exact:true}).click();
+    await requireTrue('stale setup has a delete confirmation', confirmDelete.isVisible());
+    await selectDayButton(dayCard('Wed'));
+    await requireTrue('changing the date removes the delete confirmation', confirmDelete.count().then(n=>n===0));
+    await selectDayButton(staleDay);
+    await requireTrue('returning to the day does not resurrect a stale confirmation', confirmDelete.count().then(n=>n===0));
+    await requireTrue('the stale day session remains after a date change', staleDay.getByText('QA stale keep').isVisible());
+
+    const sourceDay = await createEmptyDay('Wed', 'QA source move');
+    await page.getByLabel('Workout title').fill('QA SOURCE PLAN');
+    const targetDay = await createEmptyDay('Thu', 'QA target old');
+    await page.getByLabel('Workout title').fill('QA TARGET PLAN');
+    const targetDate = await targetDay.getAttribute('data-day-date');
+    const readClientWorkouts = async () => page.evaluate(() => {
+      const clients = JSON.parse(localStorage.getItem('pf.clients.v2') || '[]');
+      return clients.find((c) => c.name === 'Alex Carter')?.workouts ?? [];
+    });
+    const targetIdBefore = (await readClientWorkouts()).find((w) => w.date === targetDate)?.id ?? null;
+    await selectDayButton(sourceDay);
+    await page.getByRole('button',{name:'Workout actions'}).click();
+    await page.getByRole('menuitem',{name:'Copy workout to date',exact:true}).click();
+    await page.getByLabel('Copy to date').fill(targetDate);
+    await page.getByRole('button',{name:'Copy',exact:true}).click();
+    await requireTrue('default day copy leaves an occupied day untouched',
+      page.getByText(/already has a workout — nothing was overwritten/).isVisible());
+    await requireTrue('the occupied target keeps its own plan', targetDay.getByText('QA TARGET PLAN').isVisible());
+    await page.getByRole('button',{name:'Replace plan',exact:true}).click();
+    await requireTrue('explicit Replace plan replaces the target with the source copy',
+      targetDay.getByText('QA source move').isVisible() && targetDay.getByText('QA SOURCE PLAN').isVisible());
+    await requireTrue('Replace plan keeps the source day untouched', sourceDay.getByText('QA source move').isVisible());
+    const targetIdAfter = (await readClientWorkouts()).find((w) => w.date === targetDate)?.id ?? null;
+    await requireTrue('Replace plan keeps the destination row ID', Boolean(targetIdBefore) && targetIdAfter === targetIdBefore);
+
+    await page.reload();
+    await openBuilder(page);
+    const afterW01 = page.getByRole('region',{name:'Weekly workout overview'});
+    await requireTrue('deleted session stays deleted after Refresh',
+      afterW01.getByRole('article',{name:/^Mon, .* workout$/}).getByText('No workout planned',{exact:true}).isVisible());
+    await requireTrue('removed exercise stays removed after Refresh',
+      afterW01.getByRole('article',{name:/^Tue, .* workout$/}).getByText('QA remove me').count().then(n=>n===0) &&
+      afterW01.getByRole('article',{name:/^Tue, .* workout$/}).getByText('QA keep me').isVisible());
+    await requireTrue('replaced destination stays replaced after Refresh',
+      afterW01.getByRole('article',{name:/^Thu, .* workout$/}).getByText('QA source move').isVisible());
+    await requireTrue('stale session remains after Refresh',
+      afterW01.getByRole('article',{name:/^Fri, .* workout$/}).getByText('QA stale keep').isVisible());
+    await requireTrue('all days accessible',afterW01.getByRole('article').count().then(n=>n===7));
+    const overflowAfterW01=await page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth);
+    await requireTrue('W01 operations keep the calendar without global horizontal overflow',Promise.resolve(overflowAfterW01<=1));
     await requireTrue('no browser JavaScript errors',Promise.resolve(exceptions.length===0));
   } finally {await context.close();}
 }
