@@ -1538,13 +1538,13 @@ const today = iso(new Date());
   await delPage.getByRole('menuitem', { name: 'Delete workout', exact: true }).click();
   ok(await deleteResults.isVisible(), 'stale client setup has the delete confirmation');
   await delPage.getByRole('button', { name: 'All clients' }).click();
-  await delPage.locator('section[aria-label="Client list"]').getByText('Casey Pri', { exact: true }).first().click();
-  await delPage.getByRole('heading', { name: 'Workout Builder' }).waitFor({ timeout: 5000 }).catch(() => {});
+  await delPage.locator('section[aria-label="Client list"]').getByText('Casey Pri', { exact: true }).first().dblclick();
+  await delPage.getByRole('heading', { name: 'Workout Builder' }).waitFor({ timeout: 5000 });
   ok(await delPage.getByRole('button', { name: 'Confirm delete workout', exact: true }).count() === 0 &&
     await deleteResults.count() === 0, 'changing the client clears the stale delete confirmation');
   ok(mock.db.workouts.some(x => x.id === w.id), 'changing the client never deletes the first client session');
   await delPage.getByRole('button', { name: 'All clients' }).click();
-  await delPage.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().click();
+  await delPage.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().dblclick();
   await delPage.getByRole('heading', { name: 'Workout Builder' }).waitFor({ timeout: 5000 });
   await delPage.getByRole('button', { name: 'Workout actions' }).click();
   await delPage.getByRole('menuitem', { name: 'Delete workout', exact: true }).click();
