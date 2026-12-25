@@ -138,15 +138,47 @@ async function run(viewport) {
     await assertGroup(thursday, ['A1','A2','A3'],3);
     await requireTrue('move clears Friday only', friday.getByText('No workout planned').isVisible());
 
-    await tuesday.getByRole('button',{name:/Move Tue /}).click();
-    await thursday.getByRole('button',{name:/Paste move to Thu /}).click();
+    // Copying onto an occupied planned day asks for confirmation.
+    await tuesday.getByRole('button',{name:/Copy Tue /}).click();
+    await thursday.getByRole('button',{name:/Paste copy to Thu /}).click();
     const confirm=page.getByRole('dialog',{name:'Replace existing planned workout'});
     await confirm.waitFor();
-    await requireTrue('occupied target requires confirmation', confirm.getByRole('button',{name:'Replace plan'}).isVisible());
+    await requireTrue('occupied copy target requires confirmation', confirm.getByRole('button',{name:'Replace plan'}).isVisible());
     await confirm.getByRole('button',{name:'Cancel'}).click();
     await requireTrue('cancel preserves original Thursday plan',
       thursday.getByText('Stability Ball Body Saw').isVisible());
     await board.getByRole('button',{name:'Cancel workout transfer'}).click();
+
+    // Moving onto an occupied day is refused before any change: no dialog, and
+    // both days keep their own plan.
+    await tuesday.getByRole('button',{name:/Move Tue /}).click();
+    await thursday.getByRole('button',{name:/Paste move to Thu /}).click();
+    await requireTrue('moving onto an occupied day is refused with a clear message',
+      page.getByText(/already has a workout\. Move to an empty day/).isVisible());
+    await requireTrue('a refused move opens no replace dialog',
+      confirm.isVisible().then(visible=>!visible));
+    await requireTrue('a refused move keeps both days intact',
+      thursday.getByText('Stability Ball Body Saw').isVisible() && tuesday.getByText('Stability Ball Body Saw').isVisible());
+    await board.getByRole('button',{name:'Cancel workout transfer'}).click();
+
+    // Day copy: the default never overwrites an occupied day; an explicit
+    // Replace plan is offered separately for the unlogged destination.
+    const selectDayButton = day => activate(day.locator('button[aria-pressed]').first());
+    await selectDayButton(thursday);
+    await page.getByLabel('Workout title').fill('THURSDAY PLAN');
+    await selectDayButton(tuesday);
+    const thursdayDate = await thursday.getAttribute('data-day-date');
+    await page.getByRole('button',{name:'Workout actions'}).click();
+    await page.getByRole('menuitem',{name:'Copy workout to date'}).click();
+    await page.getByLabel('Copy to date').fill(thursdayDate);
+    await page.getByRole('button',{name:'Copy',exact:true}).click();
+    await requireTrue('default day copy leaves an occupied day untouched',
+      page.getByText(/already has a workout — nothing was overwritten/).isVisible());
+    await requireTrue('the occupied day keeps its own plan',
+      thursday.getByText('THURSDAY PLAN').isVisible());
+    await requireTrue('an explicit Replace plan is offered for the unlogged destination',
+      page.getByRole('button',{name:'Replace plan'}).isVisible());
+    await page.getByRole('button',{name:'Cancel copy'}).click();
 
     await page.reload();
     await openBuilder(page);

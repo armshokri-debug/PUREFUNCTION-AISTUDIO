@@ -282,6 +282,23 @@ export function cloneWorkout(w: Workout, date: string): Workout {
 export const hasSetDuration = (s: SetLog) =>
   s.durationSec != null || s.durationLeftSec != null || s.durationRightSec != null;
 
+/** A set already carries a client result: completed, reps entered or a duration. */
+export const setHasLoggedData = (s: SetLog): boolean =>
+  s.completed || s.reps != null || hasSetDuration(s);
+
+/** One movement carries a recorded result when any set has client data, an
+ * entered load differs from the prescribed one, or the coach recorded RPE, pain
+ * or a client note. A bodyweight zero (loadKg 0 with kg 0) matches its own
+ * prescription and is therefore not an edit. */
+export function blockHasRecordedResults(block: WorkoutBlock): boolean {
+  return (
+    !!block.rpe ||
+    !!block.pain ||
+    !!block.clientNote?.trim() ||
+    block.loggedSets.some((s) => setHasLoggedData(s) || (s.kg != null && s.kg !== block.loadKg))
+  );
+}
+
 export function hasResults(w: Workout): boolean {
   return (
     w.status === 'completed' ||
@@ -297,6 +314,13 @@ export function hasResults(w: Workout): boolean {
   );
 }
 
+/** Client-entered loads that differ from the prescription are a client edit even
+ * when no set is completed yet. A zero bodyweight load equals its own
+ * prescription and is never mistaken for an edit. */
+export function hasEditedLoads(w: Workout): boolean {
+  return w.blocks.some((b) => b.loggedSets.some((s) => s.kg != null && s.kg !== b.loadKg));
+}
+
 /** One movement may be relabelled only while it carries no result of any kind:
  * no completed or partially logged set, no timed result, no changed load, no
  * RPE, pain or client note, and no session-level result that would then
@@ -307,13 +331,37 @@ export function blockIsReplaceable(workout: Workout, block: WorkoutBlock): boole
     !workout.completedAt &&
     workout.sessionRpe == null &&
     !workout.clientFeedback?.trim() &&
-    !block.rpe &&
-    !block.pain &&
-    !block.clientNote?.trim() &&
-    !block.loggedSets.some(
-      (s) => s.completed || s.reps != null || hasSetDuration(s) || (s.kg != null && s.kg !== block.loadKg)
-    )
+    !blockHasRecordedResults(block)
   );
+}
+
+/** Applies one coach edit to a movement without rewriting anything the client
+ * already recorded. A completed or partially logged set, or a set whose entered
+ * load differs from the prescription, keeps its own values when the prescribed
+ * sets or load change; a set with no client data follows the new load. */
+export function applyBlockPatch(workout: Workout, blockId: string, patch: Partial<WorkoutBlock>): Workout {
+  return {
+    ...workout,
+    blocks: workout.blocks.map((block) => {
+      if (block.id !== blockId) return block;
+      const next = { ...block, ...patch };
+      if (patch.sets === undefined && patch.loadKg === undefined) return next;
+      const lastLogged = next.loggedSets.reduce(
+        (max, s, index) => (setHasLoggedData(s) ? index + 1 : max),
+        0
+      );
+      const resized = resizeSets(next.loggedSets, Math.max(next.sets, lastLogged), next.loadKg || null);
+      next.loggedSets =
+        patch.loadKg !== undefined
+          ? resized.map((s) =>
+              setHasLoggedData(s) || (s.kg != null && s.kg !== block.loadKg)
+                ? s
+                : { ...s, kg: next.loadKg || null }
+            )
+          : resized;
+      return next;
+    })
+  };
 }
 
 /** Two movements sharing one display name would make the client's history and
@@ -404,17 +452,33 @@ export interface CopyResult {
 }
 
 /**
- * Copies workouts to other dates. A target day that already has logged
- * results is never overwritten (it is skipped); an untouched planned
- * workout on the target day is replaced.
+ * Copies workouts to other dates.
+ *
+ * The safe default never modifies a day that already has a workout: it is
+ * skipped byte-for-byte. An explicit replace (the coach's own confirmation) may
+ * overwrite a planned day, keeping its row ID so cloud sync replaces that row,
+ * but a destination holding any recorded result or edited load is always
+ * protected. Recorded results are never overwritten in any mode.
  */
-export function copyWorkouts(client: ClientProfile, pairs: { from: Workout; toDate: string }[]): CopyResult {
+export function copyWorkouts(
+  client: ClientProfile,
+  pairs: { from: Workout; toDate: string }[],
+  replace = false
+): CopyResult {
   let next = client;
   let copied = 0;
   let skipped = 0;
   for (const { from, toDate } of pairs) {
+    if (from.date === toDate) {
+      skipped++;
+      continue;
+    }
     const existing = workoutOn(next, toDate);
-    if (existing && hasResults(existing)) {
+    if (existing && (hasResults(existing) || hasEditedLoads(existing))) {
+      skipped++;
+      continue;
+    }
+    if (existing && !replace) {
       skipped++;
       continue;
     }
@@ -430,9 +494,12 @@ export function copyWorkouts(client: ClientProfile, pairs: { from: Workout; toDa
  * Transfer a single scheduled workout between calendar days.
  *
  * Refuses to erase logged results or silently replace an existing planned day.
- * Moving a workout keeps its stable ID (the cloud UPDATE changes only its date).
- * Copying creates independent IDs and clears client logs, while preserving all
- * exercise prescriptions, notes, loads, rep targets and superset links.
+ * A move keeps the stable ID (one row update changes only its date) and is only
+ * accepted onto an empty day: replacing an occupied day in a move would delete
+ * the destination row before the move is confirmed. Copying creates independent
+ * IDs and clears client logs, while preserving all exercise prescriptions,
+ * notes, loads, rep targets and superset links; an explicit replace of a planned
+ * day reuses that day's row ID.
  */
 export type WorkoutTransferMode = 'move' | 'copy';
 export type WorkoutTransferStatus =
@@ -458,8 +525,16 @@ export function transferWorkout(
     return { client, status: 'source-protected' };
   }
   const existing = workoutOn(client, targetDate);
-  if (existing && hasResults(existing)) return { client, status: 'destination-protected' };
-  if (existing && !replaceExisting) return { client, status: 'destination-occupied' };
+  if (existing && (hasResults(existing) || hasEditedLoads(existing))) {
+    return { client, status: 'destination-protected' };
+  }
+  // Moving onto an occupied day would delete the destination row before the
+  // moved row is confirmed, which is not one atomic server operation. Until it
+  // is, only an empty day accepts a move; Copy (with the coach's confirmation)
+  // is the safe way to replace a planned day, because it updates one row only.
+  if (existing && (mode === 'move' || !replaceExisting)) {
+    return { client, status: 'destination-occupied' };
+  }
 
   const targetWorkout: Workout = mode === 'copy'
     ? { ...cloneWorkout(source, targetDate), ...(existing ? { id: existing.id } : {}) }
@@ -496,8 +571,7 @@ export function appendWorkoutSessions(
     }
     // Replace mode: skip when the destination holds client results or
     // manually entered loads that differ from the prescription.
-    if (replace && existing && (hasResults(existing) || existing.blocks.some(block =>
-      block.loggedSets.some(set => set.kg != null && set.kg !== (block.loadKg || null))))) {
+    if (replace && existing && (hasResults(existing) || hasEditedLoads(existing))) {
       skipped++;
       continue;
     }

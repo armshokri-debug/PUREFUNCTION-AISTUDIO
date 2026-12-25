@@ -42,7 +42,9 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
 
   const attempt = (fromDate: string, toDate: string, mode: WorkoutTransferMode, confirm = false) => {
     const result = onTransfer(fromDate, toDate, mode, confirm);
-    if (result === 'destination-occupied') {
+    // Only a copy replaces an occupied planned day (one row update). A move onto
+    // an occupied day is refused before any change, so it never asks to replace.
+    if (result === 'destination-occupied' && mode === 'copy') {
       setReplace({ fromDate, toDate, mode });
     } else if (result === 'done') {
       setClipboard(null);
