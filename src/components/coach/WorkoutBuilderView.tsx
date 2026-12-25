@@ -31,11 +31,12 @@ import { WorkoutCoachAttribution } from '../WorkoutCoachAttribution';
 import { safeCoachDisplayName } from '../../cloud/workoutCoachLabels';
 import {
   addDays,
+  applyBlockPatch,
   applyCustomEditor,
   blankWorkout,
+  blockHasRecordedResults,
   blockIsReplaceable,
   copyWeek,
-  hasSetDuration,
   copyWorkouts,
   customWorkoutBlock,
   dayShort,
@@ -44,6 +45,8 @@ import {
   formatDate,
   formatPerformance,
   formatWeekRange,
+  hasEditedLoads,
+  hasResults,
   lastPerformance,
   parseReps,
   workoutExerciseGroups,
@@ -202,12 +205,6 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
   /** The workout and movement the custom form belongs to; nothing is written
    * until the form is submitted and revalidated against the latest client. */
   const [customEditor, setCustomEditor] = useState<{ clientId: string; date: string; workoutId: string; blockId?: string } | null>(null);
-  useEffect(() => {
-    const date = savedWorkoutDate(client.id, todayISO());
-    setSelectedDate(date);
-    setWeekStart(startOfWeek(date));
-    setCustomEditor(null);
-  }, [client.id]);
   const selectDate = (date: string) => {
     setSelectedDate(date);
     // A form opened on another day must never be applied to this one.
@@ -221,13 +218,35 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
   const [isDragOver, setIsDragOver] = useState(false);
   const [toast, setToast] = useState<{ text: string; warn?: boolean } | null>(null);
   const [copyTo, setCopyTo] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  /** The exact session the coach confirmed deleting. A changed client, date or
+   * session makes the old confirmation stale, so it can never delete another day. */
+  const [deleteTarget, setDeleteTarget] = useState<{ clientId: string; date: string; workoutId: string } | null>(null);
+  /** A changed client starts on that client's own day with no stale copy or delete prompt. */
+  useEffect(() => {
+    const date = savedWorkoutDate(client.id, todayISO());
+    setSelectedDate(date);
+    setWeekStart(startOfWeek(date));
+    setCustomEditor(null);
+    setCopyTo(null);
+    setDeleteTarget(null);
+    setResultWorkoutId(null);
+  }, [client.id]);
   const libraryRef = useRef<HTMLDivElement>(null);
   const latestClientRef = useRef(client);
   latestClientRef.current = client;
 
   const days = weekDates(weekStart);
   const workout = workoutOn(client, selectedDate);
+  /** The chosen copy destination decides whether an explicit replace is offered. */
+  const copyDestination = copyTo ? workoutOn(client, copyTo) : undefined;
+  const copyDestinationReplaceable = Boolean(
+    copyDestination && !hasResults(copyDestination) && !hasEditedLoads(copyDestination)
+  );
+  /** Only the exact client, day and session the coach asked to delete can be deleted. */
+  const deletePending = Boolean(
+    deleteTarget && workout && deleteTarget.clientId === client.id &&
+    deleteTarget.date === selectedDate && deleteTarget.workoutId === workout.id
+  );
 
   const results = useMemo(
     () => searchExercises(exercises, search, { group: bodyPart }),
@@ -248,7 +267,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
     setWeekStart(ws);
     const dow = (parseISODate(selectedDate).getDay() + 6) % 7;
     selectDate(addDays(ws, dow));
-    setConfirmDelete(false);
+    setDeleteTarget(null);
     setCopyTo(null);
   };
 
@@ -274,25 +293,9 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
   const patchBlock = (blockId: string, patch: Partial<WorkoutBlock>) => {
     const currentWorkout = workoutOn(latestClientRef.current, selectedDate);
     if (!currentWorkout) return;
-    saveWorkout({
-      ...currentWorkout,
-      blocks: currentWorkout.blocks.map((b) => {
-        if (b.id !== blockId) return b;
-        const next = { ...b, ...patch };
-        if (patch.sets !== undefined || patch.loadKg !== undefined) {
-          const minLogged = next.loggedSets.reduce(
-            (max, s, idx) => (s.completed || s.reps != null || hasSetDuration(s) ? idx + 1 : max),
-            0
-          );
-          const sets = resizeSets(next.loggedSets, Math.max(next.sets, minLogged), next.loadKg || null);
-          next.loggedSets =
-            patch.loadKg !== undefined
-              ? sets.map((s) => (s.completed ? s : { ...s, kg: next.loadKg || null }))
-              : sets;
-        }
-        return next;
-      })
-    });
+    // applyBlockPatch keeps every completed or partially logged set (and its own
+    // recorded load) intact when the prescribed sets or load change.
+    saveWorkout(applyBlockPatch(currentWorkout, blockId, patch));
   };
 
   const addExercise = (exercise: Exercise) => {
@@ -363,6 +366,15 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
   const removeBlock = (blockId: string) => {
     const currentWorkout = workoutOn(latestClientRef.current, selectedDate);
     if (!currentWorkout) return;
+    const target = currentWorkout.blocks.find((b) => b.id === blockId);
+    if (!target) return;
+    // Removing a movement that already carries a logged or partially logged set,
+    // a timed result, an entered load, RPE, pain or a client note would erase
+    // the client's record, so the movement is kept instead.
+    if (blockHasRecordedResults(target)) {
+      flash(`${target.name} already has recorded results — it was not removed.`, true);
+      return;
+    }
     const blocks = currentWorkout.blocks.filter((b) => b.id !== blockId);
     if (blocks[0]?.supersetWithPrevious) blocks[0] = { ...blocks[0], supersetWithPrevious: false };
     saveWorkout({ ...currentWorkout, blocks });
@@ -384,16 +396,32 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
     );
   };
 
-  const handleCopyDay = () => {
-    const currentWorkout = workoutOn(latestClientRef.current, selectedDate);
+  /** Default copy never touches an occupied day. Only the coach's explicit
+   * "Replace plan" action replaces an unlogged planned day, and results always
+   * stay protected. */
+  const handleCopyDay = (replace = false) => {
+    const latest = latestClientRef.current;
+    const currentWorkout = workoutOn(latest, selectedDate);
     if (!currentWorkout || !copyTo) return;
-    const r = copyWorkouts(latestClientRef.current, [{ from: currentWorkout, toDate: copyTo }]);
-    if (r.skipped) {
-      flash(`${formatDate(copyTo, { weekday: true })} already has logged results — not overwritten.`, true);
+    const label = formatDate(copyTo, { weekday: true });
+    if (copyTo === selectedDate) {
+      flash('Choose another date.', true);
+      return;
+    }
+    const existing = workoutOn(latest, copyTo);
+    const r = copyWorkouts(latest, [{ from: currentWorkout, toDate: copyTo }], replace);
+    if (r.copied === 0) {
+      if (existing && (hasResults(existing) || hasEditedLoads(existing))) {
+        flash(`${label} already has client results — nothing was overwritten.`, true);
+      } else if (existing) {
+        flash(`${label} already has a workout — nothing was overwritten.`, true);
+      } else {
+        flash('Nothing was copied.', true);
+      }
       return;
     }
     commitClient(r.client);
-    flash(`Copied to ${formatDate(copyTo, { weekday: true })}`);
+    flash(replace ? `Replaced ${label} with a copy` : `Copied to ${label}`);
     setCopyTo(null);
   };
 
@@ -405,15 +433,21 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
       return 'blocked-sync';
     }
     const result = transferWorkout(latestClientRef.current, fromDate, toDate, mode, replaceExisting);
+    const label = formatDate(toDate, { weekday: true });
     if (result.status === 'done') {
       commitClient(result.client);
-      flash(`${mode === 'copy' ? 'Copied' : 'Moved'} workout to ${formatDate(toDate, { weekday: true })} · changes saving`);
+      flash(`${mode === 'copy' ? 'Copied' : 'Moved'} workout to ${label} · changes saving`);
+    } else if (result.status === 'destination-occupied' && mode === 'move') {
+      // Moving onto an occupied day would delete that day before the moved
+      // workout is confirmed. Until the transfer is one atomic operation it is
+      // refused before any local change; Copy can replace a planned day instead.
+      flash(`${label} already has a workout. Move to an empty day, or use Copy to replace it.`, true);
     } else if (result.status !== 'destination-occupied') {
       const explanations: Record<Exclude<WorkoutTransferStatus, 'done' | 'destination-occupied'>, string> = {
         'same-day': 'Choose another date.',
         'missing-source': 'The source workout is no longer available.',
         'source-protected': 'Completed or logged workouts cannot be moved. Use Copy to reuse the plan.',
-        'destination-protected': 'This day has client results and cannot be overwritten.',
+        'destination-protected': 'This day has client results or edited loads and cannot be overwritten.',
         'blocked-sync': 'Saving is unavailable. Try again after reconnecting.'
       };
       flash(explanations[result.status], true);
@@ -511,7 +545,11 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
             { label: 'Replace next week with a copy', onSelect: () => handleCopyWeek(true) },
             ...(workout ? [
               { label: 'Copy workout to date', onSelect: () => setCopyTo(addDays(selectedDate, 7)) },
-              { label: 'Delete workout', onSelect: () => setConfirmDelete(true), destructive: true }
+              {
+                label: 'Delete workout',
+                onSelect: () => setDeleteTarget({ clientId: client.id, date: selectedDate, workoutId: workout.id }),
+                destructive: true
+              }
             ] : [])
           ]} />
         </div>
@@ -524,7 +562,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
         today={today}
         onSelectDate={(d) => {
           selectDate(d);
-          setConfirmDelete(false);
+          setDeleteTarget(null);
           setCopyTo(null);
         }}
         onTransfer={handleWeeklyTransfer}
@@ -585,10 +623,15 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                 {workoutOn(client, addDays(selectedDate, -7)) && (
                   <button
                     onClick={() => {
-                      const r = copyWorkouts(client, [
-                        { from: workoutOn(client, addDays(selectedDate, -7))!, toDate: selectedDate }
-                      ]);
-                      onUpdateClient(r.client);
+                      const latest = latestClientRef.current;
+                      const source = workoutOn(latest, addDays(selectedDate, -7));
+                      if (!source) return;
+                      const r = copyWorkouts(latest, [{ from: source, toDate: selectedDate }]);
+                      if (r.copied === 0) {
+                        flash('Nothing was copied — this day changed.', true);
+                        return;
+                      }
+                      commitClient(r.client);
                       flash('Repeated last week’s workout');
                     }}
                     className="inline-flex items-center gap-2 bg-white border border-gray-200 text-sm font-medium px-4 py-2.5 rounded-xl cursor-pointer"
@@ -717,7 +760,9 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                           <button onClick={() => moveBlock(i, 1)} disabled={i === workout.blocks.length - 1} aria-label="Move down" className="p-1.5 rounded-lg text-gray-400 hover:text-[#111827] disabled:opacity-30 cursor-pointer">
                             <ArrowDown className="w-4 h-4" />
                           </button>
-                          <button onClick={() => removeBlock(b.id)} aria-label="Remove exercise" className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 cursor-pointer">
+                          <button onClick={() => removeBlock(b.id)} aria-label="Remove exercise"
+                            title={blockHasRecordedResults(b) ? 'Recorded results protect this exercise' : 'Remove exercise'}
+                            className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 cursor-pointer">
                             <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
@@ -847,23 +892,39 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                   <span className="inline-flex flex-wrap items-center gap-1.5">
                     <input type="date" value={copyTo} onChange={(e) => setCopyTo(e.target.value)}
                       aria-label="Copy to date" className="border border-gray-200 rounded-lg px-2 py-1.5 text-base sm:text-sm" />
-                    <button onClick={handleCopyDay} disabled={!copyTo || copyTo === selectedDate}
+                    <button onClick={() => handleCopyDay(false)} disabled={!copyTo || copyTo === selectedDate}
                       className="min-h-[44px] px-3 rounded-lg text-sm font-semibold bg-[#111827] text-white disabled:opacity-40">Copy</button>
+                    {copyDestinationReplaceable && (
+                      <button onClick={() => handleCopyDay(true)} disabled={copyTo === selectedDate}
+                        className="min-h-[44px] px-3 rounded-lg text-sm font-semibold bg-white border border-gray-200 text-[#111827] disabled:opacity-40">Replace plan</button>
+                    )}
                     <button onClick={() => setCopyTo(null)} aria-label="Cancel copy"
                       className="min-h-[44px] px-2 text-gray-500"><X className="w-4 h-4" /></button>
                   </span>
                 )}
                 <span className="flex-1" />
-                {confirmDelete && (
+                {deletePending && workout && (
                   <div className="inline-flex flex-wrap items-center gap-2">
+                    {hasResults(workout) && (
+                      <span className="text-xs font-semibold text-red-700">
+                        This session has recorded results. Deleting removes them permanently.
+                      </span>
+                    )}
                     <button onClick={() => {
-                      commitClient(removeWorkout(latestClientRef.current, workout.id));
-                      setConfirmDelete(false);
+                      const latest = latestClientRef.current;
+                      const current = workoutOn(latest, selectedDate);
+                      if (!current || current.id !== deleteTarget?.workoutId) {
+                        setDeleteTarget(null);
+                        flash('The workout changed — nothing was deleted.', true);
+                        return;
+                      }
+                      commitClient(removeWorkout(latest, current.id));
+                      setDeleteTarget(null);
                       flash('Workout deleted');
                     }} className="min-h-[44px] rounded-xl bg-red-600 px-3 text-sm font-semibold text-white">
-                      Confirm delete workout
+                      {hasResults(workout) ? 'Delete workout and its results' : 'Confirm delete workout'}
                     </button>
-                    <button onClick={() => setConfirmDelete(false)}
+                    <button onClick={() => setDeleteTarget(null)}
                       className="min-h-[44px] px-2 text-sm text-gray-600">Cancel</button>
                   </div>
                 )}

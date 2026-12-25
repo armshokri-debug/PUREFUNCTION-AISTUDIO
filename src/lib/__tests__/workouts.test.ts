@@ -2,21 +2,26 @@ import { describe, expect, it } from 'vitest';
 import { ClientProfile, Workout, WorkoutBlock } from '../../types';
 import {
   addDays,
+  applyBlockPatch,
   applyCustomEditor,
+  blockHasRecordedResults,
   blockIsReplaceable,
   copyWeek,
+  copyWorkouts,
   customExercise,
   customWorkoutBlock,
   cloneWorkout,
   effectiveStatus,
   emptySets,
   hasDuplicateBlockName,
+  hasEditedLoads,
   lastPerformance,
   migrateClient,
   orderLabels,
   workoutExerciseGroups,
   restAfterExercise,
   parseReps,
+  setHasLoggedData,
   startOfWeek,
   suggestLoad,
   upsertWorkout,
@@ -385,6 +390,220 @@ describe('history & copying', () => {
   it('past planned workout with nothing logged shows as missed', () => {
     expect(effectiveStatus(wo('2026-10-12'), '2026-10-19')).toBe('missed');
     expect(effectiveStatus(wo('2026-10-19'), '2026-10-19')).toBe('planned');
+  });
+});
+
+describe('workout destination integrity', () => {
+  const loggedWorkout = (date: string): Workout =>
+    wo(date, {
+      id: `w-logged-${date}`,
+      status: 'completed',
+      blocks: [
+        {
+          ...wo(date).blocks[0],
+          id: `b-logged-${date}`,
+          loggedSets: [
+            { setNumber: 1, kg: 30, reps: 10, completed: true },
+            { setNumber: 2, kg: 30, reps: 9, completed: false },
+            { setNumber: 3, kg: 30, reps: null, completed: false }
+          ]
+        }
+      ]
+    });
+
+  it('copies a day into an empty destination and leaves an occupied day byte-identical', () => {
+    const source = wo('2026-11-24', { title: 'Source day' });
+    const occupied = wo('2026-11-26', {
+      id: 'kept-row', title: 'Coach wrote this', focus: 'Carry', coachNotes: 'Keep me as written'
+    });
+    const base = upsertWorkout(upsertWorkout(baseClient, source), occupied);
+    const snapshot = JSON.stringify(workoutOn(base, '2026-11-26'));
+
+    const r = copyWorkouts(base, [{ from: source, toDate: '2026-11-26' }]);
+    expect(r.copied).toBe(0);
+    expect(r.skipped).toBe(1);
+    // Nothing changed locally, so cloud sync writes nothing for this copy.
+    expect(r.client).toBe(base);
+    expect(JSON.stringify(workoutOn(r.client, '2026-11-26'))).toBe(snapshot);
+
+    const empty = copyWorkouts(base, [{ from: source, toDate: '2026-11-27' }]);
+    expect(empty.copied).toBe(1);
+    expect(workoutOn(empty.client, '2026-11-27')?.title).toBe('Source day');
+    expect(workoutOn(empty.client, '2026-11-24')).toEqual(source);
+  });
+
+  it('replaces a planned day only with an explicit replace, keeping its row ID, and never touches results', () => {
+    const source = wo('2026-11-24', { title: 'Source day' });
+    const planned = wo('2026-11-26', { id: 'kept-row', title: 'Old plan' });
+    const base = upsertWorkout(upsertWorkout(baseClient, source), planned);
+
+    const guard = copyWorkouts(base, [{ from: source, toDate: '2026-11-26' }]);
+    expect(guard.copied).toBe(0);
+    expect(workoutOn(guard.client, '2026-11-26')?.title).toBe('Old plan');
+
+    const replaced = copyWorkouts(base, [{ from: source, toDate: '2026-11-26' }], true);
+    expect(replaced.copied).toBe(1);
+    const day = workoutOn(replaced.client, '2026-11-26')!;
+    expect(day.id).toBe('kept-row');
+    expect(day.title).toBe('Source day');
+    expect(workoutOn(replaced.client, '2026-11-24')).toEqual(source);
+
+    // Recorded results are protected even in explicit replace mode.
+    const withResults = upsertWorkout(base, loggedWorkout('2026-11-26'));
+    const keep = JSON.stringify(workoutOn(withResults, '2026-11-26'));
+    const refusedResults = copyWorkouts(withResults, [{ from: source, toDate: '2026-11-26' }], true);
+    expect(refusedResults.copied).toBe(0);
+    expect(JSON.stringify(workoutOn(refusedResults.client, '2026-11-26'))).toBe(keep);
+
+    // A manually entered load is a client edit too.
+    const edited = upsertWorkout(
+      base,
+      wo('2026-11-26', {
+        id: 'edited-row',
+        blocks: [
+          {
+            ...wo('2026-11-26').blocks[0],
+            id: 'edited-block',
+            loggedSets: [{ setNumber: 1, kg: 45, reps: null, completed: false }]
+          }
+        ]
+      })
+    );
+    const keepEdited = JSON.stringify(workoutOn(edited, '2026-11-26'));
+    const refusedEdited = copyWorkouts(edited, [{ from: source, toDate: '2026-11-26' }], true);
+    expect(refusedEdited.copied).toBe(0);
+    expect(JSON.stringify(workoutOn(refusedEdited.client, '2026-11-26'))).toBe(keepEdited);
+
+    // Copying a day onto itself writes nothing.
+    const sameDay = copyWorkouts(base, [{ from: source, toDate: '2026-11-24' }], true);
+    expect(sameDay.copied).toBe(0);
+    expect(sameDay.client).toBe(base);
+  });
+
+  it('refuses a move onto an occupied day before any change, with or without replace', () => {
+    const source = wo('2026-11-24', { title: 'Move me' });
+    const occupied = wo('2026-11-26', { id: 'dest-row', title: 'Existing plan' });
+    const base = upsertWorkout(upsertWorkout(baseClient, source), occupied);
+    for (const replace of [false, true]) {
+      const result = transferWorkout(base, '2026-11-24', '2026-11-26', 'move', replace);
+      expect(result.status).toBe('destination-occupied');
+      // The whole client is returned untouched — no local change, no row delete.
+      expect(result.client).toBe(base);
+      expect(workoutOn(result.client, '2026-11-24')).toEqual(source);
+      expect(workoutOn(result.client, '2026-11-26')).toEqual(occupied);
+    }
+  });
+
+  it('moves to an empty day by changing only the date and keeping the workout ID', () => {
+    const source = wo('2026-11-24', { title: 'Move me' });
+    const base = upsertWorkout(baseClient, source);
+    const result = transferWorkout(base, '2026-11-24', '2026-11-26', 'move');
+    expect(result.status).toBe('done');
+    expect(workoutOn(result.client, '2026-11-24')).toBeUndefined();
+    const moved = workoutOn(result.client, '2026-11-26')!;
+    expect(moved.id).toBe(source.id);
+    expect(moved).toEqual({ ...source, date: '2026-11-26' });
+  });
+
+  it('protects an edited load when a copy would replace a planned day', () => {
+    const source = wo('2026-11-24', { title: 'Source' });
+    const edited = wo('2026-11-26', {
+      id: 'dest',
+      blocks: [
+        {
+          ...wo('2026-11-26').blocks[0],
+          loggedSets: [{ setNumber: 1, kg: 40, reps: null, completed: false }]
+        }
+      ]
+    });
+    const base = upsertWorkout(upsertWorkout(baseClient, source), edited);
+    expect(hasEditedLoads(edited)).toBe(true);
+    expect(transferWorkout(base, '2026-11-24', '2026-11-26', 'copy', true))
+      .toEqual({ client: base, status: 'destination-protected' });
+  });
+
+  it('does not mistake a zero bodyweight load for a client-edited load', () => {
+    const bodyweight = wo('2026-11-26', {
+      id: 'bw',
+      blocks: [
+        { ...wo('2026-11-26').blocks[0], id: 'bw-block', loadKg: 0, loggedSets: emptySets(3, 0) }
+      ]
+    });
+    expect(hasEditedLoads(bodyweight)).toBe(false);
+    const source = wo('2026-11-19', { title: 'Copy me' });
+    const base = upsertWorkout(upsertWorkout(baseClient, bodyweight), source);
+
+    const direct = copyWorkouts(base, [{ from: source, toDate: '2026-11-26' }], true);
+    expect(direct.copied).toBe(1);
+
+    // The same day is still eligible for an explicit template week replace.
+    const week = copyWeek(base, '2026-11-19', '2026-11-26', true);
+    expect(week.copied).toBe(1);
+  });
+
+  it('keeps completed and partially logged sets intact when sets or prescribed load change', () => {
+    const workout: Workout = wo('2026-11-24', {
+      blocks: [
+        {
+          ...wo('2026-11-24').blocks[0],
+          id: 'b1',
+          sets: 3,
+          loadKg: 30,
+          loggedSets: [
+            { setNumber: 1, kg: 30, reps: 8, completed: true },
+            { setNumber: 2, kg: 27.5, reps: 6, completed: false },
+            { setNumber: 3, kg: 30, reps: null, completed: false }
+          ]
+        }
+      ]
+    });
+
+    const raised = applyBlockPatch(workout, 'b1', { loadKg: 40 });
+    const block = raised.blocks[0];
+    expect(block.loadKg).toBe(40);
+    // A completed set and a partially logged set keep the client's own values.
+    expect(block.loggedSets[0]).toEqual({ setNumber: 1, kg: 30, reps: 8, completed: true });
+    expect(block.loggedSets[1]).toEqual({ setNumber: 2, kg: 27.5, reps: 6, completed: false });
+    // An untouched set follows the new prescription.
+    expect(block.loggedSets[2]).toEqual({ setNumber: 3, kg: 40, reps: null, completed: false });
+    // The original workout is never mutated.
+    expect(workout.blocks[0].loggedSets[2].kg).toBe(30);
+
+    // Lowering the prescribed count never drops a logged set.
+    const reduced = applyBlockPatch(raised, 'b1', { sets: 1 });
+    expect(reduced.blocks[0].sets).toBe(1);
+    expect(reduced.blocks[0].loggedSets).toHaveLength(2);
+    expect(reduced.blocks[0].loggedSets[0]).toEqual({ setNumber: 1, kg: 30, reps: 8, completed: true });
+
+    // Raising the count appends empty sets at the prescribed load.
+    const added = applyBlockPatch(workout, 'b1', { sets: 4 });
+    expect(added.blocks[0].loggedSets).toHaveLength(4);
+    expect(added.blocks[0].loggedSets[3]).toEqual({ setNumber: 4, kg: 30, reps: null, completed: false });
+  });
+
+  it('keeps a bodyweight block replaceable after its prescribed load changes', () => {
+    const bodyweight: Workout = wo('2026-11-24', {
+      blocks: [
+        { ...wo('2026-11-24').blocks[0], id: 'bw', loadKg: 0, loggedSets: emptySets(3, 0) }
+      ]
+    });
+    const raised = applyBlockPatch(bodyweight, 'bw', { loadKg: 12 });
+    expect(raised.blocks[0].loggedSets.every((s) => s.kg === 12)).toBe(true);
+    expect(blockIsReplaceable(raised, raised.blocks[0])).toBe(true);
+  });
+
+  it('treats any recorded result as protection for one movement', () => {
+    const base = wo('2026-11-24').blocks[0];
+    expect(blockHasRecordedResults(base)).toBe(false);
+    expect(blockHasRecordedResults({ ...base, loggedSets: emptySets(3, 30) })).toBe(false);
+    expect(blockHasRecordedResults({ ...base, loggedSets: [{ setNumber: 1, kg: 30, reps: 8, completed: false }] })).toBe(true);
+    expect(blockHasRecordedResults({ ...base, loggedSets: [{ setNumber: 1, kg: 30, reps: null, completed: false, durationSec: 45 }] })).toBe(true);
+    expect(blockHasRecordedResults({ ...base, loggedSets: [{ setNumber: 1, kg: 45, reps: null, completed: false }] })).toBe(true);
+    expect(blockHasRecordedResults({ ...base, rpe: 8 })).toBe(true);
+    expect(blockHasRecordedResults({ ...base, pain: true })).toBe(true);
+    expect(blockHasRecordedResults({ ...base, clientNote: 'Felt strong' })).toBe(true);
+    expect(setHasLoggedData({ setNumber: 1, kg: null, reps: null, completed: false, durationLeftSec: 20 })).toBe(true);
+    expect(setHasLoggedData({ setNumber: 1, kg: 30, reps: null, completed: false })).toBe(false);
   });
 });
 
