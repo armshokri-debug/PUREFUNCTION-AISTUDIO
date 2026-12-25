@@ -5,6 +5,7 @@ export type SendInviteErrorKind =
   | 'auth'
   | 'ownership'
   | 'already_active'
+  | 'account_conflict'
   | 'cooldown'
   | 'expired'
   | 'delivery'
@@ -43,6 +44,7 @@ export async function sendInviteEmailResult(clientId: string): Promise<SendInvit
       error?: string;
       message?: string;
       msg?: string;
+      code?: string;
     };
     const msg = (body.error || body.message || body.msg || '').trim();
 
@@ -54,9 +56,11 @@ export async function sendInviteEmailResult(clientId: string): Promise<SendInvit
       return { ok: false, kind: 'auth', error: msg || 'Your session expired. Sign in again.' };
     }
     if (res.status === 409) {
+      const code = (body.code || '').trim();
+      const isConflict = code === 'linked_other_client' || code === 'unlinked_account' || code === 'email_in_use';
       return {
         ok: false,
-        kind: 'already_active',
+        kind: isConflict ? 'account_conflict' : 'already_active',
         error:
           msg ||
           'This client already has an active account. Ask them to sign in or use Forgot password.'
