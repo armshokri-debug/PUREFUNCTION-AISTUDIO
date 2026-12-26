@@ -1,13 +1,24 @@
-const CURRENT_APP = 'https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/';
+const CURRENT_APP = 'https://app.pure-function.com/';
 const RETIRED_APPS = [
+  'https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO',
   'https://armshokri-debug.github.io/PUREFUNCTION-NEW',
   'https://audiovido.github.io/Purefunction-2'
 ];
+const PRODUCTION_API_ORIGINS = new Set([
+  'https://app.pure-function.com',
+  'https://rugwzvztweiffprkxfdc.supabase.co'
+]);
 
-/** Migrate the retired production link; retain explicit staging deployments. */
+/** Migrate retired deployment links to the current canonical Production app. */
 export function resolveAppUrl(configured?: string) {
   const url = configured?.trim();
-  if (!url || RETIRED_APPS.includes(url.replace(/\/+$/, ''))) return CURRENT_APP;
+  if (!url || RETIRED_APPS.includes(url.replace(/\\/+$/, ''))) return CURRENT_APP;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:') return CURRENT_APP;
+  } catch {
+    return CURRENT_APP;
+  }
   return url;
 }
 
@@ -20,12 +31,12 @@ export function coachSignupLink(base: string) {
   return url.toString();
 }
 
-// The released Production entry point is independent of stale APP_URL secrets.
-// QA and local deployments retain their own configured URL.
+/** Production invitations always land on the canonical Contabo app origin.
+ * QA and local projects retain their explicitly configured app URL. */
 export function transactionalAppUrl(base: string, projectUrl?: string) {
-  let production = false;
-  try { production = new URL(projectUrl ?? '').origin === 'https://rugwzvztweiffprkxfdc.supabase.co'; } catch { /* keep non-production base */ }
-  return production ? CURRENT_APP : base;
+  let origin = '';
+  try { origin = new URL(projectUrl ?? '').origin; } catch { /* use configured environment URL */ }
+  return PRODUCTION_API_ORIGINS.has(origin) ? CURRENT_APP : base;
 }
 export function coachInviteUrl(base: string, projectUrl?: string) {
   return coachSignupLink(transactionalAppUrl(base, projectUrl));
