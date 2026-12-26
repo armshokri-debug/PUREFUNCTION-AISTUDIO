@@ -284,6 +284,13 @@ async function run(viewport) {
       const p = (n) => String(n).padStart(2, '0');
       return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`;
     };
+    const dayLabel = (iso) => {
+      const [y, m, d] = iso.split('-').map(Number);
+      const date = new Date(y, m - 1, d);
+      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      return `${days[date.getDay()]}, ${months[date.getMonth()]} ${date.getDate()}`;
+    };
     const selBoard = page.getByRole('region', { name: 'Weekly workout overview' });
     const selectionToolbar = selBoard.getByRole('toolbar', { name: 'Workout selection actions' });
     const selectWorkout = async (weekday) => {
@@ -469,13 +476,16 @@ async function run(viewport) {
 
     // A single selection copies to an exact target date instead of its weekday.
     const exactTargetDate = shiftISO(sourceWeekMonday, 17);
+    const exactTargetLabel = dayLabel(exactTargetDate);
     await selectionToolbar.getByRole('button', { name: 'Copy selected' }).click();
     await copyDialog.waitFor();
     await copyDialog.getByLabel('Exact target date').fill(exactTargetDate);
-    await copyDialog.getByText('Will copy 1 workout.', { exact: true }).waitFor();
-    await requireTrue('a single selection previews the exact target date it was given',
-      await copyDialog.getByRole('list', { name: 'Copy preview' })
-        .getByText('Will copy', { exact: true }).isVisible() &&
+    const exactPreview = copyDialog.getByRole('list', { name: 'Copy preview' });
+    await exactPreview.getByText('→ ' + exactTargetLabel).waitFor();
+    await requireTrue('a single selection copies to the exact target date it was given',
+      await exactPreview.getByText('→ ' + exactTargetLabel).isVisible() &&
+      await exactPreview.getByText('Will copy', { exact: true }).isVisible() &&
+      await copyDialog.getByText('Will copy 1 workout.', { exact: true }).isVisible() &&
       await copyDialog.getByRole('button', { name: 'Confirm copy' }).isEnabled());
     await copyDialog.getByRole('button', { name: 'Cancel' }).click();
 
