@@ -21,6 +21,31 @@ spec = importlib.util.spec_from_file_location("life", HERE / "frontend-lifecycle
 life = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(life)
 
+# The installed-host inventory path must never call monitor(), systemctl, locks or evidence writers.
+installer = runpy.run_path(str(HERE / "contabo-chain-install.py"))
+read_only_inventory = installer["read_only_inventory"]
+class InventoryStore:
+    def __init__(self): self.calls = []
+    def current(self):
+        self.calls.append("current")
+        return "a" * 64
+    def verify_web(self, pointer):
+        self.calls.append(("verify_web", pointer))
+        return Path("/verified/release"), {"commit": "b" * 40, "parent": None}
+
+inventory_store = InventoryStore()
+pointer, release, manifest = read_only_inventory(inventory_store)
+assert pointer == "a" * 64 and manifest["commit"] == "b" * 40
+assert inventory_store.calls == ["current", ("verify_web", "a" * 64), "current"]
+pending_store = InventoryStore()
+try:
+    read_only_inventory(pending_store, ["pending-release"])
+except RuntimeError as exc:
+    assert str(exc) == "PENDING_RELEASE_REQUIRES_REVIEW"
+else:
+    raise AssertionError("Read-only inventory accepted a pending release")
+assert pending_store.calls == []
+
 with tempfile.TemporaryDirectory(prefix="pf-chain-adoption-test-") as name:
     root = Path(name)
     old, new, retained = (root / name for name in ("old", "new", "retained"))
