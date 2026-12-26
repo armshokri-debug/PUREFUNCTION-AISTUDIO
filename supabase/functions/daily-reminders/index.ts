@@ -4,6 +4,7 @@
 // and duplicate rows/runs for the same client on the same date.
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { APP_URL, sendEmail } from '../_shared/email.ts';
+import { transactionalAppUrl } from '../_shared/app-url.ts';
 import { handleDailyReminders } from './handler.ts';
 import { readReminderRows } from './read-rows.ts';
 
@@ -13,7 +14,7 @@ Deno.serve(async (req) => {
   });
 
   return handleDailyReminders(req, {
-    appUrl: APP_URL,
+    appUrl: transactionalAppUrl(APP_URL, Deno.env.get('SUPABASE_URL')),
     coachTimezone: Deno.env.get('COACH_TIMEZONE'),
     remindersEnabled: Deno.env.get('DAILY_REMINDERS_ENABLED'),
     sendEmail,
