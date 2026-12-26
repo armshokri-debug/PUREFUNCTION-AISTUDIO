@@ -35,6 +35,16 @@ def protected(path, kind, mode=None):
 protected(INSTALL, stat.S_ISDIR)
 protected(INSTALL / "release-chain.py", stat.S_ISREG)
 protected(INSTALL / "contabo-chain-operator.py", stat.S_ISREG)
+protected(INSTALL / "SHA256SUMS", stat.S_ISREG)
+for line in (INSTALL / "SHA256SUMS").read_text().splitlines():
+    match = re.fullmatch(r"([a-f0-9]{64})  ([A-Za-z0-9_./-]+)", line)
+    need(match is not None, "OPERATOR_CHECKSUMS_FORMAT")
+    digest, name = match.groups()
+    relative = Path(name)
+    need(not relative.is_absolute() and ".." not in relative.parts, "OPERATOR_CHECKSUM_PATH")
+    target = INSTALL / relative
+    protected(target, stat.S_ISREG)
+    need(hashlib.sha256(target.read_bytes()).hexdigest() == digest, "OPERATOR_FILE_HASH:" + name)
 protected(ROOT, stat.S_ISDIR)
 for name in ("objects", "releases", "retained"):
     protected(ROOT / name, stat.S_ISDIR)
@@ -87,7 +97,7 @@ def self_test():
                  "mkdir(", "unlink(", "subprocess.run")
     for token in forbidden:
         need(token not in REMOTE_PROGRAM, "REMOTE_PROGRAM_MUTATION_PRIMITIVE:" + token)
-    for token in ("store.locked()", "operator.pending", "store.verify_web(pointer)", "store.current() == pointer"):
+    for token in ("SHA256SUMS", "hashlib.sha256", "store.locked()", "operator.pending", "store.verify_web(pointer)", "store.current() == pointer"):
         need(token in REMOTE_PROGRAM, "REMOTE_PROGRAM_VERIFICATION_MISSING:" + token)
     print("PASS: remote inventory program compiles, verifies the signed active release, and contains no recovery/service/file-write operation")
 
