@@ -9,6 +9,8 @@ describe('transactional app URL', () => {
   it('defaults to the canonical Contabo Production app', () => {
     expect(resolveAppUrl(undefined)).toBe(productionApp);
     expect(resolveAppUrl('   ')).toBe(productionApp);
+    expect(resolveAppUrl('javascript:alert(1)')).toBe(productionApp);
+    expect(resolveAppUrl('http://127.0.0.1:54321')).toBe('http://127.0.0.1:54321');
   });
 
   it('migrates the previous GitHub Pages app URL', () => {
