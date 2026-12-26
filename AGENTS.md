@@ -1,5 +1,25 @@
 # AGENTS.md — Pure Function
 
+## Current operating baseline — 2026-12-26
+
+The owner reports that current Production is hosted on Contabo at
+`https://app.pure-function.com/`. The former GitHub Pages app and hosted
+Supabase project `rugwzvztweiffprkxfdc` are historical references, not proof of
+current Production state. The current Contabo signed release pointer, deployed
+Edge Function versions, current backup/restore coverage and real Resend delivery
+remain unverified until fresh evidence is recorded. The repository's current
+`main` SHA must be read from GitHub; never infer the live commit from a PR or
+from these historical notes.
+
+The GitHub Pages workflow is a separate legacy/manual deployment target and
+must not be treated as a Contabo Production deployment. Contabo frontend
+activation uses the signed release chain. Production SQL migrations remain
+separately gated by explicit owner approval. The only current host-side
+evidence command approved without a deployment is
+`python3 scripts/release/contabo-readonly-inventory.py`; it is read-only and
+does not verify backup/restore or email delivery.
+
+
 Owner: Armin. Answer him in short, simple Persian. He is not a programmer.
 
 ## Current project
@@ -48,11 +68,11 @@ Strict sign-in portal checks are being added on `fix/strict-signin-portals`. Coa
 
 Full database/Auth/Storage restoration, complete fresh-database migrations, real email delivery and the earlier private posture-review editor remain unverified or unavailable. Read the audit before claiming full recovery.
 
-## AI Studio workflow — main-only owner pushes
+## AI Studio and release workflow
 
-The owner can push from AI Studio only to main; Gemini cannot push or manage branches. Gemini prepares one explicitly scoped task and provides the actual diff and test results. The owner pushes only after review. Do not instruct the owner to push an AI Studio branch or create a duplicate PR. Maintainer connectors may use a temporary branch/PR for reviewed integration.
+The owner can push from AI Studio only to main; Gemini cannot push or manage branches. Do not instruct the owner to push an AI Studio branch or create a duplicate PR. Maintainer integrations may use a temporary branch/PR when the diff is reviewed and CI is complete.
 
-Every push to main runs Recovery validation, including the program-template preview browser test. A push does not deploy production. Deploy to GitHub Pages is manual: select main and provide the full reviewed main SHA as reviewed_sha. A wrong branch, short SHA or mismatching SHA must fail before building. Deployment reruns validation and requires the build to pass; production smoke runs afterward. Never dispatch without reviewing the current diff and successful main checks.
+PR validation is not a Production deployment. The GitHub Pages workflow deploys only the legacy Pages target; it is not the current Contabo release. Never dispatch it as a substitute for Contabo activation. A Contabo frontend release requires the signed release chain, a fresh read-only live inventory, current encrypted-backup verification and isolated restore evidence. Edge Function deployment is a separate operation and must be verified independently. Production SQL migrations require explicit owner approval. Never claim that a green PR preview proves a live client workflow, email delivery, or current backup coverage.
 
 After maintainer changes land, AI Studio must load current main before the next edit; do not overwrite newer workflows from an older snapshot. Chat response copy controls belong to AI Studio responses, never the Pure Function UI.
 
