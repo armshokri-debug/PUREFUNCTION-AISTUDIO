@@ -1514,6 +1514,29 @@ const today = iso(new Date());
     }
     return false;
   };
+  const currentW = mock.db.workouts.find(x => x.id === w.id);
+  const resultBlock = currentW.data.blocks.find(b => Array.isArray(b.loggedSets) &&
+    b.loggedSets.some(s => s.completed || s.reps != null || s.durationSec != null ||
+      s.durationLeftSec != null || s.durationRightSec != null)) ?? currentW.data.blocks[0];
+  ok(Boolean(resultBlock), 'W01 result fixture has a movement with recorded results');
+  const blocksBeforeRemove = JSON.stringify(currentW.data.blocks);
+  const workoutIdsBeforeRemove = mock.db.workouts.map(x => x.id).sort().join(',');
+  const protectedBlock = delPage.locator('[data-editor-exercise]').filter({ hasText: resultBlock.name }).first();
+  await protectedBlock.getByRole('button', { name: 'Remove exercise', exact: true }).click();
+  ok(await delPage.getByText(/already has recorded results — it was not removed/).isVisible(),
+    'removing an exercise with recorded results is refused');
+  await delPage.waitForTimeout(700);
+  ok(JSON.stringify(mock.db.workouts.find(x => x.id === w.id)?.data.blocks) === blocksBeforeRemove,
+    'refused removal keeps the exercise and every recorded result');
+  ok(mock.db.workouts.map(x => x.id).sort().join(',') === workoutIdsBeforeRemove,
+    'refused removal never deletes another session');
+  await delPage.reload();
+  await openRecoveryBuilder(delPage);
+  const protectedAfter = delPage.locator('[data-editor-exercise]').filter({ hasText: resultBlock.name }).first();
+  ok(await protectedAfter.isVisible() &&
+    JSON.stringify(mock.db.workouts.find(x => x.id === w.id)?.data.blocks) === blocksBeforeRemove,
+    'refused removal remains stable after reload');
+  ok(await protectedAfter.getByText(/Logged:/).isVisible(), 'recorded result remains visible after reload');
   await delPage.getByRole('button', { name: 'Workout actions' }).click();
   await delPage.getByRole('menuitem', { name: 'Delete workout', exact: true }).click();
   ok(await delPage.getByText('This session has recorded results. Deleting removes them permanently.', { exact: true }).isVisible(),
