@@ -240,7 +240,7 @@ def monitor_units():
     run([SYSTEMCTL, "enable", "pf-release-health.timer"])
 
 
-def read_only_inventory(store, pending_check):
+def read_only_inventory(store):
     """Verify the active signed release while holding existing locks; never repair or write host state."""
     lock_path = store.root / "lock"
     try:
@@ -250,7 +250,7 @@ def read_only_inventory(store, pending_check):
     need(stat.S_ISREG(lock_info.st_mode) and lock_info.st_uid == os.geteuid()
          and stat.S_IMODE(lock_info.st_mode) == 0o600, "STORE_LOCK_PROTECTION")
     with store.locked():
-        need(not pending_check(), "PENDING_RELEASE_REQUIRES_REVIEW")
+        store.no_pending()
         pointer = store.current()
         need(pointer is not None and re.fullmatch(r"[a-f0-9]{64}", pointer), "ACTIVE_POINTER_MISSING")
         release, manifest = store.verify_web(pointer)
@@ -327,9 +327,7 @@ def main():
         if (ROOT / "adopted.json").exists():
             # Inventory is strictly read-only: no timer start, recovery, lock creation or evidence writes.
             store = chain.Store(ROOT)
-            pending_check = lambda: [p.name for p in store.releases.iterdir() if chain.life.digest_string(p.name)
-                                     and operator.pending(chain, store, p.name)]
-            pointer, _, active = read_only_inventory(store, pending_check)
+            pointer, _, active = read_only_inventory(store)
             print("LIVE_COMMIT " + active["commit"], flush=True)
             print("LIVE_POINTER " + pointer, flush=True)
             print("PF_ALREADY_READY", flush=True)
