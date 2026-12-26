@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the renderer and adoption journal with an actual private Nginx."""
 import gzip
+from contextlib import contextmanager
 import hashlib
 import http.client
 import importlib.util
@@ -21,11 +22,16 @@ spec = importlib.util.spec_from_file_location("life", HERE / "frontend-lifecycle
 life = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(life)
 
-# The installed-host inventory path must never call monitor(), systemctl, locks or evidence writers.
+# The installed-host inventory path must never repair state or create a lock file.
 installer = runpy.run_path(str(HERE / "contabo-chain-install.py"))
 read_only_inventory = installer["read_only_inventory"]
 class InventoryStore:
-    def __init__(self): self.calls = []
+    def __init__(self, root): self.root, self.calls = root, []
+    @contextmanager
+    def locked(self):
+        self.calls.append("lock-enter")
+        try: yield
+        finally: self.calls.append("lock-exit")
     def current(self):
         self.calls.append("current")
         return "a" * 64
@@ -33,18 +39,37 @@ class InventoryStore:
         self.calls.append(("verify_web", pointer))
         return Path("/verified/release"), {"commit": "b" * 40, "parent": None}
 
-inventory_store = InventoryStore()
-pointer, release, manifest = read_only_inventory(inventory_store)
-assert pointer == "a" * 64 and manifest["commit"] == "b" * 40
-assert inventory_store.calls == ["current", ("verify_web", "a" * 64), "current"]
-pending_store = InventoryStore()
-try:
-    read_only_inventory(pending_store, ["pending-release"])
-except RuntimeError as exc:
-    assert str(exc) == "PENDING_RELEASE_REQUIRES_REVIEW"
-else:
-    raise AssertionError("Read-only inventory accepted a pending release")
-assert pending_store.calls == []
+with tempfile.TemporaryDirectory(prefix="pf-readonly-inventory-") as name:
+    root = Path(name)
+    (root / "lock").touch(mode=0o600)
+    inventory_store = InventoryStore(root)
+    def no_pending():
+        inventory_store.calls.append("pending-check")
+        return []
+    pointer, release, manifest = read_only_inventory(inventory_store, no_pending)
+    assert pointer == "a" * 64 and manifest["commit"] == "b" * 40
+    assert inventory_store.calls == ["lock-enter", "pending-check", "current",
+                                     ("verify_web", "a" * 64), "current", "lock-exit"]
+
+    pending_store = InventoryStore(root)
+    try:
+        read_only_inventory(pending_store, lambda: ["pending-release"])
+    except RuntimeError as exc:
+        assert str(exc) == "PENDING_RELEASE_REQUIRES_REVIEW"
+    else:
+        raise AssertionError("Read-only inventory accepted a pending release")
+    assert pending_store.calls == ["lock-enter", "lock-exit"]
+
+with tempfile.TemporaryDirectory(prefix="pf-readonly-inventory-missing-lock-") as name:
+    root = Path(name)
+    missing_store = InventoryStore(root)
+    try:
+        read_only_inventory(missing_store, lambda: [])
+    except RuntimeError as exc:
+        assert str(exc) == "STORE_LOCK_MISSING"
+    else:
+        raise AssertionError("Read-only inventory created a missing lock file")
+    assert not (root / "lock").exists() and missing_store.calls == []
 
 with tempfile.TemporaryDirectory(prefix="pf-chain-adoption-test-") as name:
     root = Path(name)
