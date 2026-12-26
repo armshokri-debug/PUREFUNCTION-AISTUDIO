@@ -267,6 +267,15 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
     setSelectionDialog(null);
   }, [weekKey]);
 
+  /** A workout deleted or moved away removes its day from the selection, so a
+   * workout created later on that same day never inherits a stale selection. */
+  useEffect(() => {
+    setSelectedDates((prev) => {
+      const next = prev.filter((date) => days.includes(date) && Boolean(workoutOn(client, date)));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [client, days]);
+
   const attempt = (fromDate: string, toDate: string, mode: WorkoutTransferMode, confirm = false) => {
     const result = onTransfer(fromDate, toDate, mode, confirm);
     // Only a copy replaces an occupied planned day (one row update). A move onto

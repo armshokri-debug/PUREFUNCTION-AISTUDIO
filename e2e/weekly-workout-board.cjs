@@ -466,11 +466,41 @@ async function run(viewport) {
     await selectWorkout('Fri');
     await requireTrue('selecting a day after Refresh shows the toolbar',
       await selectionToolbar.getByText('1 selected', { exact: true }).isVisible());
+
+    // A single selection copies to an exact target date instead of its weekday.
+    const exactTargetDate = shiftISO(sourceWeekMonday, 17);
+    await selectionToolbar.getByRole('button', { name: 'Copy selected' }).click();
+    await copyDialog.waitFor();
+    await copyDialog.getByLabel('Exact target date').fill(exactTargetDate);
+    await copyDialog.getByText('Will copy 1 workout.', { exact: true }).waitFor();
+    await requireTrue('a single selection previews the exact target date it was given',
+      await copyDialog.getByRole('list', { name: 'Copy preview' })
+        .getByText('Will copy', { exact: true }).isVisible() &&
+      await copyDialog.getByRole('button', { name: 'Confirm copy' }).isEnabled());
+    await copyDialog.getByRole('button', { name: 'Cancel' }).click();
+
     await page.getByRole('button', { name: 'Next week', exact: true }).click();
     await requireTrue('changing the visible week clears the selection',
       await selectionToolbar.count() === 0);
     await page.getByRole('button', { name: 'Previous week', exact: true }).click();
     await showBoardWeek(sourceWeekMonday);
+
+    // Deleting a selected workout removes it from the selection; a workout
+    // created later on that same day is not selected on the coach's behalf.
+    await selectWorkout('Fri');
+    await selectionToolbar.getByText('1 selected', { exact: true }).waitFor();
+    await selectDayButton(dayCard('Fri'));
+    await page.getByRole('button', { name: 'Workout actions' }).click();
+    await page.getByRole('menuitem', { name: 'Delete workout', exact: true }).click();
+    await confirmDelete.click();
+    const clearedAfterDelete = await selectionToolbar.waitFor({ state: 'detached', timeout: 5000 })
+      .then(() => true).catch(() => false);
+    await requireTrue('deleting a selected workout clears its selection', clearedAfterDelete);
+    await page.waitForTimeout(150);
+    await page.getByRole('button', { name: 'Create workout' }).click();
+    await page.waitForTimeout(150);
+    await requireTrue('a new workout on the same day is not automatically selected',
+      await selectionToolbar.count() === 0);
 
     await requireTrue('all days accessible',afterW01.getByRole('article').count().then(n=>n===7));
     const overflowAfterW01=await page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth);
