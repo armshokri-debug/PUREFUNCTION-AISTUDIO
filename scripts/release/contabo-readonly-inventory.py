@@ -34,7 +34,6 @@ def protected(path, kind, mode=None):
 
 protected(INSTALL, stat.S_ISDIR)
 protected(INSTALL / "release-chain.py", stat.S_ISREG)
-protected(INSTALL / "contabo-chain-operator.py", stat.S_ISREG)
 protected(INSTALL / "SHA256SUMS", stat.S_ISREG)
 for line in (INSTALL / "SHA256SUMS").read_text().splitlines():
     match = re.fullmatch(r"([a-f0-9]{64})  ([A-Za-z0-9_./-]+)", line)
@@ -61,14 +60,9 @@ def load(name, path):
     return module
 
 chain = load("pf_readonly_release_chain", INSTALL / "release-chain.py")
-operator = load("pf_readonly_release_operator", INSTALL / "contabo-chain-operator.py")
 store = chain.Store(ROOT)
 with store.locked():
-    pending = [
-        path.name for path in store.releases.iterdir()
-        if chain.life.digest_string(path.name) and operator.pending(chain, store, path.name)
-    ]
-    need(not pending, "PENDING_RELEASE_REQUIRES_REVIEW:" + ",".join(pending))
+    store.no_pending()
     pointer = store.current()
     need(pointer is not None and re.fullmatch(r"[a-f0-9]{64}", pointer),
          "ACTIVE_POINTER_MISSING")
@@ -97,7 +91,7 @@ def self_test():
                  "mkdir(", "unlink(", "subprocess.run")
     for token in forbidden:
         need(token not in REMOTE_PROGRAM, "REMOTE_PROGRAM_MUTATION_PRIMITIVE:" + token)
-    for token in ("SHA256SUMS", "hashlib.sha256", "store.locked()", "operator.pending", "store.verify_web(pointer)", "store.current() == pointer"):
+    for token in ("SHA256SUMS", "hashlib.sha256", "store.locked()", "store.no_pending()", "store.verify_web(pointer)", "store.current() == pointer"):
         need(token in REMOTE_PROGRAM, "REMOTE_PROGRAM_VERIFICATION_MISSING:" + token)
     print("PASS: remote inventory program compiles, verifies the signed active release, and contains no recovery/service/file-write operation")
 
