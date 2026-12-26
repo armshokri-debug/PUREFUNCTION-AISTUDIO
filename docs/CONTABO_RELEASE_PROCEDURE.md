@@ -1,3 +1,5 @@
+> **HISTORICAL RELEASE PROCEDURE — DO NOT EXECUTE AS WRITTEN (2026-12-26).** The release steps below are pinned to older commits (including `3e8639d` and `7074caf`) and a prior deployment baseline. They are not a validated release plan for current `main` or the current Contabo Production environment. Do **not** run the old `PF-Contabo-P0-Hotfix.command`, SQL, activation, or rollback commands from this document until a new procedure is reviewed against the current signed live pointer and a fresh Contabo backup/restore receipt. The only newly documented operation that is currently safe to run is the standalone read-only inventory command: `python3 scripts/release/contabo-readonly-inventory.py`.
+
 ## Stabilization after 3e8639d
 
 This supersedes earlier launch procedures below for this release. The repository
