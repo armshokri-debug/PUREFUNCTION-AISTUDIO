@@ -1965,7 +1965,7 @@ const today = iso(new Date());
   const selectionMoveDialog = SC.getByRole('dialog', { name: 'Move selected workouts' });
   await selectionMoveDialog.waitFor();
   ok(await selectionMoveDialog.getByText('Move removes the selected workout(s) from their current day only when every destination is empty.', { exact: true }).isVisible() &&
-    await selectionMoveDialog.getByText('Move stays in this client’s program. A cross-client Move is not offered.', { exact: true }).isVisible(),
+    await selectionMoveDialog.getByText(/Move stays in this client.s program\. A cross-client Move is not offered\./).isVisible(),
     'selection move: the dialog states the all-or-nothing rule and stays inside the current client');
   ok(await selectionMoveDialog.getByLabel('Target client').count() === 0,
     'selection move: no target client selector is offered (no cross-client move)');

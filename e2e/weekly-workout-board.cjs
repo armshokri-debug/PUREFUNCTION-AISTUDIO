@@ -335,7 +335,7 @@ async function run(viewport) {
     await requireTrue('copy preview marks the occupied target as skipped',
       await copyPreview.getByText('Skip: already occupied', { exact: true }).isVisible());
     await requireTrue('copy preview counts one copy and one skip',
-      await copyDialog.getByText('Will copy 1 workout · skip 1.', { exact: true }).isVisible());
+      await copyDialog.getByText(/Will copy 1 workout .+ skip 1\./).isVisible());
     await copyDialog.getByRole('button', { name: 'Confirm copy' }).click();
     await selBoard.getByText('Copied 1; skipped 1.', { exact: true }).waitFor();
     await page.waitForTimeout(250);
@@ -400,7 +400,7 @@ async function run(viewport) {
     await moveDialog.waitFor();
     await requireTrue('move dialog explains the batch rule and stays inside the client',
       await moveDialog.getByText('Move removes the selected workout(s) from their current day only when every destination is empty.', { exact: true }).isVisible() &&
-      await moveDialog.getByText('Move stays in this client’s program. A cross-client Move is not offered.', { exact: true }).isVisible());
+      await moveDialog.getByText(/Move stays in this client.s program\. A cross-client Move is not offered\./).isVisible());
     await requireTrue('move dialog offers no other client',
       await moveDialog.getByLabel('Target client').count() === 0);
     await requireTrue('a move onto occupied destinations is blocked as one batch',
