@@ -250,6 +250,10 @@ describe('Route 1: send-invite (client invitation)', () => {
       deps
     );
     expect(confirmedRes.status).toBe(409);
+    expect(await confirmedRes.json()).toEqual({
+      code: 'active_account',
+      error: 'This client already has an active account.'
+    });
     expect(deps.sendEmail).not.toHaveBeenCalled();
 
     // Provider error -> does NOT start cooldown and returns provider error
@@ -327,6 +331,10 @@ describe('Route 1: send-invite (client invitation)', () => {
       deps
     );
     expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      code: 'email_in_use',
+      error: 'An account already exists for this email. Ask the client to sign in. Contact support if their training is missing.'
+    });
     expect(deps.generateInviteLink).not.toHaveBeenCalled();
     expect(deps.sendEmail).not.toHaveBeenCalled();
   });
@@ -469,6 +477,7 @@ describe('Route 1: send-invite (client invitation)', () => {
     const unlinked = await invite();
     expect(unlinked.status).toBe(409);
     expect(await unlinked.json()).toEqual({
+      code: 'unlinked_account',
       error:
         'An account already exists for this email but is not linked to this client. Ask the client to sign in, or contact support to link the account.'
     });
@@ -482,6 +491,7 @@ describe('Route 1: send-invite (client invitation)', () => {
     const otherClient = await invite();
     expect(otherClient.status).toBe(409);
     expect(await otherClient.json()).toEqual({
+      code: 'linked_other_client',
       error: 'This address is linked to a different client record. Review duplicate client emails before inviting.'
     });
     expect(deps.generateInviteLink).not.toHaveBeenCalled();

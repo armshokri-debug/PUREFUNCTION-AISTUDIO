@@ -63,7 +63,7 @@ export async function handleSendInvite(req: Request, deps: SendInviteDeps): Prom
     return json(400, { error: 'This client needs a valid email address.' });
   }
   if (await deps.isClientAccountConfirmed(client.id)) {
-    return json(409, { error: 'This client already has an active account.' });
+    return json(409, { error: 'This client already has an active account.', code: 'active_account' });
   }
 
   const now = deps.now ? deps.now() : Date.now();
@@ -90,6 +90,7 @@ export async function handleSendInvite(req: Request, deps: SendInviteDeps): Prom
     // Even the Gmail/googlemail spelling of another linked account must
     // never be re-used to activate an unrelated client profile.
     return json(409, {
+      code: existing.data.clientId ? 'linked_other_client' : 'unlinked_account',
       error: existing.data.clientId
         ? 'This address is linked to a different client record. Review duplicate client emails before inviting.'
         : 'An account already exists for this email but is not linked to this client. Ask the client to sign in, or contact support to link the account.'
@@ -97,6 +98,7 @@ export async function handleSendInvite(req: Request, deps: SendInviteDeps): Prom
   }
   if (existing.data?.confirmed && existing.data.hasPassword) {
     return json(409, {
+      code: 'email_in_use',
       error: 'An account already exists for this email. Ask the client to sign in. Contact support if their training is missing.'
     });
   }
