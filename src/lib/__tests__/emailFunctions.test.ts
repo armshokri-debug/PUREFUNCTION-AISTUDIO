@@ -48,7 +48,7 @@ describe('Shared email-core (_shared/email-core.ts)', () => {
     });
     expect(safeHtml).not.toContain('<script>');
     expect(safeHtml).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
-    expect(safeHtml).toContain('href="https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/?join=client%40example.invalid"');
+    expect(safeHtml).toContain('href="https://app.pure-function.com/?join=client%40example.invalid"');
 
     const unsafeBtn = layout('Hello', ['Test'], {
       text: 'Bad',
@@ -276,7 +276,7 @@ describe('Route 1: send-invite (client invitation)', () => {
     expect(html).toContain('The Pure Function Fitness team has invited you to start training.');
     expect(subject).not.toContain('Coach Armin');
     expect(html).not.toContain('Coach Armin');
-    expect(html).toContain('https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/?invite=invite-hash');
+    expect(html).toContain('https://app.pure-function.com/?invite=invite-hash');
     expect(html).not.toContain('verify=');
     expect(deps.deleteNewUser).toHaveBeenCalledWith('fresh-invite-uid');
 
@@ -620,7 +620,7 @@ describe('Route 2: sign-up (registration & email verification)', () => {
     expect(deps.sendEmail).toHaveBeenCalledTimes(1);
     const [to, , html] = deps.sendEmail.mock.calls[0];
     expect(to).toBe('invited@example.invalid');
-    expect(html).toContain('https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/?verify=signup-tok-1');
+    expect(html).toContain('https://app.pure-function.com/?verify=signup-tok-1');
     expect(deps.deleteUser).not.toHaveBeenCalled();
 
     // Simulate Resend delivery failure -> must delete unconfirmed user & log PII-free warning
@@ -663,7 +663,7 @@ describe('Route 2: sign-up (registration & email verification)', () => {
     expect(deps.generateSignupLink).not.toHaveBeenCalled();
     expect(deps.sendEmail).toHaveBeenCalledTimes(1);
     expect(deps.sendEmail.mock.calls[0][2]).toContain(
-      'https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/?verify=magic-tok-1&amp;verifyType=magiclink'
+      'https://app.pure-function.com/?verify=magic-tok-1&amp;verifyType=magiclink'
     );
 
     // Rate-limited (permitted = false) -> must not generate or send link
@@ -768,7 +768,7 @@ describe('Route 3: reset-password (password recovery)', () => {
     expect(ok.status).toBe(200);
     expect(sendEmail).toHaveBeenCalledTimes(1);
     expect(sendEmail.mock.calls[0][2]).toContain(
-      'https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/?reset=rec-tok-99'
+      'https://app.pure-function.com/?reset=rec-tok-99'
     );
 
     // Immediate duplicate request within cooldown -> 200 without sending second email
@@ -946,7 +946,7 @@ describe('Route 4: daily-reminders (cron auth, timezone, dedup, pause gate)', ()
 
     expect(sendEmail).toHaveBeenCalledTimes(2);
     expect(sendEmail.mock.calls[0][0]).toBe('c1@example.invalid');
-    expect(sendEmail.mock.calls[0][2]).toContain('https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/');
+    expect(sendEmail.mock.calls[0][2]).toContain('https://app.pure-function.com/');
     expect(sendEmail.mock.calls[0][3]).toEqual({ idempotencyKey: 'daily-reminder:2026-11-20:c1' });
     expect(sendEmail.mock.calls[1][3]).toEqual({ idempotencyKey: 'daily-reminder:2026-11-20:c2' });
   });

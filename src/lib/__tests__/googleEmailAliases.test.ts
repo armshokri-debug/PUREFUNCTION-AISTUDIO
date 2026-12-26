@@ -6,7 +6,7 @@ import { CooldownTracker } from '../../../supabase/functions/_shared/email-core'
 import { handleSignUp } from '../../../supabase/functions/sign-up/handler';
 import { handleResetPassword } from '../../../supabase/functions/reset-password/handler';
 
-const url = 'https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/';
+const url = 'https://app.pure-function.com/';
 const post = (route: string, data: unknown) => new Request('https://fn.example/' + route, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
 });

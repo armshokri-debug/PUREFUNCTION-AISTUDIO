@@ -36,7 +36,7 @@ it('grants a new coach before inviting and stops if the grant fails', async () =
 
 it('opens coach signup at the deployed app base and preserves legacy coach sign-in and client links', () => {
   const signup = new URL(coachSignupLink(resolveAppUrl()));
-  expect(signup.href).toBe('https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/?coach=signup');
+  expect(signup.href).toBe('https://app.pure-function.com/?coach=signup');
   const renderAuth = (search: string) => {
     vi.stubGlobal('window', { location: { search } });
     return renderToStaticMarkup(React.createElement(AuthScreen));
