@@ -87,7 +87,9 @@ def self_test():
                  "mkdir(", "unlink(", "subprocess.run")
     for token in forbidden:
         need(token not in REMOTE_PROGRAM, "REMOTE_PROGRAM_MUTATION_PRIMITIVE:" + token)
-    print("PASS: remote inventory program compiles and contains no recovery, service or file-write operation")
+    for token in ("store.locked()", "operator.pending", "store.verify_web(pointer)", "store.current() == pointer"):
+        need(token in REMOTE_PROGRAM, "REMOTE_PROGRAM_VERIFICATION_MISSING:" + token)
+    print("PASS: remote inventory program compiles, verifies the signed active release, and contains no recovery/service/file-write operation")
 
 def main():
     if "--self-test" in sys.argv:
