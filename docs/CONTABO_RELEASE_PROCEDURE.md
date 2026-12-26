@@ -90,7 +90,10 @@ bash PF-Contabo-P0-Hotfix.command
 
 It verifies the pinned commit `3e8639d` in a throwaway worktree, confirms the
 signed production predecessor **through the installed host chain over SSH**
-(`contabo-chain-install.py inventory` is strictly read-only: it verifies the signed active manifest and web tree, prints `LIVE_COMMIT` and `LIVE_POINTER`, and refuses a pending release. It does not start systemd timers, run recovery, create locks, or write health/backup evidence; any mismatch, unreachable host or unreadable pointer fails closed before a build), resolves the production
+(
+
+From the trusted Mac checkout, the one-command owner audit is `python3 scripts/release/contabo-readonly-inventory.py`. It uses the existing pinned SSH identity and host fingerprint, verifies the signed active manifest and pointer, refuses pending releases, and prints only the live commit, pointer and manifest SHA-256. It does not call the installed `inventory` command, start services, run recovery, or write receipts.
+`contabo-chain-install.py inventory` is strictly read-only: it verifies the signed active manifest and web tree, prints `LIVE_COMMIT` and `LIVE_POINTER`, and refuses a pending release. It does not start systemd timers, run recovery, create locks, or write health/backup evidence; any mismatch, unreachable host or unreadable pointer fails closed before a build), resolves the production
 connection values (owner file first, otherwise read back from the active release
 and accepted only when exactly one base passes the recorded zero-row PostgREST
 probe plus the Auth settings/health probe — no OpenAPI root is required),
