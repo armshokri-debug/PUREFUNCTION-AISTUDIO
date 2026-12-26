@@ -25,10 +25,11 @@ Owner: Armin. Answer him in short, simple Persian. He is not a programmer.
 ## Current project
 
 - Repository: https://github.com/armshokri-debug/PUREFUNCTION-AISTUDIO
-- Production: https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/
-- Supabase: `rugwzvztweiffprkxfdc`
-- Recovery branch: `recovery/stability-2026-11-13`
-- Read `README.md`, `docs/BODY_FIGURE.md` and `docs/RECOVERY_STABILITY_AUDIT_2026-11-13.md` first.
+- Production (owner-reported): https://app.pure-function.com/ on Contabo.
+- Backend: self-hosted Supabase/Edge Functions on the Contabo deployment (live host/API/database inventory not yet independently verified).
+- Legacy hosted Supabase project: `rugwzvztweiffprkxfdc` (historical; do not treat as current Production).
+- Recovery branch: `recovery/stability-2026-11-13` (historical).
+- Read `README.md`, `docs/BODY_FIGURE.md` and `docs/RECOVERY_STABILITY_AUDIT_2026-11-13.md` for historical context, then follow the current operating baseline above.
 
 The owner's current mission authorizes direct development, testing, PR creation and release when critical checks pass. Old planner-only/Gemini/Claude role restrictions are superseded. Do not ask the owner to run routine commands.
 
