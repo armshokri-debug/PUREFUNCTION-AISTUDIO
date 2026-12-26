@@ -1502,6 +1502,83 @@ const today = iso(new Date());
   await fallbackPage.close();
   mock.db.legacyRoster = false;
 
+  // W01: a session with recorded results is deleted only through the explicit
+  // warning button, and a stale confirmation never follows a date/client change.
+  const delPage = await newRecoveryPage();
+  await openRecoveryBuilder(delPage);
+  const waitForWorkoutGone = async (id) => {
+    const stop = Date.now() + 10_000;
+    while (Date.now() < stop) {
+      if (!mock.db.workouts.some(x => x.id === id)) return true;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return false;
+  };
+  const currentW = mock.db.workouts.find(x => x.id === w.id);
+  const resultBlock = currentW.data.blocks.find(b => Array.isArray(b.loggedSets) &&
+    b.loggedSets.some(s => s.completed || s.reps != null || s.durationSec != null ||
+      s.durationLeftSec != null || s.durationRightSec != null)) ?? currentW.data.blocks[0];
+  ok(Boolean(resultBlock), 'W01 result fixture has a movement with recorded results');
+  const blocksBeforeRemove = JSON.stringify(currentW.data.blocks);
+  const workoutIdsBeforeRemove = mock.db.workouts.map(x => x.id).sort().join(',');
+  const protectedBlock = delPage.locator('[data-editor-exercise]').filter({ hasText: resultBlock.name }).first();
+  await protectedBlock.getByRole('button', { name: 'Remove exercise', exact: true }).click();
+  ok(await delPage.getByText(/already has recorded results — it was not removed/).isVisible(),
+    'removing an exercise with recorded results is refused');
+  await delPage.waitForTimeout(700);
+  ok(JSON.stringify(mock.db.workouts.find(x => x.id === w.id)?.data.blocks) === blocksBeforeRemove,
+    'refused removal keeps the exercise and every recorded result');
+  ok(mock.db.workouts.map(x => x.id).sort().join(',') === workoutIdsBeforeRemove,
+    'refused removal never deletes another session');
+  await delPage.reload();
+  const reloadLandedOnBuilder = await delPage.getByRole('heading', { name: 'Workout Builder' })
+    .waitFor({ timeout: 8000 }).then(() => true).catch(() => false);
+  if (!reloadLandedOnBuilder) await openRecoveryBuilder(delPage);
+  const protectedAfter = delPage.locator('[data-editor-exercise]').filter({ hasText: resultBlock.name }).first();
+  ok(await protectedAfter.isVisible() &&
+    JSON.stringify(mock.db.workouts.find(x => x.id === w.id)?.data.blocks) === blocksBeforeRemove,
+    'refused removal remains stable after reload');
+  ok(await protectedAfter.getByText(/Logged:/).isVisible(), 'recorded result remains visible after reload');
+  await delPage.getByRole('button', { name: 'Workout actions' }).click();
+  await delPage.getByRole('menuitem', { name: 'Delete workout', exact: true }).click();
+  ok(await delPage.getByText('This session has recorded results. Deleting removes them permanently.', { exact: true }).isVisible(),
+    'delete warning appears for a session with recorded results');
+  const deleteResults = delPage.getByRole('button', { name: 'Delete workout and its results', exact: true });
+  ok(await deleteResults.isVisible(), 'delete with results uses an explicit confirmation button');
+  await delPage.getByRole('button', { name: 'Cancel', exact: true }).click();
+  ok(mock.db.workouts.some(x => x.id === w.id), 'cancel keeps the session with its results');
+
+  await delPage.getByRole('button', { name: 'Workout actions' }).click();
+  await delPage.getByRole('menuitem', { name: 'Delete workout', exact: true }).click();
+  const delBoard = delPage.getByRole('region', { name: 'Weekly workout overview' });
+  await delBoard.locator('article[data-day-selected="false"] button[aria-pressed]').first().click();
+  ok(await delPage.getByRole('button', { name: 'Confirm delete workout', exact: true }).count() === 0 &&
+    await deleteResults.count() === 0, 'changing the date clears the stale delete confirmation');
+  await delBoard.locator('article[data-day-today="true"] button[aria-pressed]').click();
+  ok(await delPage.getByRole('button', { name: 'Confirm delete workout', exact: true }).count() === 0 &&
+    await deleteResults.count() === 0, 'returning to the day does not resurrect a stale confirmation');
+  ok(mock.db.workouts.some(x => x.id === w.id), 'changing the date never deletes the session');
+
+  await delPage.getByRole('button', { name: 'Workout actions' }).click();
+  await delPage.getByRole('menuitem', { name: 'Delete workout', exact: true }).click();
+  ok(await deleteResults.isVisible(), 'stale client setup has the delete confirmation');
+  await delPage.getByRole('button', { name: 'All clients' }).click();
+  await delPage.locator('section[aria-label="Client list"]').getByText('Casey Pri', { exact: true }).first().dblclick();
+  await delPage.getByRole('heading', { name: 'Workout Builder' }).waitFor({ timeout: 5000 });
+  ok(await delPage.getByRole('button', { name: 'Confirm delete workout', exact: true }).count() === 0 &&
+    await deleteResults.count() === 0, 'changing the client clears the stale delete confirmation');
+  ok(mock.db.workouts.some(x => x.id === w.id), 'changing the client never deletes the first client session');
+  await delPage.getByRole('button', { name: 'All clients' }).click();
+  await delPage.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().dblclick();
+  await delPage.getByRole('heading', { name: 'Workout Builder' }).waitFor({ timeout: 5000 });
+  await delPage.getByRole('button', { name: 'Workout actions' }).click();
+  await delPage.getByRole('menuitem', { name: 'Delete workout', exact: true }).click();
+  await deleteResults.click();
+  ok(await waitForWorkoutGone(w.id), 'confirmed delete removes the session with results from the server');
+  ok(await delPage.getByText('Rest day', { exact: true }).first().isVisible(), 'deleted session leaves the day empty');
+  delPage.errors.forEach(error => C.errors.push(error));
+  await delPage.close();
+
   // layout
   for (const [n, p] of [['client', R], ['stranger', S], ['reset', F]]) {
     ok((await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)) === 0, `${n}: no horizontal overflow on phone`);
