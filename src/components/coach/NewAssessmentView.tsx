@@ -573,12 +573,13 @@ export const NewAssessmentView: React.FC<NewAssessmentViewProps> = ({
                 {/* Visceral Fat Level */}
                 <div>
                   <label className="block text-xs font-medium text-[#111827] mb-1.5">
-                    Visceral Fat Level
+                    Visceral Fat Level <span className="font-normal text-gray-400">(InBody index)</span>
                   </label>
                   <div>
                     <input
                       type="number"
-                      step="1"
+                      inputMode="decimal"
+                      step="any"
                       min="0"
                       max="25"
                       aria-label="Visceral Fat Level"
@@ -595,6 +596,7 @@ export const NewAssessmentView: React.FC<NewAssessmentViewProps> = ({
                       className="w-full border border-gray-200 rounded-xl px-3.5 py-2.5 text-[15px] font-medium text-[#111827] tabular-nums focus:outline-none focus:border-[#111827]"
                     />
                   </div>
+                  <p className="mt-1 text-[11px] text-gray-500">Enter the level shown on the InBody report, not a weight in kg. Leave blank if it was not measured.</p>
                 </div>
 
                 {/* InBody Score */}
