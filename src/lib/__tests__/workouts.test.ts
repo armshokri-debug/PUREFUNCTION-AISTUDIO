@@ -309,6 +309,133 @@ describe('history & copying', () => {
     expect(JSON.stringify(workoutOn(copyWeek(c, '2026-10-19', '2026-10-26', true).client, '2026-10-26'))).toBe(snapshot);
   });
 
+  it('copies only empty destination days with exact prescriptions and leaves the source week untouched', () => {
+    const sourceMon: Workout = {
+      ...wo('2026-10-19'),
+      id: 'source-mon',
+      title: 'Source Monday',
+      focus: 'Strength',
+      coachNotes: 'Keep the tempo',
+      durationMin: 45,
+      blocks: [
+        {
+          ...wo('2026-10-19').blocks[0],
+          id: 'source-mon-a1',
+          notes: 'Brace before each rep',
+          loggedSets: [
+            { setNumber: 1, kg: 30, reps: 10, completed: true },
+            { setNumber: 2, kg: 30, reps: null, completed: false },
+            { setNumber: 3, kg: 30, reps: null, completed: false }
+          ]
+        },
+        {
+          ...wo('2026-10-19').blocks[0],
+          id: 'source-mon-a2',
+          exerciseId: 'ex-push-up',
+          name: 'Push-up',
+          sets: 2,
+          reps: '12',
+          loadKg: 0,
+          restSec: 60,
+          notes: 'Slow lowering',
+          supersetWithPrevious: true,
+          loggedSets: [
+            { setNumber: 1, kg: 0, reps: 12, completed: true },
+            { setNumber: 2, kg: 0, reps: null, completed: false }
+          ]
+        }
+      ]
+    };
+    const sourceFri: Workout = {
+      ...wo('2026-10-23'),
+      id: 'source-fri',
+      title: 'Source Friday',
+      blocks: [{ ...wo('2026-10-23').blocks[0], id: 'source-fri-b1', notes: 'Move well' }]
+    };
+    const occupied: Workout = {
+      ...wo('2026-10-28', { status: 'completed' }),
+      id: 'occupied-wed',
+      title: 'Coach made Wednesday',
+      focus: 'Keep everything',
+      coachNotes: 'Do not overwrite this session',
+      durationMin: 50,
+      completedAt: '2026-10-28T17:00:00.000Z',
+      sessionRpe: 8,
+      clientFeedback: 'Felt strong',
+      blocks: [
+        {
+          ...wo('2026-10-28').blocks[0],
+          id: 'occupied-b1',
+          loggedSets: [{ setNumber: 1, kg: 30, reps: 10, completed: true, durationSec: 45 }],
+          rpe: 8,
+          pain: false,
+          clientNote: 'Good'
+        },
+        {
+          ...wo('2026-10-28').blocks[0],
+          id: 'occupied-b2',
+          name: 'Row',
+          supersetWithPrevious: true,
+          loggedSets: [{ setNumber: 1, kg: 20, reps: 10, completed: true }]
+        }
+      ]
+    };
+    let c = upsertWorkout(baseClient, sourceMon);
+    c = upsertWorkout(c, wo('2026-10-21'));
+    c = upsertWorkout(c, sourceFri);
+    c = upsertWorkout(c, occupied);
+    const sourceBefore = JSON.stringify(
+      c.workouts!.filter((w) => w.date >= '2026-10-19' && w.date <= '2026-10-25')
+    );
+    const occupiedBefore = JSON.stringify(workoutOn(c, '2026-10-28'));
+
+    const r = copyWeek(c, '2026-10-19', '2026-10-26');
+    expect(r.copied).toBe(2);
+    expect(r.skipped).toBe(1);
+
+    const mon = workoutOn(r.client, '2026-10-26')!;
+    expect(mon.id).not.toBe(sourceMon.id);
+    expect(mon.status).toBe('planned');
+    expect(mon.title).toBe('Source Monday');
+    expect(mon.focus).toBe('Strength');
+    expect(mon.coachNotes).toBe('Keep the tempo');
+    expect(mon.durationMin).toBe(45);
+    expect(mon.completedAt).toBeUndefined();
+    expect(mon.sessionRpe).toBeUndefined();
+    expect(mon.clientFeedback).toBeUndefined();
+    expect(mon.blocks.map((b) => [
+      b.exerciseId, b.name, b.sets, b.reps, b.loadKg, b.restSec, b.notes, Boolean(b.supersetWithPrevious)
+    ])).toEqual([
+      ['ex-goblet-squat', 'Goblet Squat', 3, '8-10', 30, 90, 'Brace before each rep', false],
+      ['ex-push-up', 'Push-up', 2, '12', 0, 60, 'Slow lowering', true]
+    ]);
+    expect(mon.blocks.map((b) => b.id)).not.toEqual(sourceMon.blocks.map((b) => b.id));
+    expect(mon.blocks.every((b) => b.loggedSets.length === b.sets &&
+      b.loggedSets.every((s) => !s.completed && s.reps === null && s.durationSec === undefined))).toBe(true);
+    expect(mon.blocks.every((b) => b.rpe === undefined && b.pain === undefined && b.clientNote === undefined)).toBe(true);
+
+    const fri = workoutOn(r.client, '2026-10-30')!;
+    expect(fri.title).toBe('Source Friday');
+    expect(fri.blocks[0].name).toBe('Goblet Squat');
+    expect(fri.blocks[0].notes).toBe('Move well');
+    expect(fri.blocks[0].id).not.toBe('source-fri-b1');
+
+    // Occupied destination and the source week are byte-for-byte unchanged.
+    expect(JSON.stringify(workoutOn(r.client, '2026-10-28'))).toBe(occupiedBefore);
+    expect(JSON.stringify(
+      r.client.workouts!.filter((w) => w.date >= '2026-10-19' && w.date <= '2026-10-25')
+    )).toBe(sourceBefore);
+
+    // Repeating the same copy changes nothing and creates no duplicate days.
+    const beforeRepeat = JSON.stringify(r.client.workouts);
+    const again = copyWeek(r.client, '2026-10-19', '2026-10-26');
+    expect(again.copied).toBe(0);
+    expect(again.skipped).toBe(3);
+    expect(JSON.stringify(again.client.workouts)).toBe(beforeRepeat);
+    expect(r.client.workouts!.filter((w) => w.date === '2026-10-26')).toHaveLength(1);
+    expect(r.client.workouts!.filter((w) => w.date === '2026-10-30')).toHaveLength(1);
+  });
+
   it('moves a planned workout to an empty day without losing its prescription or ID', () => {
     const source = wo('2026-11-24', {
       title: 'Lower + stability',
