@@ -13,12 +13,7 @@ const PRODUCTION_API_ORIGINS = new Set([
 export function resolveAppUrl(configured?: string) {
   const url = configured?.trim();
   if (!url || RETIRED_APPS.includes(url.replace(/\\/+$/, ''))) return CURRENT_APP;
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== 'https:') return CURRENT_APP;
-  } catch {
-    return CURRENT_APP;
-  }
+  try { new URL(url); } catch { return CURRENT_APP; }
   return url;
 }
 
