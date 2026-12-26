@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveAppUrl, transactionalAppUrl } from '../../../supabase/functions/_shared/app-url';
+import { coachSignupLink, resolveAppUrl, transactionalAppUrl } from '../../../supabase/functions/_shared/app-url';
 
 const productionApp = 'https://app.pure-function.com/';
 const legacySupabase = 'https://rugwzvztweiffprkxfdc.supabase.co';
@@ -33,13 +33,9 @@ describe('transactional app URL', () => {
   it('builds coach signup links on the selected app origin', () => {
     const url = new URL(resolveAppUrl(undefined));
     url.searchParams.set('join', 'stale');
-    const result = new URL((awaitImportCoachSignup(url.toString())));
+    const result = new URL(coachSignupLink(url.toString()));
     expect(result.origin).toBe('https://app.pure-function.com');
     expect(result.searchParams.get('join')).toBeNull();
     expect(result.searchParams.get('coach')).toBe('signup');
   });
 });
-
-function awaitImportCoachSignup(base: string) {
-  return import('../../../supabase/functions/_shared/app-url').then(({ coachSignupLink }) => coachSignupLink(base));
-}
