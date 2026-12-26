@@ -35,6 +35,7 @@ def protected(path, kind, mode=None):
 protected(INSTALL, stat.S_ISDIR)
 protected(INSTALL / "release-chain.py", stat.S_ISREG)
 protected(INSTALL / "SHA256SUMS", stat.S_ISREG)
+checked_files = set()
 for line in (INSTALL / "SHA256SUMS").read_text().splitlines():
     match = re.fullmatch(r"([a-f0-9]{64})  ([A-Za-z0-9_./-]+)", line)
     need(match is not None, "OPERATOR_CHECKSUMS_FORMAT")
@@ -44,6 +45,9 @@ for line in (INSTALL / "SHA256SUMS").read_text().splitlines():
     target = INSTALL / relative
     protected(target, stat.S_ISREG)
     need(hashlib.sha256(target.read_bytes()).hexdigest() == digest, "OPERATOR_FILE_HASH:" + name)
+    checked_files.add(name)
+need({"release-chain.py", "frontend-lifecycle.py"}.issubset(checked_files),
+     "OPERATOR_CHECKSUMS_INCOMPLETE")
 protected(ROOT, stat.S_ISDIR)
 for name in ("objects", "releases", "retained"):
     protected(ROOT / name, stat.S_ISDIR)
