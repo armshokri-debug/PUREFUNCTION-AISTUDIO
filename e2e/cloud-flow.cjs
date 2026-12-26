@@ -1531,7 +1531,9 @@ const today = iso(new Date());
   ok(mock.db.workouts.map(x => x.id).sort().join(',') === workoutIdsBeforeRemove,
     'refused removal never deletes another session');
   await delPage.reload();
-  await openRecoveryBuilder(delPage);
+  const reloadLandedOnBuilder = await delPage.getByRole('heading', { name: 'Workout Builder' })
+    .waitFor({ timeout: 8000 }).then(() => true).catch(() => false);
+  if (!reloadLandedOnBuilder) await openRecoveryBuilder(delPage);
   const protectedAfter = delPage.locator('[data-editor-exercise]').filter({ hasText: resultBlock.name }).first();
   ok(await protectedAfter.isVisible() &&
     JSON.stringify(mock.db.workouts.find(x => x.id === w.id)?.data.blocks) === blocksBeforeRemove,
