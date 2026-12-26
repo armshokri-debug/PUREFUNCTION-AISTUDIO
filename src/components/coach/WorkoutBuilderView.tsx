@@ -62,6 +62,12 @@ import {
   weekDates,
   workoutOn
 } from '../../lib/workouts';
+import {
+  copyWorkoutSelection,
+  moveWorkoutSelection,
+  type WorkoutSelectionOutcome,
+  type WorkoutSelectionPair
+} from '../../lib/workoutSelection';
 
 interface WorkoutBuilderViewProps {
   clients: ClientProfile[];
@@ -71,6 +77,14 @@ interface WorkoutBuilderViewProps {
   syncState?: SyncState;
   /** An explicit user retry (Save now / Retry save) also re-attempts records held for review. */
   onFlush?: (options?: { includeHeld?: boolean }) => Promise<boolean>;
+  /** Clients the batch Copy dialog may target; defaults to `clients`. */
+  copyTargets?: ClientProfile[];
+  /** Copies a selection into another client's calendar, loading that client first. */
+  onCopyWorkoutSelection?: (
+    sourceClientId: string,
+    targetClientId: string,
+    pairs: WorkoutSelectionPair[]
+  ) => Promise<WorkoutSelectionOutcome>;
 }
 
 const card = 'bg-white rounded-2xl shadow-[0_2px_14px_rgba(0,0,0,0.04)] border border-gray-100';
@@ -196,7 +210,9 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
   onSelectClientId,
   onUpdateClient,
   syncState,
-  onFlush
+  onFlush,
+  copyTargets,
+  onCopyWorkoutSelection
 }) => {
   const today = todayISO();
   const { exercises, getExercise } = useExerciseLibrary();
@@ -256,6 +272,11 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
   const customAvailable = customName.length >= 2 && customName.length <= 120 &&
     !exercises.some((e) => e.name.trim().toLowerCase() === customName.toLowerCase());
   const previewExercise = videoPreviewId ? getExercise(videoPreviewId) : undefined;
+  /** Destination choices for batch copy: only clients the coach may open here. */
+  const selectionCopyTargets = useMemo(() => {
+    const list = copyTargets && copyTargets.length > 0 ? copyTargets : clients;
+    return list.some((c) => c.id === client.id) ? list : [client, ...list];
+  }, [copyTargets, clients, client]);
 
   const flash = (text: string, warn = false) => {
     setToast({ text, warn });
@@ -455,6 +476,35 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
     return result.status;
   };
 
+  /** Batch copy of the days selected on the board: same client locally, another
+   * client through the parent handler (which loads that client and flushes). */
+  const handleBoardCopySelection = async (
+    pairs: WorkoutSelectionPair[],
+    targetClientId: string
+  ): Promise<WorkoutSelectionOutcome> => {
+    const latest = latestClientRef.current;
+    if (targetClientId === latest.id) {
+      const result = copyWorkoutSelection(latest, latest, pairs);
+      if (result.changed > 0) commitClient(result.client);
+      return result;
+    }
+    if (!onCopyWorkoutSelection) return { changed: 0, skipped: pairs.length, blockers: [] };
+    const result = await onCopyWorkoutSelection(latest.id, targetClientId, pairs);
+    if (result.changed > 0 && onFlush) {
+      const saved = await onFlush();
+      if (!saved) throw new Error('Workouts could not be saved to the server yet. Retry save before leaving.');
+    }
+    return result;
+  };
+
+  /** All-or-nothing batch move inside this client only; a blocked pair changes nothing. */
+  const handleBoardMoveSelection = (pairs: WorkoutSelectionPair[]): WorkoutSelectionOutcome => {
+    const latest = latestClientRef.current;
+    const result = moveWorkoutSelection(latest, pairs);
+    if (result.changed > 0) commitClient(result.client);
+    return result;
+  };
+
   const groups = workout ? workoutExerciseGroups(workout.blocks) : [];
   const status = workout ? effectiveStatus(workout, today) : null;
 
@@ -560,12 +610,15 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
         days={days}
         selectedDate={selectedDate}
         today={today}
+        copyTargets={selectionCopyTargets}
         onSelectDate={(d) => {
           selectDate(d);
           setDeleteTarget(null);
           setCopyTo(null);
         }}
         onTransfer={handleWeeklyTransfer}
+        onCopySelection={handleBoardCopySelection}
+        onMoveSelection={handleBoardMoveSelection}
       />
 
       {toast && (
