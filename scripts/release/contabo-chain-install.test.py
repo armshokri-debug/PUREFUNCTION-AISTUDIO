@@ -25,6 +25,8 @@ spec.loader.exec_module(life)
 # The installed-host inventory path must never repair state or create a lock file.
 installer = runpy.run_path(str(HERE / "contabo-chain-install.py"))
 read_only_inventory = installer["read_only_inventory"]
+readonly_client = runpy.run_path(str(HERE / "contabo-readonly-inventory.py"))
+readonly_client["self_test"]()
 class InventoryStore:
     def __init__(self, root): self.root, self.calls = root, []
     @contextmanager
