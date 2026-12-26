@@ -842,7 +842,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                                 const duration = s.durationLeftSec != null || s.durationRightSec != null
                                   ? `L ${s.durationLeftSec ?? '–'}s / R ${s.durationRightSec ?? '–'}s`
                                   : s.durationSec != null ? `${s.durationSec}s` : '';
-                                const result = duration || (s.reps != null ? `${s.reps} reps` : '–');
+                                const result = [s.reps != null ? `${s.reps} reps` : '', duration].filter(Boolean).join(' / ') || '–';
                                 return `${load ? `${load} · ` : ''}${result}`;
                               }).join(', ')
                             : 'no sets'}
