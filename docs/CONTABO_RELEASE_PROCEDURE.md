@@ -90,9 +90,7 @@ bash PF-Contabo-P0-Hotfix.command
 
 It verifies the pinned commit `3e8639d` in a throwaway worktree, confirms the
 signed production predecessor **through the installed host chain over SSH**
-(`contabo-chain-install.py inventory` prints the verified live commit, and the
-live pointer must name the same release; any mismatch, unreachable host or
-unreadable pointer fails closed before a build), resolves the production
+(`contabo-chain-install.py inventory` is strictly read-only: it verifies the signed active manifest and web tree, prints `LIVE_COMMIT` and `LIVE_POINTER`, and refuses a pending release. It does not start systemd timers, run recovery, create locks, or write health/backup evidence; any mismatch, unreachable host or unreadable pointer fails closed before a build), resolves the production
 connection values (owner file first, otherwise read back from the active release
 and accepted only when exactly one base passes the recorded zero-row PostgREST
 probe plus the Auth settings/health probe — no OpenAPI root is required),
