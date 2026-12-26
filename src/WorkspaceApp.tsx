@@ -61,6 +61,12 @@ import { ProgramTemplates } from './components/coach/ProgramTemplates';
 import { TrainerProgramLibrary } from './components/coach/TrainerProgramLibrary';
 import { CoachMessages, ClientMessages, useUnreadCount } from './components/MessagesView';
 import { ProgramTemplate, applyProgramTemplate, copyTemplateWorkoutToClient } from './lib/programTemplates';
+import {
+  copyWorkoutSelection,
+  type WorkoutSelectionBlocker,
+  type WorkoutSelectionOutcome,
+  type WorkoutSelectionPair
+} from './lib/workoutSelection';
 import { canCreateTestClient, createTestClient } from './lib/testClient';
 import { NutritionTodayCard } from './components/NutritionPanel';
 import { CoachNotesCard } from './components/client/CoachNotesCard';
@@ -552,6 +558,44 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
     return copied;
   };
 
+  /** Batch copy of selected workouts into another client's calendar. The
+   * destination is loaded first, only that client changes in the store, and
+   * occupied destination days are skipped by the shared pure rules. The result
+   * is resolved from the store's latest list, so it is exact even when the
+   * store applies updates during React's render. */
+  const handleCopyWorkoutSelection = async (
+    sourceClientId: string,
+    targetClientId: string,
+    pairs: WorkoutSelectionPair[]
+  ): Promise<WorkoutSelectionOutcome> => {
+    if (targetClientId !== sourceClientId && loadClient && !(await loadClient(targetClientId))) {
+      throw Error('Unable to load the selected client. Try again.');
+    }
+    return new Promise<WorkoutSelectionOutcome>((resolve) => {
+      let settled = false;
+      const finish = (outcome: WorkoutSelectionOutcome) => {
+        if (settled) return;
+        settled = true;
+        resolve(outcome);
+      };
+      setClients((prev) => {
+        const source = prev.find((c) => c.id === sourceClientId);
+        const destination = prev.find((c) => c.id === targetClientId);
+        if (!source || !destination) {
+          const blockers: WorkoutSelectionBlocker[] = pairs.map((pair) => ({
+            sourceDate: pair.sourceDate, targetDate: pair.targetDate, reason: 'source-missing' as const
+          }));
+          finish({ changed: 0, skipped: pairs.length, blockers });
+          return prev;
+        }
+        const result = copyWorkoutSelection(source, destination, pairs);
+        finish({ changed: result.changed, skipped: result.skipped, blockers: result.blockers });
+        if (result.changed === 0) return prev;
+        return prev.map((c) => (c.id === targetClientId ? result.client : c));
+      });
+    });
+  };
+
   const handleAddExerciseToClientWorkout = async (
     clientId: string,
     date: string,
@@ -885,6 +929,8 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 onFlush={profile ? store.flush : undefined}
                 onAssigned={() => void store.refreshRoster(selectedClient.id)}
                 onAddExercise={handleAddExerciseToClientWorkout}
+                copyTargets={clients}
+                onCopyWorkoutSelection={handleCopyWorkoutSelection}
               />
             ) : (
               coachTab === 'clients' && (
@@ -938,6 +984,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 onFlush={profile ? store.flush : undefined}
                 onApplyTemplate={handleApplyTemplate}
                 onCopyTemplateWorkout={handleCopyTemplateWorkout}
+                onCopyWorkoutSelection={handleCopyWorkoutSelection}
                 onAssigned={() => void store.refreshRoster(selectedClient.id)}
               />
             )}

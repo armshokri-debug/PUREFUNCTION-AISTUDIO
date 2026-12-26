@@ -20,6 +20,7 @@ import { ClientWorkspaceNavigation } from './ClientWorkspaceNavigation';
 import { ClientTrainingContext } from './ClientTrainingContext';
 import { TrainerProgramLibrary } from './TrainerProgramLibrary';
 import { useNavigationEntrance } from '../../lib/useNavigationEntrance';
+import type { WorkoutSelectionOutcome, WorkoutSelectionPair } from '../../lib/workoutSelection';
 export { CLIENT_WORKSPACE_SECTIONS as SECTIONS } from './ClientWorkspaceNavigation';
 
 type ExSub = 'program' | 'history';
@@ -53,7 +54,14 @@ export const ClientDetail: React.FC<{
   onFlush?: () => Promise<boolean>;
   onAssigned?: () => void;
   onAddExercise: (clientId: string, date: string, exercise: Exercise) => void;
-}> = ({ client, section, onSection, onBack, onUpdateClient, syncState, onFlush, onAssigned }) => {
+  /** Other clients the coach may copy a workout selection to from this builder. */
+  copyTargets?: ClientProfile[];
+  onCopyWorkoutSelection?: (
+    sourceClientId: string,
+    targetClientId: string,
+    pairs: WorkoutSelectionPair[]
+  ) => Promise<WorkoutSelectionOutcome>;
+}> = ({ client, section, onSection, onBack, onUpdateClient, syncState, onFlush, onAssigned, copyTargets, onCopyWorkoutSelection }) => {
   const [exSub, setExSub] = useState<ExSub>('program');
   const [asSub, setAsSub] = useState<AsSub>('overview');
   const [assignOpen, setAssignOpen] = useState(false);
@@ -98,7 +106,8 @@ export const ClientDetail: React.FC<{
               <button type="button" className="pf-program-secondary min-h-[44px] mb-3" aria-expanded={assignOpen} onClick={() => setAssignOpen(!assignOpen)}>Assign to Client</button>
               {assignOpen && <TrainerProgramLibrary assignmentOnly clients={one} client={client} onFlush={onFlush} onAssigned={onAssigned}
                 fallback={<p className="text-sm text-gray-600">Use Programs to apply a saved template.</p>} />}
-              <WorkoutBuilderView clients={one} client={client} onSelectClientId={noop} onUpdateClient={onUpdateClient} syncState={syncState} onFlush={onFlush} />
+              <WorkoutBuilderView clients={one} client={client} onSelectClientId={noop} onUpdateClient={onUpdateClient} syncState={syncState} onFlush={onFlush}
+                copyTargets={copyTargets} onCopyWorkoutSelection={onCopyWorkoutSelection} />
             </>}
             {exSub === 'history' && <WorkoutHistory client={client} />}
           </>
