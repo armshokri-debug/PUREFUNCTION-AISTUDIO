@@ -837,7 +837,14 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                         <div className="mt-2.5 text-xs text-[#111827] bg-[#F9FAFB] rounded-lg px-3 py-2">
                           <span className="font-semibold">Logged: </span>
                           {done.length
-                            ? done.map((s) => `${s.kg ? `${roundLb(s.kg)}×` : ''}${s.reps ?? '–'}`).join(', ')
+                            ? done.map((s) => {
+                                const load = s.kg == null ? '' : s.kg === 0 ? 'BW' : `${roundLb(s.kg)} ${WEIGHT_UNIT}`;
+                                const duration = s.durationLeftSec != null || s.durationRightSec != null
+                                  ? `L ${s.durationLeftSec ?? '–'}s / R ${s.durationRightSec ?? '–'}s`
+                                  : s.durationSec != null ? `${s.durationSec}s` : '';
+                                const result = duration || (s.reps != null ? `${s.reps} reps` : '–');
+                                return `${load ? `${load} · ` : ''}${result}`;
+                              }).join(', ')
                             : 'no sets'}
                           {b.rpe ? ` · RPE ${b.rpe}` : ''}
                           {b.pain && <span className="ml-1 font-semibold text-red-600">· Pain reported</span>}
