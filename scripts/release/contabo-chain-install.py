@@ -243,7 +243,12 @@ def monitor_units():
 def read_only_inventory(store, pending_check):
     """Verify the active signed release while holding existing locks; never repair or write host state."""
     lock_path = store.root / "lock"
-    need(lock_path.is_file() and not lock_path.is_symlink(), "STORE_LOCK_MISSING")
+    try:
+        lock_info = lock_path.lstat()
+    except FileNotFoundError:
+        raise RuntimeError("STORE_LOCK_MISSING") from None
+    need(stat.S_ISREG(lock_info.st_mode) and lock_info.st_uid == os.geteuid()
+         and stat.S_IMODE(lock_info.st_mode) == 0o600, "STORE_LOCK_PROTECTION")
     with store.locked():
         need(not pending_check(), "PENDING_RELEASE_REQUIRES_REVIEW")
         pointer = store.current()
