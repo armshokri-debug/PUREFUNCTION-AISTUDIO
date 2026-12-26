@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory(prefix="pf-readonly-inventory-missing-lock-") a
     root = Path(name)
     missing_store = InventoryStore(root)
     try:
-        read_only_inventory(missing_store, lambda: [])
+        read_only_inventory(missing_store)
     except RuntimeError as exc:
         assert str(exc) == "STORE_LOCK_MISSING"
     else:
