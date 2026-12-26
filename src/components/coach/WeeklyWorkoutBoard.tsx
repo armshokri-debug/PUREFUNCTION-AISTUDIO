@@ -1,21 +1,30 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Check, Copy, Grip, MoveRight, X } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Grip, MoveRight, Square, X } from 'lucide-react';
 import type { ClientProfile } from '../../types';
 import {
-  dayShort, effectiveStatus, formatDate, hasResults, workoutExerciseGroups, parseISODate,
+  addDays, dayShort, effectiveStatus, formatDate, formatWeekRange, hasEditedLoads, hasResults,
+  parseISODate, startOfWeek, workoutExerciseGroups,
   type WorkoutTransferMode, type WorkoutTransferStatus, workoutOn
 } from '../../lib/workouts';
+import {
+  copyWorkoutSelection, isValidWorkoutDate, moveWorkoutSelection, weekSelectionPairs,
+  type WorkoutSelectionBlockReason, type WorkoutSelectionBlocker, type WorkoutSelectionOutcome,
+  type WorkoutSelectionPair
+} from '../../lib/workoutSelection';
 import { formatWeight } from '../../lib/units';
 
 const MIME = 'application/x-purefunction-weekly-workout';
 type Clipboard = { fromDate: string; mode: WorkoutTransferMode };
 type PendingReplace = Clipboard & { toDate: string };
+type SelectionMode = 'copy' | 'move';
 
 interface WeeklyWorkoutBoardProps {
   client: ClientProfile;
   days: string[];
   selectedDate: string;
   today: string;
+  /** Clients the coach may copy a selection to; defaults to the current client only. */
+  copyTargets?: ClientProfile[];
   onSelectDate: (date: string) => void;
   onTransfer: (
     sourceDate: string,
@@ -23,22 +32,240 @@ interface WeeklyWorkoutBoardProps {
     mode: WorkoutTransferMode,
     replaceExisting?: boolean
   ) => WorkoutTransferStatus;
+  onCopySelection: (pairs: WorkoutSelectionPair[], targetClientId: string) => Promise<WorkoutSelectionOutcome>;
+  onMoveSelection: (pairs: WorkoutSelectionPair[]) => WorkoutSelectionOutcome;
 }
+
+const BLOCKER_TEXT: Record<WorkoutSelectionBlockReason, string> = {
+  'invalid-date': 'Blocked: choose a valid date',
+  'source-missing': 'Blocked: the source workout is missing',
+  'source-protected': 'Blocked: this workout has recorded results or edited loads',
+  'same-day': 'Skip: target is the same day',
+  'destination-occupied': 'Skip: already occupied',
+  'destination-protected': 'Skip: destination has recorded results',
+  'target-overlaps-source': 'Blocked: target is another selected day',
+  'duplicate-target': 'Blocked: two workouts share this target day',
+  'duplicate-source': 'Blocked: the same workout is selected twice'
+};
+
+function selectionBlockerText(reason: WorkoutSelectionBlockReason): string {
+  return BLOCKER_TEXT[reason];
+}
+
+interface WorkoutSelectionDialogProps {
+  mode: SelectionMode;
+  client: ClientProfile;
+  copyTargets: ClientProfile[];
+  sourceDates: string[];
+  sourceWeekStart: string;
+  onClose: () => void;
+  onCopy: (pairs: WorkoutSelectionPair[], targetClientId: string) => Promise<WorkoutSelectionOutcome>;
+  onMove: (pairs: WorkoutSelectionPair[]) => WorkoutSelectionOutcome;
+  onFinished: (message: string, clearSelection: boolean) => void;
+}
+
+/** Batch Copy/Move preview and confirm. Copy never offers overwrite here; Move
+ * stays in the current client and only confirms when every destination is empty. */
+const WorkoutSelectionDialog: React.FC<WorkoutSelectionDialogProps> = ({
+  mode, client, copyTargets, sourceDates, sourceWeekStart, onClose, onCopy, onMove, onFinished
+}) => {
+  const single = sourceDates.length === 1;
+  const [targetClientId, setTargetClientId] = useState(client.id);
+  const [weekValue, setWeekValue] = useState(() => addDays(sourceWeekStart, 7));
+  const [exactDate, setExactDate] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const targetWeek = isValidWorkoutDate(weekValue) ? startOfWeek(weekValue) : '';
+  const exactInvalid = single && exactDate !== '' && !isValidWorkoutDate(exactDate);
+  const pairs: WorkoutSelectionPair[] = exactInvalid || sourceDates.length === 0
+    ? []
+    : single && exactDate !== ''
+    ? [{ sourceDate: sourceDates[0], targetDate: exactDate }]
+    : targetWeek
+    ? weekSelectionPairs(sourceDates, sourceWeekStart, targetWeek)
+    : [];
+
+  const destination = copyTargets.find((c) => c.id === targetClientId) ?? client;
+  // A roster summary carries an empty workouts list, so another client's
+  // occupied days are only known once that client's calendar is loaded.
+  const destinationKnown = targetClientId === client.id || (destination.workouts?.length ?? 0) > 0;
+  const copyPreview = mode === 'copy' && destinationKnown
+    ? copyWorkoutSelection(client, destination, pairs)
+    : null;
+  const movePreview = mode === 'move' ? moveWorkoutSelection(client, pairs) : null;
+  const previewBlockers: WorkoutSelectionBlocker[] = copyPreview?.blockers ?? movePreview?.blockers ?? [];
+
+  const pairStatus = (pair: WorkoutSelectionPair): string => {
+    const blocker = previewBlockers.find(
+      (b) => b.sourceDate === pair.sourceDate && b.targetDate === pair.targetDate
+    );
+    if (blocker) return selectionBlockerText(blocker.reason);
+    if (mode === 'move') return 'Will move';
+    return copyPreview ? 'Will copy' : 'Will copy to empty days (occupied days are skipped)';
+  };
+
+  const confirmDisabled = busy || pairs.length === 0 || (
+    mode === 'copy'
+      ? Boolean(copyPreview && copyPreview.changed === 0)
+      : Boolean(movePreview && movePreview.blockers.length > 0)
+  );
+
+  const emptyHint = exactInvalid ? 'Choose a valid exact target date.' : 'Choose a valid target week.';
+  const summary = pairs.length === 0
+    ? emptyHint
+    : mode === 'copy'
+    ? copyPreview
+      ? copyPreview.changed === 0
+        ? 'No selected workout can be copied to an empty day here.'
+        : `Will copy ${copyPreview.changed} workout${copyPreview.changed === 1 ? '' : 's'}` +
+          (copyPreview.skipped ? ` · skip ${copyPreview.skipped}.` : '.')
+      : 'Occupied destination days are skipped when the client is loaded; nothing is overwritten.'
+    : movePreview && movePreview.blockers.length > 0
+    ? `Move needs every destination day empty (${movePreview.blockers.length} blocked). Nothing moves until all days are clear.`
+    : `Will move ${pairs.length} workout${pairs.length === 1 ? '' : 's'}.`;
+
+  const confirm = async () => {
+    if (confirmDisabled) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (mode === 'copy') {
+        const result = await onCopy(pairs, targetClientId);
+        onFinished(`Copied ${result.changed}; skipped ${result.skipped}.`, result.changed > 0);
+      } else {
+        const result = onMove(pairs);
+        if (result.changed === 0) {
+          setError('Nothing moved — a destination day changed. Review the preview and try again.');
+          setBusy(false);
+          return;
+        }
+        onFinished(`Moved ${result.changed}.`, true);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not copy the selected workouts.');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+      onClick={() => { if (!busy) onClose(); }}>
+      <div role="dialog" aria-modal="true"
+        aria-label={mode === 'copy' ? 'Copy selected workouts' : 'Move selected workouts'}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-5 shadow-xl">
+        <div className="flex items-start justify-between gap-2 mb-2">
+          <h3 className="text-base font-bold text-[#111827]">
+            {mode === 'copy' ? 'Copy selected workouts' : 'Move selected workouts'}
+          </h3>
+          <button type="button" onClick={() => { if (!busy) onClose(); }} aria-label="Close selection dialog"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-gray-200">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <p className="text-sm text-gray-700 mb-3 break-words">
+          {mode === 'copy'
+            ? 'Copied workouts become planned sessions with no client results. Occupied days are skipped, never overwritten.'
+            : 'Move removes the selected workout(s) from their current day only when every destination is empty.'}
+        </p>
+        {mode === 'move' && (
+          <p className="rounded-xl bg-[#F7F8FA] px-3 py-2 text-xs font-semibold text-[#111827] mb-3 break-words">
+            Move stays in this client’s program. A cross-client Move is not offered.
+          </p>
+        )}
+        <div className="space-y-3">
+          {mode === 'copy' && (
+            <label className="block text-sm font-semibold text-[#111827]">
+              Target client
+              <select aria-label="Target client" value={targetClientId}
+                onChange={(e) => { setTargetClientId(e.target.value); setError(null); }}
+                className="mt-1 block w-full min-h-[44px] rounded-xl border border-gray-200 bg-white px-3 text-base sm:text-sm">
+                {copyTargets.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </label>
+          )}
+          <label className="block text-sm font-semibold text-[#111827]">
+            Target week
+            <input type="date" aria-label="Target week" value={weekValue}
+              onChange={(e) => { setWeekValue(e.target.value); setError(null); }}
+              className="mt-1 block w-full min-h-[44px] rounded-xl border border-gray-200 bg-white px-3 text-base sm:text-sm" />
+          </label>
+          {targetWeek && <p className="text-xs text-gray-500">Week of {formatWeekRange(targetWeek)}</p>}
+          {single && (
+            <label className="block text-sm font-semibold text-[#111827]">
+              Exact target date (optional)
+              <input type="date" aria-label="Exact target date" value={exactDate}
+                onChange={(e) => { setExactDate(e.target.value); setError(null); }}
+                className="mt-1 block w-full min-h-[44px] rounded-xl border border-gray-200 bg-white px-3 text-base sm:text-sm" />
+            </label>
+          )}
+        </div>
+        <div className="mt-4">
+          <p className="text-xs font-semibold text-gray-500 mb-1">Preview</p>
+          {pairs.length === 0 ? (
+            <p className="text-xs text-gray-500">{emptyHint}</p>
+          ) : (
+            <ul aria-label={mode === 'copy' ? 'Copy preview' : 'Move preview'} className="space-y-1">
+              {pairs.map((pair, index) => {
+                const statusText = pairStatus(pair);
+                return (
+                  <li key={`${pair.sourceDate}-${pair.targetDate}-${index}`}
+                    className="flex flex-wrap items-center justify-between gap-1 rounded-lg bg-[#F7F8FA] px-2.5 py-2 text-xs min-w-0">
+                    <span className="font-semibold text-[#111827] break-words">
+                      {formatDate(pair.sourceDate, { weekday: true })} →{' '}
+                      {isValidWorkoutDate(pair.targetDate) ? formatDate(pair.targetDate, { weekday: true }) : 'invalid date'}
+                    </span>
+                    <span className={statusText.startsWith('Will') ? 'text-[#166534]' : 'text-[#92400E]'}>
+                      {statusText}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <p role="status" className="mt-3 text-xs font-semibold text-[#111827] break-words">{summary}</p>
+          {error && <p role="alert" className="mt-2 text-xs font-semibold text-red-700 break-words">{error}</p>}
+        </div>
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <button type="button" onClick={() => { if (!busy) onClose(); }}
+            className="min-h-[44px] rounded-xl border border-gray-200 px-4 text-sm font-semibold">Cancel</button>
+          <button type="button" disabled={confirmDisabled} onClick={() => void confirm()}
+            className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-[#111827] px-4 text-sm font-semibold text-white disabled:opacity-40 disabled:cursor-not-allowed">
+            <Check className="w-4 h-4 text-[#FFC809]" /> {mode === 'copy' ? 'Confirm copy' : 'Confirm move'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 /** Coach-only, seven-day overview. Desktop shows the entire week; touch devices
  * swipe the horizontally scrolling row. Day editing stays in the existing builder. */
 export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
-  client, days, selectedDate, today, onSelectDate, onTransfer
+  client, days, selectedDate, today, copyTargets, onSelectDate, onTransfer, onCopySelection, onMoveSelection
 }) => {
   const [clipboard, setClipboard] = useState<Clipboard | null>(null);
   const [replace, setReplace] = useState<PendingReplace | null>(null);
   const [hoverDate, setHoverDate] = useState<string | null>(null);
+  const [selectedDates, setSelectedDates] = useState<string[]>([]);
+  const [selectionDialog, setSelectionDialog] = useState<SelectionMode | null>(null);
+  const [selectionMessage, setSelectionMessage] = useState<string | null>(null);
+  const weekKey = days[0] ?? '';
 
   useEffect(() => {
     setClipboard(null);
     setReplace(null);
     setHoverDate(null);
+    setSelectedDates([]);
+    setSelectionDialog(null);
+    setSelectionMessage(null);
   }, [client.id]);
+
+  useEffect(() => {
+    setSelectedDates([]);
+    setSelectionDialog(null);
+  }, [weekKey]);
 
   const attempt = (fromDate: string, toDate: string, mode: WorkoutTransferMode, confirm = false) => {
     const result = onTransfer(fromDate, toDate, mode, confirm);
@@ -55,6 +282,36 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
     }
   };
 
+  const chosen = selectedDates.filter(
+    (date) => days.includes(date) && Boolean(workoutOn(client, date))
+  );
+  const moveBlocked = chosen.some((date) => {
+    const dayWorkout = workoutOn(client, date);
+    return !dayWorkout || dayWorkout.status !== 'planned' || hasResults(dayWorkout) || hasEditedLoads(dayWorkout);
+  });
+  const targets = copyTargets && copyTargets.length > 0 ? copyTargets : [client];
+  const targetList = targets.some((c) => c.id === client.id) ? targets : [client, ...targets];
+
+  const toggleSelected = (date: string) => {
+    setSelectionMessage(null);
+    setSelectedDates((prev) => {
+      const next = prev.includes(date) ? prev.filter((d) => d !== date) : [...prev, date];
+      return [...next].sort();
+    });
+  };
+
+  const openSelectionDialog = (mode: SelectionMode) => {
+    if (chosen.length === 0) return;
+    setSelectionMessage(null);
+    setSelectionDialog(mode);
+  };
+
+  const finishSelection = (message: string, clearSelection: boolean) => {
+    setSelectionDialog(null);
+    setSelectionMessage(message);
+    if (clearSelection) setSelectedDates([]);
+  };
+
   return (
     <section aria-label="Weekly workout overview" className="pf-compact-week relative w-full min-w-0 max-w-full mb-3">
       <h2 className="sr-only">Weekly workout calendar</h2>
@@ -69,6 +326,32 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
           </div>
         </div>
       )}
+      {chosen.length > 0 && (
+        <div role="toolbar" aria-label="Workout selection actions"
+          className="mb-2 flex flex-wrap items-center gap-2 rounded-xl bg-[#111827] px-3 py-2 text-white">
+          <span role="status" className="text-xs font-semibold">{chosen.length} selected</span>
+          <button type="button" onClick={() => openSelectionDialog('copy')}
+            className="min-h-[44px] inline-flex items-center gap-1 rounded-xl bg-[#FFC809] px-3 text-xs font-bold text-[#111827] cursor-pointer">
+            <Copy className="w-3.5 h-3.5" /> Copy selected
+          </button>
+          <button type="button" disabled={moveBlocked}
+            title={moveBlocked ? 'Completed, logged or edited workouts cannot be moved. Use Copy to reuse them.' : 'Move the selected workouts to empty days'}
+            onClick={() => openSelectionDialog('move')}
+            className="min-h-[44px] inline-flex items-center gap-1 rounded-xl bg-white/10 px-3 text-xs font-semibold text-white disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer">
+            <MoveRight className="w-3.5 h-3.5" /> Move selected
+          </button>
+          <button type="button"
+            onClick={() => { setSelectedDates([]); setSelectionDialog(null); setSelectionMessage(null); }}
+            className="min-h-[44px] inline-flex items-center gap-1 rounded-xl px-3 text-xs font-semibold underline cursor-pointer">
+            <X className="w-3.5 h-3.5" /> Clear
+          </button>
+        </div>
+      )}
+      {selectionMessage && (
+        <p role="status" className="mb-2 rounded-xl bg-[#FFF4CF] px-3 py-2 text-xs font-semibold text-[#92400E] break-words">
+          {selectionMessage}
+        </p>
+      )}
       <p className="text-[11px] text-gray-500 mb-2 xl:hidden">Swipe for more days.</p>
       <div role="region" tabIndex={0} aria-label="Scroll the full seven-day workout calendar"
         className="pf-week-scroller relative w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain pb-2 rounded-2xl">
@@ -80,6 +363,7 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
             const logged = Boolean(workout && hasResults(workout));
             const movingBlocked = Boolean(workout && (logged || workout.status !== 'planned'));
             const selected = date === selectedDate;
+            const isChosen = chosen.includes(date);
             const isToday = date === today;
             const hovered = date === hoverDate;
             const shortDate = `${dayShort(date)} ${formatDate(date)}`;
@@ -89,6 +373,7 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
                 data-day-date={date}
                 data-day-selected={selected}
                 data-day-today={isToday}
+                data-day-picked={isChosen}
                 onClick={(e) => {
                   // Keep nested controls independent; touch scrolling and native dragging do not select a day.
                   if (e.defaultPrevented || !(e.target instanceof Element) ||
@@ -137,6 +422,14 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
                   <span className="text-[10px] font-semibold text-gray-500">{workout ? status : 'Rest day'}</span>
                   {workout && !movingBlocked && <Grip className="w-3.5 h-3.5 text-gray-400" aria-label="Drag workout to another day" />}
                 </div>
+                {workout && (
+                  <button type="button" aria-label={`Select ${shortDate} workout`} aria-pressed={isChosen}
+                    onClick={() => toggleSelected(date)}
+                    className={`mb-1.5 w-full min-h-[44px] inline-flex items-center justify-center gap-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${isChosen ? 'bg-[#111827] border-[#111827] text-[#FFC809]' : 'bg-white border-gray-200 text-[#111827] hover:bg-gray-50'}`}>
+                    {isChosen ? <Check className="w-3.5 h-3.5" /> : <Square className="w-3.5 h-3.5" />}
+                    {isChosen ? 'Selected' : 'Select'}
+                  </button>
+                )}
                 {workout ? (
                   <>
                     <div className="text-xs font-bold text-[#111827] leading-snug break-words mb-1">{workout.title || 'Workout'}</div>
@@ -225,6 +518,20 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {selectionDialog && chosen.length > 0 && (
+        <WorkoutSelectionDialog
+          key={selectionDialog}
+          mode={selectionDialog}
+          client={client}
+          copyTargets={targetList}
+          sourceDates={chosen}
+          sourceWeekStart={weekKey}
+          onClose={() => setSelectionDialog(null)}
+          onCopy={onCopySelection}
+          onMove={onMoveSelection}
+          onFinished={finishSelection}
+        />
       )}
     </section>
   );

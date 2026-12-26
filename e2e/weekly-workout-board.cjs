@@ -273,6 +273,205 @@ async function run(viewport) {
       afterW01.getByRole('article',{name:/^Thu, .* workout$/}).getByText('QA source move').isVisible());
     await requireTrue('stale session remains after Refresh',
       afterW01.getByRole('article',{name:/^Fri, .* workout$/}).getByText('QA stale keep').isVisible());
+
+    // W01 multi-select clipboard: copy the selected days into another week
+    // (an occupied destination day is skipped, never overwritten), repeat with
+    // no duplicate or write, then move a batch only when every destination is empty.
+    const shiftISO = (iso, days) => {
+      const [y, m, d] = iso.split('-').map(Number);
+      const date = new Date(y, m - 1, d);
+      date.setDate(date.getDate() + days);
+      const p = (n) => String(n).padStart(2, '0');
+      return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`;
+    };
+    const selBoard = page.getByRole('region', { name: 'Weekly workout overview' });
+    const selectionToolbar = selBoard.getByRole('toolbar', { name: 'Workout selection actions' });
+    const selectWorkout = async (weekday) => {
+      await activate(dayCard(weekday).getByRole('button', { name: new RegExp('^Select ' + weekday + ' ') }));
+    };
+    const showBoardWeek = async (target) => {
+      for (let step = 0; step < 5; step++) {
+        const first = await selBoard.locator('article').first().getAttribute('data-day-date');
+        if (first === target) return;
+        await page.getByRole('button', { name: first < target ? 'Next week' : 'Previous week', exact: true }).click();
+      }
+      throw new Error(`Week ${target} never appeared on the weekly board`);
+    };
+    const rowOn = (rows, date) => rows.find((w) => w.date === date);
+    const blockSignature = (w) => JSON.stringify((w && w.blocks ? w.blocks : []).map((b) => [
+      b.exerciseId, b.name, b.sets, b.reps, b.loadKg, b.restSec, b.notes, b.supersetWithPrevious === true
+    ]));
+
+    const sourceWeekMonday = await selBoard.locator('article').first().getAttribute('data-day-date');
+    const sourceTueDate = shiftISO(sourceWeekMonday, 1);
+    const sourceWedDate = shiftISO(sourceWeekMonday, 2);
+    const targetTueDate = shiftISO(sourceWeekMonday, 8);
+    const targetWedDate = shiftISO(sourceWeekMonday, 9);
+    const moveWeekMonday = shiftISO(sourceWeekMonday, 14);
+    const moveTueDate = shiftISO(sourceWeekMonday, 15);
+    const moveWedDate = shiftISO(sourceWeekMonday, 16);
+
+    // Reserve an occupied destination day in next week, then come back to the source week.
+    await page.getByRole('button', { name: 'Next week', exact: true }).click();
+    await createEmptyDay('Wed', 'QA occupied copy target');
+    await page.getByRole('button', { name: 'Previous week', exact: true }).click();
+    await selBoard.locator(`[data-day-date="${sourceWeekMonday}"]`).waitFor();
+    await requireTrue('selection setup returns to the source week',
+      selBoard.locator('article').first().getAttribute('data-day-date').then((v) => v === sourceWeekMonday));
+
+    const beforeCopyRows = JSON.parse(JSON.stringify(await readClientWorkouts()));
+    await selectWorkout('Tue');
+    await selectWorkout('Wed');
+    await requireTrue('selecting workouts shows the selection toolbar and count',
+      await selectionToolbar.isVisible() &&
+      await selectionToolbar.getByText('2 selected', { exact: true }).isVisible());
+
+    await selectionToolbar.getByRole('button', { name: 'Copy selected' }).click();
+    const copyDialog = page.getByRole('dialog', { name: 'Copy selected workouts' });
+    await copyDialog.waitFor();
+    const copyPreview = copyDialog.getByRole('list', { name: 'Copy preview' });
+    await requireTrue('copy preview marks the empty target as copyable',
+      await copyPreview.getByText('Will copy', { exact: true }).isVisible());
+    await requireTrue('copy preview marks the occupied target as skipped',
+      await copyPreview.getByText('Skip: already occupied', { exact: true }).isVisible());
+    await requireTrue('copy preview counts one copy and one skip',
+      await copyDialog.getByText('Will copy 1 workout · skip 1.', { exact: true }).isVisible());
+    await copyDialog.getByRole('button', { name: 'Confirm copy' }).click();
+    await selBoard.getByText('Copied 1; skipped 1.', { exact: true }).waitFor();
+    await page.waitForTimeout(250);
+    await requireTrue('a finished batch copy clears the selection',
+      await selectionToolbar.count() === 0);
+
+    const afterCopyRows = JSON.parse(JSON.stringify(await readClientWorkouts()));
+    const sourceTueBefore = rowOn(beforeCopyRows, sourceTueDate);
+    const copiedTarget = rowOn(afterCopyRows, targetTueDate);
+    await requireTrue('batch copy keeps every source day byte-for-byte',
+      JSON.stringify(rowOn(afterCopyRows, sourceTueDate)) === JSON.stringify(sourceTueBefore) &&
+      JSON.stringify(rowOn(afterCopyRows, sourceWedDate)) === JSON.stringify(rowOn(beforeCopyRows, sourceWedDate)));
+    await requireTrue('batch copy leaves the occupied destination byte-for-byte',
+      JSON.stringify(rowOn(afterCopyRows, targetWedDate)) === JSON.stringify(rowOn(beforeCopyRows, targetWedDate)));
+    await requireTrue('batch copy creates an independent planned workout on the empty destination day',
+      Boolean(copiedTarget) && Boolean(sourceTueBefore) &&
+      copiedTarget.id !== sourceTueBefore.id && copiedTarget.status === 'planned' &&
+      copiedTarget.date === targetTueDate &&
+      blockSignature(copiedTarget) === blockSignature(sourceTueBefore) &&
+      copiedTarget.blocks.every((b) => b.loggedSets.every((s) => !s.completed && s.reps === null)));
+    await requireTrue('batch copy changes no other workout and creates no duplicates',
+      afterCopyRows.length === beforeCopyRows.length + 1 &&
+      afterCopyRows.filter((w) => w.date === targetTueDate).length === 1 &&
+      afterCopyRows.filter((w) => w.date === targetWedDate).length === 1 &&
+      beforeCopyRows.every((w) => w.date === targetTueDate ||
+        JSON.stringify(rowOn(afterCopyRows, w.date)) === JSON.stringify(w)));
+
+    // Repeating the same copy: both destinations are occupied, so nothing is duplicated or written.
+    await selectWorkout('Tue');
+    await selectWorkout('Wed');
+    await selectionToolbar.getByRole('button', { name: 'Copy selected' }).click();
+    await copyDialog.waitFor();
+    await copyDialog.getByRole('list', { name: 'Copy preview' })
+      .getByText('Skip: already occupied', { exact: true }).first().waitFor();
+    await requireTrue('repeating the same copy finds both destinations occupied',
+      await copyDialog.getByRole('list', { name: 'Copy preview' })
+        .getByText('Skip: already occupied', { exact: true }).count() === 2);
+    await requireTrue('a repeat copy with no empty destination cannot be confirmed',
+      await copyDialog.getByRole('button', { name: 'Confirm copy' }).isDisabled());
+    await requireTrue('a blocked repeat writes nothing',
+      JSON.stringify(await readClientWorkouts()) === JSON.stringify(afterCopyRows));
+    await copyDialog.getByRole('button', { name: 'Cancel' }).click();
+    await selectionToolbar.getByRole('button', { name: 'Clear' }).click();
+    await requireTrue('clearing the selection hides the toolbar',
+      await selectionToolbar.count() === 0);
+
+    // Move batch: an occupied destination blocks the whole batch; an empty week moves every day.
+    // Distinct titles make the moved cards unambiguous after the move.
+    await selectDayButton(dayCard('Tue'));
+    await page.getByLabel('Workout title').fill('QA TUE MOVE PLAN');
+    await selectDayButton(dayCard('Wed'));
+    await page.getByLabel('Workout title').fill('QA WED MOVE PLAN');
+    await dayCard('Wed').getByText('QA WED MOVE PLAN', { exact: true }).waitFor();
+    await page.waitForTimeout(150);
+    const beforeMoveRows = JSON.parse(JSON.stringify(await readClientWorkouts()));
+    const movingTue = rowOn(beforeMoveRows, sourceTueDate);
+    const movingWed = rowOn(beforeMoveRows, sourceWedDate);
+    await selectWorkout('Tue');
+    await selectWorkout('Wed');
+    await selectionToolbar.getByRole('button', { name: 'Move selected' }).click();
+    const moveDialog = page.getByRole('dialog', { name: 'Move selected workouts' });
+    await moveDialog.waitFor();
+    await requireTrue('move dialog explains the batch rule and stays inside the client',
+      await moveDialog.getByText('Move removes the selected workout(s) from their current day only when every destination is empty.', { exact: true }).isVisible() &&
+      await moveDialog.getByText('Move stays in this client’s program. A cross-client Move is not offered.', { exact: true }).isVisible());
+    await requireTrue('move dialog offers no other client',
+      await moveDialog.getByLabel('Target client').count() === 0);
+    await requireTrue('a move onto occupied destinations is blocked as one batch',
+      await moveDialog.getByText('Move needs every destination day empty (2 blocked). Nothing moves until all days are clear.', { exact: true }).isVisible() &&
+      await moveDialog.getByRole('button', { name: 'Confirm move' }).isDisabled());
+    await requireTrue('a blocked move keeps every source day',
+      JSON.stringify(await readClientWorkouts()) === JSON.stringify(beforeMoveRows));
+
+    await moveDialog.getByLabel('Target week').fill(moveWeekMonday);
+    await moveDialog.getByText('Will move 2 workouts.', { exact: true }).waitFor();
+    await requireTrue('an empty target week enables the whole batch move',
+      await moveDialog.getByRole('list', { name: 'Move preview' })
+        .getByText('Will move', { exact: true }).count() === 2 &&
+      await moveDialog.getByRole('button', { name: 'Confirm move' }).isEnabled());
+    await moveDialog.getByRole('button', { name: 'Confirm move' }).click();
+    await selBoard.getByText('Moved 2.', { exact: true }).waitFor();
+    await page.waitForTimeout(250);
+
+    const afterMoveRows = JSON.parse(JSON.stringify(await readClientWorkouts()));
+    const movedTue = rowOn(afterMoveRows, moveTueDate);
+    const movedWed = rowOn(afterMoveRows, moveWedDate);
+    await requireTrue('batch move clears only the selected source days',
+      !rowOn(afterMoveRows, sourceTueDate) && !rowOn(afterMoveRows, sourceWedDate) &&
+      await dayCard('Tue').getByText('No workout planned', { exact: true }).isVisible() &&
+      await dayCard('Wed').getByText('No workout planned', { exact: true }).isVisible());
+    await requireTrue('batch move keeps each workout ID, title and prescriptions',
+      Boolean(movedTue) && Boolean(movedWed) && Boolean(movingTue) && Boolean(movingWed) &&
+      movedTue.id === movingTue.id && movedWed.id === movingWed.id &&
+      movedTue.title === movingTue.title && movedWed.title === movingWed.title &&
+      JSON.stringify(movedTue.blocks) === JSON.stringify(movingTue.blocks) &&
+      JSON.stringify(movedWed.blocks) === JSON.stringify(movingWed.blocks));
+    await requireTrue('batch move touches no other workout',
+      afterMoveRows.length === beforeMoveRows.length &&
+      beforeMoveRows.every((w) => w.date === sourceTueDate || w.date === sourceWedDate ||
+        JSON.stringify(rowOn(afterMoveRows, w.date)) === JSON.stringify(w)));
+
+    await page.getByRole('button', { name: 'Next week', exact: true }).click();
+    await page.getByRole('button', { name: 'Next week', exact: true }).click();
+    await requireTrue('moved workouts appear on their new week',
+      await dayCard('Tue').getByText('QA TUE MOVE PLAN', { exact: true }).isVisible() &&
+      await dayCard('Wed').getByText('QA WED MOVE PLAN', { exact: true }).isVisible());
+
+    await page.reload();
+    await openBuilder(page);
+    const afterMoveBoard = page.getByRole('region', { name: 'Weekly workout overview' });
+    const showAfterMoveWeek = async (target) => {
+      for (let step = 0; step < 5; step++) {
+        const first = await afterMoveBoard.locator('article').first().getAttribute('data-day-date');
+        if (first === target) return;
+        await page.getByRole('button', { name: first < target ? 'Next week' : 'Previous week', exact: true }).click();
+      }
+      throw new Error(`Week ${target} never appeared after Refresh`);
+    };
+    await showAfterMoveWeek(moveWeekMonday);
+    await requireTrue('the moved week stays after Refresh',
+      await afterMoveBoard.locator(`[data-day-date="${moveTueDate}"]`).getByText('QA TUE MOVE PLAN', { exact: true }).isVisible() &&
+      await afterMoveBoard.locator(`[data-day-date="${moveWedDate}"]`).getByText('QA WED MOVE PLAN', { exact: true }).isVisible());
+    await showAfterMoveWeek(sourceWeekMonday);
+    await requireTrue('moved source days stay empty after Refresh',
+      await afterMoveBoard.locator(`[data-day-date="${sourceTueDate}"]`).getByText('No workout planned', { exact: true }).isVisible() &&
+      await afterMoveBoard.locator(`[data-day-date="${sourceWedDate}"]`).getByText('No workout planned', { exact: true }).isVisible());
+
+    await selectWorkout('Fri');
+    await requireTrue('selecting a day after Refresh shows the toolbar',
+      await selectionToolbar.getByText('1 selected', { exact: true }).isVisible());
+    await page.getByRole('button', { name: 'Next week', exact: true }).click();
+    await requireTrue('changing the visible week clears the selection',
+      await selectionToolbar.count() === 0);
+    await page.getByRole('button', { name: 'Previous week', exact: true }).click();
+    await showBoardWeek(sourceWeekMonday);
+
     await requireTrue('all days accessible',afterW01.getByRole('article').count().then(n=>n===7));
     const overflowAfterW01=await page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth);
     await requireTrue('W01 operations keep the calendar without global horizontal overflow',Promise.resolve(overflowAfterW01<=1));
