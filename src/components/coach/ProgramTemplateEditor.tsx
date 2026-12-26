@@ -497,14 +497,14 @@ export const ProgramTemplateEditor: React.FC<{
                             </label>
 
                             <label className="block min-w-0 text-xs font-medium text-gray-600">
-                              Reps
+                              Reps / time
                               <input
                                 type="text"
                                 aria-label={`${inputPrefix} reps`}
                                 value={block.reps ?? ''}
                                 disabled={saving}
                                 onChange={(e) => updateBlock(dayIdx, blockIdx, { reps: e.target.value })}
-                                placeholder="8-10"
+                                placeholder="8-10 or 30s"
                                 className={fieldCls}
                               />
                             </label>

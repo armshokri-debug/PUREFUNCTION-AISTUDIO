@@ -27,6 +27,7 @@ import {
   effectiveStatus,
   formatDate,
   formatPerformance,
+  hasSetDuration,
   lastPerformance,
   orderLabels,
   parseISODate,
@@ -405,12 +406,15 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
                   {/* Sets */}
                   <div className="grid grid-cols-[2rem_1fr_1fr_2.75rem] gap-2 items-center text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-1.5 px-0.5">
                     <span>Set</span>
-                    <span className="text-center">{WEIGHT_UNIT}</span>
-                    <span className="text-center">{'reps'}</span>
+                    <span className="text-center">Actual load ({WEIGHT_UNIT})</span>
+                    <span className="text-center">{target.kind === 'time' ? (perSide ? 'Time / side' : 'Time / set') : 'Reps'}</span>
                     <span />
                   </div>
                   <div className="space-y-2">
-                    {block.loggedSets.map((s) => (
+                    {block.loggedSets.map((s) => {
+                      const hasSideDuration = s.durationLeftSec != null || s.durationRightSec != null;
+                      const showPerSideDuration = perSide || hasSideDuration;
+                      return (
                       <div key={s.setNumber} className="grid grid-cols-[2rem_1fr_1fr_2.75rem] gap-2 items-center">
                         <span className="text-sm font-semibold text-gray-500 tabular-nums text-center">{s.setNumber}</span>
                         <WeightInput
@@ -423,21 +427,28 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
                           aria-label={`Set ${s.setNumber} weight`}
                           className={cellInput}
                         />
-                        <input
-                          type="number"
-                          inputMode="numeric"
-                          min={0}
-                          value={target.kind === 'time' && s.durationSec === undefined ? '' : s.reps ?? ''}
-                          placeholder={target.kind === 'time' ? 'Use the time field' : target.kind === 'reps' && target.max ? String(target.max) : '–'}
-                          onChange={(e) =>
-                            patchSet(block, s.setNumber, {
-                              reps: e.target.value === '' ? null : Math.max(0, Math.round(Number(e.target.value))),
-                              ...(target.kind === 'time' && s.durationSec === undefined ? { durationSec: s.reps, } : {})
-                            })
-                          }
-                          aria-label={`Set ${s.setNumber} reps`}
-                          className={cellInput}
-                        />
+                        {target.kind === 'time' && !showPerSideDuration ? (
+                          <DurationInput
+                            label={`Set ${s.setNumber} time`}
+                            value={s.durationSec === undefined ? s.reps : s.durationSec}
+                            onChange={durationSec => patchSet(block, s.setNumber, { durationSec, reps: null })}
+                          />
+                        ) : target.kind === 'time' ? (
+                          <span className="text-center text-xs text-gray-500">Left / right below</span>
+                        ) : (
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min={0}
+                            value={s.reps ?? ''}
+                            placeholder={target.kind === 'reps' && target.max ? String(target.max) : '–'}
+                            onChange={(e) => patchSet(block, s.setNumber, {
+                              reps: e.target.value === '' ? null : Math.max(0, Math.round(Number(e.target.value)))
+                            })}
+                            aria-label={`Set ${s.setNumber} reps`}
+                            className={cellInput}
+                          />
+                        )}
                         <button
                           onClick={() => toggleSet(block, s)}
                           aria-label={s.completed ? `Undo set ${s.setNumber}` : `Complete set ${s.setNumber}`}
@@ -448,23 +459,27 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
                         >
                           <Check className="w-5 h-5" />
                         </button>
-                        <div className="col-span-4 flex flex-wrap gap-2">
-                          {perSide || s.durationLeftSec != null || s.durationRightSec != null ? <>
+                        {showPerSideDuration ? (
+                          <div className="col-span-4 flex flex-wrap gap-2">
                             <DurationInput label={`Set ${s.setNumber} left duration`} value={s.durationLeftSec}
                               onChange={durationLeftSec => patchSet(block, s.setNumber, { durationLeftSec, ...(s.durationSec === undefined && target.kind === 'time' ? { reps: null, durationSec: s.reps } : {}) })} />
                             <DurationInput label={`Set ${s.setNumber} right duration`} value={s.durationRightSec}
                               onChange={durationRightSec => patchSet(block, s.setNumber, { durationRightSec, ...(s.durationSec === undefined && target.kind === 'time' ? { reps: null, durationSec: s.reps } : {}) })} />
-                          </> : <DurationInput label={`Set ${s.setNumber} duration`}
-                            value={s.durationSec === undefined && target.kind === 'time' ? s.reps : s.durationSec}
-                            onChange={durationSec => patchSet(block, s.setNumber, { durationSec, ...(target.kind === 'time' && s.durationSec === undefined ? { reps: null } : {}) })} />}
-                        </div>
+                          </div>
+                        ) : target.kind !== 'time' || hasSetDuration(s) ? (
+                          <div className="col-span-4 flex flex-wrap gap-2">
+                            <DurationInput label={`Set ${s.setNumber} duration`} value={s.durationSec}
+                              onChange={durationSec => patchSet(block, s.setNumber, { durationSec })} />
+                          </div>
+                        ) : null}
                         {s.completed && target.kind !== 'time' && isNewRecord(client, block.exerciseId, block.name, date, s.kg, s.reps) && (
                           <span className="col-span-4 -mt-1 justify-self-end inline-flex items-center gap-1 text-[11px] font-bold text-[#92400E] bg-[#FEF3C7] px-2 py-0.5 rounded-full" role="status">
                             🏆 New PR — set {s.setNumber}
                           </span>
                         )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
 
                   {/* Effort, pain, note */}
