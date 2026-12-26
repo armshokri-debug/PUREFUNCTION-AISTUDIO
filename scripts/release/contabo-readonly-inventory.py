@@ -96,7 +96,7 @@ def main():
     need(IDENTITY.is_file() and not IDENTITY.is_symlink(), "MAC_SSH_IDENTITY_MISSING")
     need(KNOWN_HOSTS.is_file() and not KNOWN_HOSTS.is_symlink(), "MAC_KNOWN_HOSTS_MISSING")
     identity_info = IDENTITY.lstat()
-    need(identity_info.st_uid == os.getuid() and stat.S_IMODE(identity_info.st_mode) == 0o600,
+    need(identity_info.st_uid == os.getuid() and stat.S_IMODE(identity_info.st_mode) in (0o400, 0o600),
          "MAC_SSH_IDENTITY_PERMISSIONS")
     found = subprocess.run(
         ["/usr/bin/ssh-keygen", "-F", HOST.split("@", 1)[1], "-f", str(KNOWN_HOSTS)],
