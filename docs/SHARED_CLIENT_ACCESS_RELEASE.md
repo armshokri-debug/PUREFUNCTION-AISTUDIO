@@ -1,5 +1,8 @@
 # Shared-client access release package — private-note boundary (review only)
 
+> **Historical snapshot — 2026-12-26.** The `main 4a08fc4`, PR #121/#122 and “prepared, not applied” statements below describe an earlier repository state. They are not evidence of the current `main` or the live Contabo release. The project owner reports that current Production is on Contabo (`app.pure-function.com`); the live pointer has not yet been independently inventoried in this workflow. Do not use this document as proof of Production state or as authorization to apply SQL. Re-check the current signed pointer and current repository SHA first.
+
+
 Status: **prepared, not applied.** No production SQL, no merge activation, no
 deployment and no infrastructure change is authorized by this document.
 
