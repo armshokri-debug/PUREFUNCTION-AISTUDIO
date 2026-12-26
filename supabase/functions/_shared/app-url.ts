@@ -16,7 +16,9 @@ export function resolveAppUrl(configured?: string) {
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return CURRENT_APP;
-    const normalized = `${parsed.origin}${parsed.pathname}`.replace(/\\/+$/, '');
+    let pathname = parsed.pathname;
+    while (pathname.endsWith('/')) pathname = pathname.slice(0, -1);
+    const normalized = `${parsed.origin}${pathname}`;
     if (RETIRED_APPS.includes(normalized)) return CURRENT_APP;
   } catch {
     return CURRENT_APP;
