@@ -240,16 +240,20 @@ def monitor_units():
     run([SYSTEMCTL, "enable", "pf-release-health.timer"])
 
 
-def read_only_inventory(store, pending_releases=()):
-    """Verify the active signed release without repairing or writing host state."""
-    need(not pending_releases, "PENDING_RELEASE_REQUIRES_REVIEW")
-    pointer = store.current()
-    need(pointer is not None and re.fullmatch(r"[a-f0-9]{64}", pointer), "ACTIVE_POINTER_MISSING")
-    release, manifest = store.verify_web(pointer)
-    need(store.current() == pointer, "ACTIVE_POINTER_CHANGED_DURING_INVENTORY")
-    commit = manifest.get("commit")
-    need(isinstance(commit, str) and re.fullmatch(r"[a-f0-9]{40}", commit), "ACTIVE_COMMIT_IDENTITY")
+def read_only_inventory(store, pending_check):
+    """Verify the active signed release while holding existing locks; never repair or write host state."""
+    lock_path = store.root / "lock"
+    need(lock_path.is_file() and not lock_path.is_symlink(), "STORE_LOCK_MISSING")
+    with store.locked():
+        need(not pending_check(), "PENDING_RELEASE_REQUIRES_REVIEW")
+        pointer = store.current()
+        need(pointer is not None and re.fullmatch(r"[a-f0-9]{64}", pointer), "ACTIVE_POINTER_MISSING")
+        release, manifest = store.verify_web(pointer)
+        need(store.current() == pointer, "ACTIVE_POINTER_CHANGED_DURING_INVENTORY")
+        commit = manifest.get("commit")
+        need(isinstance(commit, str) and re.fullmatch(r"[a-f0-9]{40}", commit), "ACTIVE_COMMIT_IDENTITY")
     return pointer, release, manifest
+
 
 def monitor(store):
     if not (ROOT / "adopted.json").exists():
@@ -318,9 +322,9 @@ def main():
         if (ROOT / "adopted.json").exists():
             # Inventory is strictly read-only: no timer start, recovery, lock creation or evidence writes.
             store = chain.Store(ROOT)
-            pending = [p.name for p in store.releases.iterdir() if chain.life.digest_string(p.name)
-                       and operator.pending(chain, store, p.name)]
-            pointer, _, active = read_only_inventory(store, pending)
+            pending_check = lambda: [p.name for p in store.releases.iterdir() if chain.life.digest_string(p.name)
+                                     and operator.pending(chain, store, p.name)]
+            pointer, _, active = read_only_inventory(store, pending_check)
             print("LIVE_COMMIT " + active["commit"], flush=True)
             print("LIVE_POINTER " + pointer, flush=True)
             print("PF_ALREADY_READY", flush=True)
