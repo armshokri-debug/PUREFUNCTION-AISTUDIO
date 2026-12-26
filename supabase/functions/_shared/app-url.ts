@@ -12,7 +12,8 @@ const PRODUCTION_API_ORIGINS = new Set([
 /** Migrate retired deployment links to the current canonical Production app. */
 export function resolveAppUrl(configured?: string) {
   const url = configured?.trim();
-  if (!url || RETIRED_APPS.includes(url.replace(/\\/+$/, ''))) return CURRENT_APP;
+  const normalized = url?.replace(/\/+$/, '');
+  if (!url || RETIRED_APPS.includes(normalized ?? '')) return CURRENT_APP;
   try { new URL(url); } catch { return CURRENT_APP; }
   return url;
 }
