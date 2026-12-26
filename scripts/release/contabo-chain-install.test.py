@@ -37,6 +37,7 @@ class InventoryStore:
     def current(self):
         self.calls.append("current")
         return "a" * 64
+    def no_pending(self): self.calls.append("no-pending")
     def verify_web(self, pointer):
         self.calls.append(("verify_web", pointer))
         return Path("/verified/release"), {"commit": "b" * 40, "parent": None}
@@ -45,22 +46,23 @@ with tempfile.TemporaryDirectory(prefix="pf-readonly-inventory-") as name:
     root = Path(name)
     (root / "lock").touch(mode=0o600)
     inventory_store = InventoryStore(root)
-    def no_pending():
-        inventory_store.calls.append("pending-check")
-        return []
-    pointer, release, manifest = read_only_inventory(inventory_store, no_pending)
+    pointer, release, manifest = read_only_inventory(inventory_store)
     assert pointer == "a" * 64 and manifest["commit"] == "b" * 40
-    assert inventory_store.calls == ["lock-enter", "pending-check", "current",
+    assert inventory_store.calls == ["lock-enter", "no-pending", "current",
                                      ("verify_web", "a" * 64), "current", "lock-exit"]
 
-    pending_store = InventoryStore(root)
+    class PendingInventoryStore(InventoryStore):
+        def no_pending(self):
+            self.calls.append("no-pending")
+            raise RuntimeError("OTHER_RELEASE_RECOVERY_REQUIRED")
+    pending_store = PendingInventoryStore(root)
     try:
-        read_only_inventory(pending_store, lambda: ["pending-release"])
+        read_only_inventory(pending_store)
     except RuntimeError as exc:
-        assert str(exc) == "PENDING_RELEASE_REQUIRES_REVIEW"
+        assert str(exc) == "OTHER_RELEASE_RECOVERY_REQUIRED"
     else:
         raise AssertionError("Read-only inventory accepted a pending release")
-    assert pending_store.calls == ["lock-enter", "lock-exit"]
+    assert pending_store.calls == ["lock-enter", "no-pending", "lock-exit"]
 
 with tempfile.TemporaryDirectory(prefix="pf-readonly-inventory-missing-lock-") as name:
     root = Path(name)
