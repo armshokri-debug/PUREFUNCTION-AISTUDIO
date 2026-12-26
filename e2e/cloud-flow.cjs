@@ -1579,6 +1579,208 @@ const today = iso(new Date());
   delPage.errors.forEach(error => C.errors.push(error));
   await delPage.close();
 
+  /* ---------------- safe week copy: occupied destinations survive ---------------- */
+  // The exact coach path: Workout actions → Copy week to next week, verified
+  // against the real cloud store and the mock server rows, never unit-only.
+  const toISO = (d) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const parseISO = (date) => {
+    const [y, m, d] = date.split('-').map(Number);
+    return new Date(y, m - 1, d);
+  };
+  const addDaysISO = (date, n) => {
+    const d = parseISO(date);
+    d.setDate(d.getDate() + n);
+    return toISO(d);
+  };
+  const mondayOf = (date) => {
+    const d = parseISO(date);
+    return addDaysISO(date, -((d.getDay() + 6) % 7));
+  };
+  // Two weeks ahead keeps the copied week clear of every earlier fixture date.
+  const copySourceMon = addDaysISO(mondayOf(today), 14);
+  const copySourceWed = addDaysISO(copySourceMon, 2);
+  const copySourceFri = addDaysISO(copySourceMon, 4);
+  const copyDestMon = addDaysISO(copySourceMon, 7);
+  const copyDestWed = addDaysISO(copyDestMon, 2);
+  const copyDestFri = addDaysISO(copyDestMon, 4);
+  const copySet = (setNumber, kg, reps, completed, extra = {}) => ({ setNumber, kg, reps, completed, ...extra });
+  mock.db.workouts.push(
+    {
+      id: 'copy-src-mon', client_id: ryanRow.id, date: copySourceMon, updated_at: new Date().toISOString(),
+      data: {
+        id: 'copy-src-mon', date: copySourceMon, title: 'Week Copy Source Mon', focus: 'Strength',
+        coachNotes: 'Keep the tempo', durationMin: 45, status: 'planned',
+        blocks: [
+          { id: 'copy-src-a1', exerciseId: 'ex-goblet-squat', name: 'Goblet Squat', sets: 3, reps: '8-10',
+            loadKg: 30, restSec: 90, notes: 'Brace before each rep',
+            loggedSets: [copySet(1, 30, 10, true), copySet(2, 30, null, false), copySet(3, 30, null, false)], rpe: 8 },
+          { id: 'copy-src-a2', exerciseId: 'ex-push-up', name: 'Push-up', sets: 2, reps: '12',
+            loadKg: 0, restSec: 60, notes: 'Slow lowering', supersetWithPrevious: true,
+            loggedSets: [copySet(1, 0, 12, true), copySet(2, 0, null, false)] }
+        ]
+      }
+    },
+    {
+      id: 'copy-src-wed', client_id: ryanRow.id, date: copySourceWed, updated_at: new Date().toISOString(),
+      data: {
+        id: 'copy-src-wed', date: copySourceWed, title: 'Week Copy Source Wed', focus: 'Mobility', status: 'planned',
+        blocks: [
+          { id: 'copy-src-w1', exerciseId: 'manual:week copy stretch', name: 'Week copy stretch',
+            sets: 2, reps: '30s', loadKg: 0, restSec: 45, notes: 'Breathe slowly',
+            loggedSets: [copySet(1, null, null, false), copySet(2, null, null, false)] }
+        ]
+      }
+    },
+    {
+      id: 'copy-src-fri', client_id: ryanRow.id, date: copySourceFri, updated_at: new Date().toISOString(),
+      data: {
+        id: 'copy-src-fri', date: copySourceFri, title: 'Week Copy Source Fri', status: 'planned',
+        blocks: [
+          { id: 'copy-src-f1', exerciseId: 'ex-bike', name: 'Bike', sets: 1, reps: '10',
+            loadKg: 0, restSec: 0, notes: 'Easy spin', loggedSets: [] }
+        ]
+      }
+    },
+    {
+      id: 'copy-dest-mon', client_id: ryanRow.id, date: copyDestMon, updated_at: new Date().toISOString(),
+      data: {
+        id: 'copy-dest-mon', date: copyDestMon, title: 'Coach Destination Plan', focus: 'Keep this',
+        coachNotes: 'Do not overwrite this session', durationMin: 55, status: 'completed',
+        completedAt: `${copyDestMon}T18:00:00.000Z`, sessionRpe: 8, clientFeedback: 'Felt strong',
+        blocks: [
+          { id: 'copy-dest-b1', exerciseId: 'ex-goblet-squat', name: 'Goblet Squat', sets: 2, reps: '8',
+            loadKg: 24, restSec: 90, notes: 'Existing note',
+            loggedSets: [copySet(1, 24, 8, true, { durationSec: 45 }), copySet(2, 24, 8, true)],
+            rpe: 8, pain: false, clientNote: 'Good session' },
+          { id: 'copy-dest-b2', exerciseId: 'ex-row', name: 'Row', sets: 2, reps: '10', loadKg: 20,
+            restSec: 60, notes: 'Existing superset', supersetWithPrevious: true,
+            loggedSets: [copySet(1, 20, 10, true), copySet(2, 20, 10, true)] }
+        ]
+      }
+    },
+    {
+      id: 'copy-dest-fri', client_id: ryanRow.id, date: copyDestFri, updated_at: new Date().toISOString(),
+      data: {
+        id: 'copy-dest-fri', date: copyDestFri, title: 'Coach Friday Plan', focus: 'Conditioning',
+        coachNotes: 'Coach wrote this day', status: 'planned',
+        blocks: [
+          { id: 'copy-dest-f1', exerciseId: 'ex-bike', name: 'Bike', sets: 1, reps: '20',
+            loadKg: 0, restSec: 0, notes: 'Coach planned this', loggedSets: [] }
+        ]
+      }
+    }
+  );
+  const otherClientsBefore = JSON.stringify(mock.db.workouts.filter((row) => row.client_id !== ryanRow.id));
+  const sourceWeekBefore = JSON.stringify(
+    mock.db.workouts.filter((row) => ['copy-src-mon', 'copy-src-wed', 'copy-src-fri'].includes(row.id))
+  );
+  const occupiedCompletedBefore = JSON.stringify(mock.db.workouts.find((row) => row.id === 'copy-dest-mon'));
+  const occupiedPlannedBefore = JSON.stringify(mock.db.workouts.find((row) => row.id === 'copy-dest-fri'));
+
+  const showWeek = async (page, weekMonday) => {
+    // The builder keeps the last edited week; navigate explicitly until the
+    // requested Monday card is on screen.
+    for (let step = 0; step < 6; step++) {
+      if (await page.locator(`[data-day-date="${weekMonday}"]`).count()) return;
+      await page.getByRole('button', { name: 'Next week', exact: true }).click();
+    }
+    throw Error(`Week ${weekMonday} never appeared on the weekly board`);
+  };
+  const openCopyWeekBuilder = async (page) => {
+    await page.goto(`http://localhost:${PORT}/`);
+    await page.getByRole('region', { name: 'Client list' }).getByText('Ryan Lee', { exact: true }).first().waitFor();
+    await page.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().dblclick();
+    await page.getByRole('heading', { name: 'Workout Builder' }).waitFor({ timeout: 5000 });
+  };
+  const workoutWrites = () =>
+    mock.log.filter((entry) => /^(POST|PATCH|DELETE) \/rest\/v1\/(workouts|rpc\/save_coach_workout_batch)/.test(entry)).length;
+
+  const WC = await newRecoveryPage();
+  await openCopyWeekBuilder(WC);
+  await showWeek(WC, copySourceMon);
+  ok((await WC.locator(`[data-day-date="${copySourceMon}"]`).getByText('Week Copy Source Mon').count()) === 1,
+    'week copy: the source week is visible before copying');
+
+  const writesBeforeCopy = workoutWrites();
+  await WC.getByRole('button', { name: 'Workout actions' }).click();
+  await WC.getByRole('menuitem', { name: 'Copy week to next week' }).click();
+  await WC.getByText(/Copied 1 workout to/).waitFor();
+  await WC.getByText(/2 skipped/).waitFor();
+  await WC.getByText('All changes saved', { exact: true }).waitFor({ timeout: 10000 });
+
+  const copiedWed = mock.db.workouts.find((row) => row.client_id === ryanRow.id && row.date === copyDestWed);
+  ok(!!copiedWed && copiedWed.id !== 'copy-src-wed' &&
+    copiedWed.data.title === 'Week Copy Source Wed' && copiedWed.data.status === 'planned' &&
+    copiedWed.data.focus === 'Mobility' &&
+    JSON.stringify(copiedWed.data.blocks.map((b) => [b.exerciseId, b.name, b.sets, b.reps, b.loadKg, b.restSec, b.notes])) ===
+      JSON.stringify([['manual:week copy stretch', 'Week copy stretch', 2, '30s', 0, 45, 'Breathe slowly']]) &&
+    copiedWed.data.blocks.every((b) => b.id !== 'copy-src-w1' &&
+      b.loggedSets.every((s) => !s.completed && s.reps === null && s.durationSec === undefined)),
+    'week copy: the empty destination day receives the copied workout with its exact prescription, fresh IDs and no source results');
+  ok(workoutWrites() - writesBeforeCopy === 1,
+    'week copy: only the one new destination row is written to the cloud');
+
+  ok(JSON.stringify(mock.db.workouts.find((row) => row.id === 'copy-dest-mon')) === occupiedCompletedBefore,
+    'week copy: a destination day with recorded results, feedback and notes stays byte-for-byte');
+  ok(JSON.stringify(mock.db.workouts.find((row) => row.id === 'copy-dest-fri')) === occupiedPlannedBefore,
+    'week copy: a planned destination day is skipped instead of receiving appended blocks');
+  ok(JSON.stringify(mock.db.workouts.filter((row) => ['copy-src-mon', 'copy-src-wed', 'copy-src-fri'].includes(row.id))) === sourceWeekBefore,
+    'week copy: the source week stays byte-for-byte');
+  ok(JSON.stringify(mock.db.workouts.filter((row) => row.client_id !== ryanRow.id)) === otherClientsBefore,
+    'week copy: other clients stay untouched');
+  ok(mock.db.workouts.filter((row) => row.client_id === ryanRow.id && row.date === copyDestWed).length === 1,
+    'week copy: the destination day holds exactly one workout (no duplicates)');
+
+  // Repeating the same copy changes nothing and sends no workout writes.
+  const afterFirstCopy = JSON.stringify(mock.db.workouts);
+  const writesAfterCopy = workoutWrites();
+  await WC.getByRole('button', { name: 'Workout actions' }).click();
+  await WC.getByRole('menuitem', { name: 'Copy week to next week' }).click();
+  await WC.getByText(/Copied 0 workouts to/).waitFor();
+  await WC.getByText(/3 skipped/).waitFor();
+  await WC.getByText('All changes saved', { exact: true }).waitFor({ timeout: 10000 });
+  ok(JSON.stringify(mock.db.workouts) === afterFirstCopy,
+    'week copy: repeating the copy changes nothing and creates no duplicates');
+  ok(workoutWrites() === writesAfterCopy, 'week copy: a repeated copy sends no workout writes');
+
+  // The explicit replace action stays separate: a confirmed replace only
+  // touches unlogged planned days and still keeps a day with results.
+  WC.once('dialog', (dialog) => dialog.accept());
+  await WC.getByRole('button', { name: 'Workout actions' }).click();
+  await WC.getByRole('menuitem', { name: 'Replace next week with a copy' }).click();
+  await WC.getByText(/Copied 2 workouts to/).waitFor();
+  ok(JSON.stringify(mock.db.workouts.find((row) => row.id === 'copy-dest-mon')) === occupiedCompletedBefore,
+    'week copy: explicit replace still keeps a destination day with recorded results');
+  ok(mock.db.workouts.find((row) => row.client_id === ryanRow.id && row.date === copyDestWed)?.id === copiedWed.id &&
+    mock.db.workouts.filter((row) => row.client_id === ryanRow.id && row.date === copyDestWed).length === 1,
+    'week copy: explicit replace keeps the destination row identity without duplicates');
+  await WC.getByText('All changes saved', { exact: true }).waitFor({ timeout: 10000 });
+
+  // The preserved and replaced days stay on screen, and a fresh session reads
+  // everything back from the server: nothing was only in the page that
+  // performed the copy.
+  await showWeek(WC, copyDestMon);
+  ok((await WC.locator(`[data-day-date="${copyDestMon}"]`).getByText('Coach Destination Plan').count()) === 1,
+    'week copy: the preserved destination day is shown in the weekly board');
+  ok((await WC.locator(`[data-day-date="${copyDestWed}"]`).getByText('Week Copy Source Wed').count()) === 1,
+    'week copy: the copied workout appears on its destination day');
+  WC.errors.forEach((error) => C.errors.push(error));
+  await settle(WC.context());
+  await WC.close();
+  const WD = await newRecoveryPage();
+  await openCopyWeekBuilder(WD);
+  await showWeek(WD, copyDestMon);
+  ok((await WD.locator(`[data-day-date="${copyDestMon}"]`).getByText('Coach Destination Plan').count()) === 1 &&
+    (await WD.locator(`[data-day-date="${copyDestWed}"]`).getByText('Week Copy Source Wed').count()) === 1 &&
+    (await WD.locator(`[data-day-date="${copyDestFri}"]`).getByText('Week Copy Source Fri').count()) === 1,
+    'week copy: preserved and replaced days persist in a fresh session');
+  ok(JSON.stringify(mock.db.workouts.find((row) => row.id === 'copy-dest-mon')) === occupiedCompletedBefore,
+    'week copy: the occupied destination row still matches the original bytes');
+  WD.errors.forEach((error) => C.errors.push(error));
+  await settle(WD.context());
+  await WD.close();
+
   // layout
   for (const [n, p] of [['client', R], ['stranger', S], ['reset', F]]) {
     ok((await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)) === 0, `${n}: no horizontal overflow on phone`);
