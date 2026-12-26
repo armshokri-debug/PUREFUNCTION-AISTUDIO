@@ -578,10 +578,20 @@ const today = iso(new Date());
   ok(JSON.stringify(mock.db.exercises) === libraryBeforeCustom,
     'an offline custom creation also stays out of the shared library');
 
-  // client logs and finishes
+  // A time prescription exposes a dedicated Time per set field; actual load
+  // remains independently editable on each set.
+  const timedReps = C.getByLabel('Reps', { exact: true }).first();
+  await timedReps.fill('30s');
+  await timedReps.blur();
+  ok(await waitForSavedWorkout(w.id, 'reps', '30s'), 'coach time-per-set prescription persists before client logging');
+  await R.getByLabel('Set 1 time', { exact: true }).first().waitFor({ timeout: 8000 });
+
+  // client logs duration and an alternate actual load, then finishes
   const postsBefore = mock.log.filter((l) => l.startsWith('POST /rest/v1/workouts')).length;
-  await R.getByLabel('Set 1 duration', { exact: true }).first().fill('1 min');
-  await R.getByLabel('Set 1 duration', { exact: true }).first().blur();
+  await R.getByLabel('Set 1 time', { exact: true }).first().fill('1 min');
+  await R.getByLabel('Set 1 time', { exact: true }).first().blur();
+  await R.getByLabel('Set 1 weight', { exact: true }).first().fill('45');
+  await R.getByLabel('Set 1 weight', { exact: true }).first().blur();
   await R.locator('[aria-label="Complete set 1"]').first().click();
   await R.getByRole('button', { name: 'Skip' }).click().catch(() => {});
   await R.getByRole('button', { name: '8', exact: true }).first().click();
@@ -591,13 +601,15 @@ const today = iso(new Date());
   await R.getByRole('button', { name: /^Finish workout \(/ }).click();
   await R.waitForTimeout(1500);
   const wAfter = mock.db.workouts.find((x) => x.client_id === ryanRow.id && x.date === today);
-  ok(wAfter.data.blocks[0].loggedSets[0].durationSec === 60, 'client duration converts minutes and persists through results RPC');
+  ok(wAfter.data.blocks[0].loggedSets[0].durationSec === 60, 'time-per-set converts minutes and persists through results RPC');
+  ok(Math.abs(wAfter.data.blocks[0].loggedSets[0].kg - 20.4117) < 0.05, 'client alternate actual load is stored per set independently of the prescription');
   ok(wAfter.data.status === 'completed' && wAfter.data.sessionRpe === 7, 'client results saved to the cloud');
   ok(mock.log.filter((l) => l.startsWith('POST /rest/v1/workouts')).length - postsBefore <= 6, 'client sends only small, changed-row writes');
 
   // coach sees it live
   await C.getByText('Felt strong').waitFor({ timeout: 8000 }).catch(() => {});
   ok(await C.getByText('Felt strong').isVisible(), 'coach sees the client’s feedback live');
+  ok(await C.getByText(/45 lb.*60s/).isVisible(), 'coach sees the actual per-set load and timed result');
   ok(await C.getByText(/Session RPE 7\/10/).isVisible(), 'coach sees session RPE');
 
   // no echo loop: wait and make sure the coach did not re-upload what it received
