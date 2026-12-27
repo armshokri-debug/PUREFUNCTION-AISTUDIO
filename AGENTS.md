@@ -140,6 +140,10 @@ stage approvals described at the top of docs/CONTABO_RELEASE_PROCEDURE.md.
 
 Repository-level root-cause analysis, frontend fixes and review-only SQL proposal for
 shared-client roster visibility are recorded in
-[docs/W03_SHARED_CLIENT_ACCESS.md](docs/W03_SHARED_CLIENT_ACCESS.md). Production
-Contabo commit, catalog and live assignment evidence remain blocked without approved
-read-only access; no production write, SQL execution, deployment or merge was performed.
+[docs/W03_SHARED_CLIENT_ACCESS.md](docs/W03_SHARED_CLIENT_ACCESS.md). Automated coverage
+now exercises shared roster visibility, creating and assigning workouts, and role-scoped
+private-note/assessment/message boundaries in Chromium, WebKit and the portable PGlite
+acceptance chain. Both `shared_client_access.sql` and `shared_client_roster_status.sql`
+remain separate owner-approved production SQL steps. Production Contabo commit, catalog
+and live assignment evidence remain blocked without approved read-only access; no
+production write, SQL execution, deployment or merge was performed.

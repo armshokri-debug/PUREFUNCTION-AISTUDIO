@@ -9,7 +9,7 @@ require('tsx/cjs');
 const { projectCoachDashboard } = require('../src/lib/coachDashboard.ts');
 
 module.exports = function createMock({ coachEmail = 'coach@example.com', otherCoachEmail = 'othercoach@example.com' } = {}) {
-  const db = { users: [], profiles: [], clients: [], workouts: [], exercises: [], files: {}, clientFiles: {}, emails: [], resetTokens: {}, verificationTokens: {}, inviteTokens: {}, coach_messages: [], coach_notes_secure: [], food_entries: [], food_items: [], posture_public_reports: [], program_templates: [], deletionJobs: {}, assignments: [] };
+  const db = { users: [], profiles: [], clients: [], workouts: [], exercises: [], files: {}, clientFiles: {}, emails: [], resetTokens: {}, verificationTokens: {}, inviteTokens: {}, coach_messages: [], coach_notes_secure: [], food_entries: [], food_items: [], posture_public_reports: [], program_templates: [], deletionJobs: {}, assignments: [], trainerAssignments: [] };
   const log = [];
   const realtimeLog = [];
   // A complete CORS shape for both the preflight and the actual response.
@@ -502,6 +502,108 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       if (p_version !== current) return json(route, 409, { code: '40001' });
       db.trainingContexts[p_client] = { data: p_data, version: current+1 };
       return json(route, 200, current+1);
+    }
+    if (path === '/rest/v1/rpc/pf_list_trainer_programs') {
+      const prof = profileOf(uidFrom(req));
+      if (!prof || prof.role !== 'coach') return json(route, 403, { code: '42501' });
+      const rows = db.program_templates
+        .filter(row => row.owner_id === prof.id)
+        .map(row => ({
+          data: { ...row.data, id: row.id, days: Array.isArray(row.data?.days) ? row.data.days : [] },
+          number: row.program_number,
+          revision: row.version,
+          ownerId: row.owner_id,
+          designer: prof.display_name || null,
+          editable: row.owner_id === prof.id
+        }))
+        .sort((a, b) => b.number - a.number);
+      return json(route, 200, rows);
+    }
+    if (path === '/rest/v1/rpc/pf_assign_trainer_program') {
+      const prof = profileOf(uidFrom(req));
+      const args = JSON.parse(req.postData() || '{}');
+      const client = db.clients.find(c => c.id === args.p_client);
+      if (!prof || prof.role !== 'coach' || !client || !canManageClient(prof, client)) {
+        return json(route, 403, { code: '42501', message: 'Client unavailable' });
+      }
+      const prior = (db.trainerAssignments || []).find(a => a.actor === prof.id && a.request_id === args.p_request_id);
+      if (prior) return json(route, 200, prior.receipt);
+      const source = db.program_templates.find(row => row.id === args.p_program && row.owner_id === prof.id);
+      if (!source || (source.data?.library?.status ?? 'ready') !== 'ready') {
+        return json(route, 403, { code: '42501', message: 'Ready program unavailable' });
+      }
+      if (source.version !== args.p_revision) {
+        return json(route, 409, { code: '40001', message: 'Program changed. Preview it again.' });
+      }
+      const contextVersion = db.trainingContexts?.[args.p_client]?.version ?? 0;
+      if ((args.p_context_version ?? 0) !== contextVersion) {
+        return json(route, 409, { code: '40001', message: 'Client goals or limitations changed. Review them again.' });
+      }
+      const preview = Array.isArray(args.p_preview) ? args.p_preview : [];
+      const days = [...(source.data?.days ?? [])].sort((a, b) => a.offset - b.offset);
+      if (!preview.length || preview.length !== days.length) {
+        return json(route, 409, { code: '40001', message: 'Schedule changed. Preview it again.' });
+      }
+      const skip = [...(args.p_skip ?? [])].sort();
+      const actualSkip = db.workouts
+        .filter(w => w.client_id === args.p_client && preview.includes(w.date))
+        .map(w => w.date)
+        .sort();
+      if (JSON.stringify(actualSkip) !== JSON.stringify(skip)) {
+        return json(route, 409, { code: '40001', message: 'Resolve occupied dates in the preview' });
+      }
+      const changes = [];
+      for (let i = 0; i < days.length; i++) {
+        if (skip.includes(preview[i])) continue;
+        const newId = `pa-${args.p_request_id}-${i + 1}`;
+        const templateWorkout = days[i].workout;
+        const blocks = (templateWorkout.blocks ?? []).map((block, index) => ({
+          ...block,
+          id: `${newId}-${index + 1}`,
+          loggedSets: Array.from({ length: Math.max(0, Math.min(100, Number(block.sets) || 0)) }, (_, setIndex) => ({
+            setNumber: setIndex + 1,
+            kg: Number(block.loadKg) > 0 ? Number(block.loadKg) : null,
+            reps: null,
+            completed: false
+          }))
+        }));
+        changes.push({
+          id: newId,
+          client_id: args.p_client,
+          date: preview[i],
+          data: {
+            ...templateWorkout,
+            id: newId,
+            date: preview[i],
+            status: 'planned',
+            blocks,
+            programSource: {
+              programId: source.id,
+              programNumber: source.program_number,
+              revision: source.version,
+              assignedBy: prof.id,
+              assignmentId: args.p_request_id
+            }
+          }
+        });
+      }
+      if (!changes.length) return json(route, 422, { code: '22023', message: 'All scheduled dates are occupied' });
+      for (const row of changes) {
+        const created = { ...row, updated_at: new Date().toISOString() };
+        db.workouts.push(created);
+        broadcast('workouts', 'INSERT', created);
+      }
+      const receipt = {
+        programId: source.id,
+        programNumber: source.program_number,
+        revision: source.version,
+        assignedBy: prof.id,
+        assignmentId: args.p_request_id,
+        assigned: changes.length,
+        skipped: actualSkip.length
+      };
+      db.trainerAssignments.push({ actor: prof.id, request_id: args.p_request_id, receipt });
+      return json(route, 200, receipt);
     }
     if (path === '/rest/v1/rpc/pf_my_password_ready') {
       const u = db.users.find(u => u.id === uidFrom(req));

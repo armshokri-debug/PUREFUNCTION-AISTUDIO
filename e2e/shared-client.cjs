@@ -16,6 +16,14 @@ function localToday() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+function shiftISO(iso, days) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const date = new Date(y, m - 1, d);
+  date.setDate(date.getDate() + days);
+  const p = n => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`;
+}
+
 function clientRow({ workouts, ...data }) {
   return { id: data.id, email: data.email, data };
 }
@@ -70,10 +78,22 @@ function workoutRow(clientId, data) {
       ...createClientProfile({ name: 'Shared Athlete', email: 'shared.athlete@example.test', phaseNumber: 1, phaseName: 'Reposition' }),
       id: 'client-shared'
     };
+    sharedProfile.assessments = [{
+      id: 'as-shared', date: today, week: 0,
+      inBody: sharedProfile.inBody, rom: sharedProfile.rom,
+      priTests: [], gaitPosture: [], strengthTests: [], videos: [], clips: [],
+      notes: { weight: 'Shared assessment marker' }
+    }];
     const outsiderProfile = {
       ...createClientProfile({ name: 'Outsider Athlete', email: 'outsider.athlete@example.test', phaseNumber: 1, phaseName: 'Reposition' }),
       id: 'client-outsider'
     };
+    outsiderProfile.assessments = [{
+      id: 'as-outsider', date: today, week: 0,
+      inBody: outsiderProfile.inBody, rom: outsiderProfile.rom,
+      priTests: [], gaitPosture: [], strengthTests: [], videos: [], clips: [],
+      notes: { weight: 'Outsider assessment marker' }
+    }];
     mock.db.clients.push(
       { ...clientRow(sharedProfile), coach_id: head.id, updated_at: new Date().toISOString() },
       { ...clientRow(outsiderProfile), coach_id: outsiderCoach.id, updated_at: new Date().toISOString() }
@@ -90,6 +110,28 @@ function workoutRow(clientId, data) {
       { id: 'shared-note', client_id: 'client-shared', date: today, text: 'Shared team note', shared: true, pinned: false, author_id: head.id, authored_at: new Date().toISOString() },
       { id: 'private-note', client_id: 'client-shared', date: today, text: 'Primary private note', shared: false, pinned: false, author_id: head.id, authored_at: new Date().toISOString() }
     );
+    mock.db.coach_messages.push(
+      { id: 'shared-message', client_id: 'client-shared', from_coach: true, body: 'Shared thread message', created_at: new Date().toISOString() },
+      { id: 'outsider-message', client_id: 'client-outsider', from_coach: true, body: 'Outsider thread message', created_at: new Date().toISOString() }
+    );
+    mock.db.trainingContexts = { 'client-shared': { data: { goals: [], limitations: [] }, version: 0 } };
+    mock.db.program_templates.push({
+      id: 'w03-program', owner_id: sharedCoach.id, version: 1, program_number: 1, updated_at: new Date().toISOString(),
+      data: {
+        id: 'w03-program', name: 'Shared Starter', scope: 'program', createdAt: new Date().toISOString(),
+        days: [{
+          offset: 0,
+          workout: {
+            id: 'program-workout', date: today, title: 'Assigned Program Session', focus: 'Strength', status: 'planned',
+            blocks: [{
+              id: 'program-block', exerciseId: 'goblet-squat', name: 'Goblet Squat', sets: 2, reps: '8-10',
+              loadKg: 16, restSec: 60, notes: 'Program note', loggedSets: [], pain: false
+            }]
+          }
+        }],
+        library: { category: 'Strength', goal: 'Shared test program', status: 'ready', duration: { value: 1, unit: 'weeks' }, sessionsPerWeek: 1 }
+      }
+    });
 
     const open = async (viewport) => {
       const context = await browser.newContext({ viewport, serviceWorkers: 'block' });
@@ -152,11 +194,85 @@ function workoutRow(clientId, data) {
     await poll(() => mock.db.workouts.find(row => row.id === 'shared-workout')?.data.blocks[0].reps === '12', 'shared workout plan edit');
     ok(mock.db.workouts.find(row => row.id === 'shared-workout').data.blocks[0].reps === '12', 'contributing coach can update the shared workout prescription');
     ok(await contributor.getByRole('heading', { name: 'Some changes need review', exact: true }).count() === 0, 'shared workout update saves cleanly without a held error');
+
+    // The shared trainer can also create a new workout and assign a ready program.
+    await contributor.getByRole('button', { name: 'Next week', exact: true }).click();
+    const board = contributor.getByRole('region', { name: 'Weekly workout overview' });
+    const emptyDay = board.getByRole('article').filter({ hasText: 'No workout planned' }).first();
+    await emptyDay.getByText('No workout planned', { exact: true }).click();
+    await contributor.getByRole('button', { name: 'Create workout', exact: true }).click();
+    const search = contributor.getByRole('textbox', { name: 'Search exercises or enter a custom exercise name' });
+    await search.fill('Shared plan movement');
+    await contributor.getByLabel('Quick pattern').selectOption('Core');
+    await contributor.getByRole('button', { name: 'Add custom exercise Shared plan movement' }).click();
+    await poll(() => mock.db.workouts.some(row => row.client_id === 'client-shared'
+      && (row.data.blocks ?? []).some(block => block.name === 'Shared plan movement')), 'shared workout creation');
+    const createdWorkout = mock.db.workouts.find(row => row.client_id === 'client-shared'
+      && (row.data.blocks ?? []).some(block => block.name === 'Shared plan movement'));
+    ok(createdWorkout && createdWorkout.date !== today && createdWorkout.data.status === 'planned'
+      && createdWorkout.data.blocks.length === 1,
+      'contributing coach creates a new planned workout for the shared client');
+
+    const assignStart = shiftISO(today, 14);
+    await contributor.getByRole('button', { name: 'Assign to Client', exact: true }).click();
+    const programLibrary = contributor.getByRole('region', { name: 'Trainer Program Library' });
+    const programRow = programLibrary.getByRole('button', { name: /PF-001 · Shared Starter/ });
+    await programRow.waitFor();
+    await programRow.click();
+    const assignment = contributor.getByRole('region', { name: 'Assign to client' });
+    await assignment.waitFor();
+    await assignment.getByLabel('Start date').fill(assignStart);
+    await assignment.getByRole('button', { name: 'Preview assignment' }).click();
+    await assignment.getByRole('list', { name: 'Scheduled workouts' }).getByRole('listitem').first().waitFor();
+    await assignment.getByRole('button', { name: 'Confirm assignment' }).click();
+    await assignment.getByText(/1 workouts scheduled/).waitFor();
+    await poll(() => mock.db.workouts.some(row => row.client_id === 'client-shared'
+      && row.data.programSource?.programId === 'w03-program'), 'shared program assignment');
+    const assignedWorkout = mock.db.workouts.find(row => row.client_id === 'client-shared'
+      && row.data.programSource?.programId === 'w03-program');
+    ok(assignedWorkout?.data.title === 'Assigned Program Session' && assignedWorkout?.data.status === 'planned'
+      && assignedWorkout?.data.blocks?.[0]?.id !== 'program-block'
+      && assignedWorkout?.data.blocks?.[0]?.loggedSets?.every(set => !set.completed && set.reps === null),
+      'contributing coach assigns a ready program as fresh planned workouts');
+    ok(mock.db.workouts.find(row => row.id === 'shared-workout')?.data.blocks[0].reps === '12',
+      'creating and assigning sessions keeps the existing shared workout intact');
+
+    await contributor.getByRole('button', { name: 'Assessment', exact: true }).first().click();
+    await contributor.getByRole('heading', { name: 'Assessments', exact: true }).waitFor();
+    ok(await contributor.getByText('No completed assessment yet.').count() === 0,
+      'contributing coach can open the shared client assessment history');
+
     await contributor.getByRole('button', { name: 'Notes', exact: true }).first().click();
     await contributor.getByText('Shared team note', { exact: true }).waitFor();
     ok(await contributor.getByText('Primary private note', { exact: true }).count() === 0, 'contributing coach cannot read the primary coach private note');
     ok(await contributor.getByText('Shared team note', { exact: true }).isVisible(), 'contributing coach can read a shared team note');
+
+    await contributor.locator('nav[aria-label="Coach mobile navigation"]')
+      .getByRole('button', { name: 'Messages', exact: true }).click();
+    await contributor.getByRole('heading', { name: 'Messages', exact: true }).waitFor();
+    await contributor.getByRole('button', { name: /Shared Athlete/ }).first().click();
+    await contributor.getByText('Shared thread message', { exact: true }).waitFor();
+    ok(await contributor.getByText('Outsider thread message', { exact: true }).count() === 0,
+      'contributing coach message thread stays scoped to the shared client');
+    const contributorChecks = await contributor.evaluate(async (token) => {
+      const headers = { apikey: 'anon', Authorization: 'Bearer tok-' + token, 'Content-Type': 'application/json' };
+      const get = async path => (await (await fetch('https://mock.supabase.co/rest/v1/' + path, { headers })).json());
+      const clients = await get('clients?id=eq.client-shared');
+      const messages = await get('coach_messages?client_id=eq.client-shared');
+      const notes = await get('coach_notes_secure?client_id=eq.client-shared');
+      return {
+        assessment: clients[0]?.data?.assessments?.[0]?.notes?.weight ?? null,
+        messages: messages.map(message => message.body).sort(),
+        notes: notes.map(note => note.text).sort()
+      };
+    }, sharedCoach.id);
+    ok(contributorChecks.assessment === 'Shared assessment marker'
+      && JSON.stringify(contributorChecks.messages) === JSON.stringify(['Shared thread message'])
+      && JSON.stringify(contributorChecks.notes) === JSON.stringify(['Shared team note']),
+      'contributing coach sees only the shared assessment, message and shared note for that client');
     ok(await contributor.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'shared client workspace fits the phone viewport');
+    await contributor.locator('nav[aria-label="Coach mobile navigation"]')
+      .getByRole('button', { name: 'Clients', exact: true }).click();
 
     const delivery = await open({ width: 768, height: 1024 });
     await signIn(delivery, deliveryCoach);
@@ -182,6 +298,21 @@ function workoutRow(clientId, data) {
     ok(result.status === 200 && Array.isArray(result.body) && Boolean(result.body[0]?.updated_version), 'delivering coach records results through the restricted RPC');
     const afterResult = mock.db.workouts.find(row => row.id === 'shared-workout');
     ok(afterResult.data.status === 'completed' && afterResult.data.blocks[0].reps === '12', 'delivering coach result keeps the contributing coach prescription intact');
+    const deliveryChecks = await delivery.evaluate(async (token) => {
+      const headers = { apikey: 'anon', Authorization: 'Bearer tok-' + token, 'Content-Type': 'application/json' };
+      const get = async path => (await (await fetch('https://mock.supabase.co/rest/v1/' + path, { headers })).json());
+      const clients = await get('clients?id=eq.client-shared');
+      const notes = await get('coach_notes_secure?client_id=eq.client-shared');
+      const messages = await get('coach_messages?client_id=eq.client-shared');
+      return {
+        assessment: clients[0]?.data?.assessments?.[0]?.notes?.weight ?? null,
+        notes: notes.map(note => note.text).sort(),
+        messages: messages.length
+      };
+    }, deliveryCoach.id);
+    ok(deliveryChecks.assessment === 'Shared assessment marker'
+      && deliveryChecks.notes.includes('Primary private note') && deliveryChecks.messages === 0,
+      'delivering role keeps the documented assessment/private-note visibility and no coach message thread');
 
     const outsider = await open({ width: 390, height: 844 });
     await signIn(outsider, outsiderCoach);
@@ -194,10 +325,14 @@ function workoutRow(clientId, data) {
       return {
         clients: await get('clients?id=eq.client-shared'),
         workouts: await get('workouts?client_id=eq.client-shared'),
-        notes: await get('coach_notes_secure?client_id=eq.client-shared')
+        notes: await get('coach_notes_secure?client_id=eq.client-shared'),
+        messages: await get('coach_messages?client_id=eq.client-shared'),
+        ownMessages: await get('coach_messages?client_id=eq.client-outsider')
       };
     }, outsiderCoach.id);
-    ok(outsiderChecks.clients === 0 && outsiderChecks.workouts === 0 && outsiderChecks.notes === 0, 'unrelated coach reads no shared client row, workout or note');
+    ok(outsiderChecks.clients === 0 && outsiderChecks.workouts === 0 && outsiderChecks.notes === 0
+      && outsiderChecks.messages === 0 && outsiderChecks.ownMessages === 1,
+      'unrelated coach reads no shared client row, workout, note or message, while own thread remains visible');
 
     if (!(await headPage.getByLabel('Access for Shared Coach').isVisible().catch(() => false))) {
       await sharedLine.getByRole('button', { name: 'Shared access', exact: true }).click();

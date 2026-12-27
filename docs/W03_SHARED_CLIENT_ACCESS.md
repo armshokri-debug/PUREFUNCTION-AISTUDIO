@@ -31,6 +31,9 @@ What is verifiable in the repository:
   widen RLS visibility.
 - Existing SQL acceptance already covers contributor roster/history/workout writes,
   revocation and private-note isolation (`supabase/qa/phase1/shared-client-access.sql`).
+- The W03 portable PGlite acceptance (`supabase/qa/tests/shared-client-roster-status.cjs`)
+  covers the new joined-status proposal plus role-scoped client assessment rows and
+  coach message rows; the browser journey covers the released UI paths.
 - Existing browser and store regression tests cover shared roster synchronization
   (`src/cloud/__tests__/sharedRosterWorkflow.test.ts`).
 
@@ -82,16 +85,19 @@ Frontend and regression changes:
   row, Auth object or Edge Function is changed; affected rows: none.
 - **Regression coverage**: a synthetic browser journey (`e2e/shared-client.cjs`) runs in
   Chromium and WebKit across phone/tablet/desktop widths. It grants contributing and
-  delivering assignments through the Head Coach UI, verifies the shared roster and
-  update of a shared workout by the contributing coach, verifies restricted result
-  logging by the delivering coach, hides a primary private note from the contributing
-  coach, denies an unrelated coach client/workout/note access, revokes access and checks
-  the duplicate-email guidance. The mock mirrors the role-aware RLS contract and
-  private-note boundary; it is not a real database proof.
+  delivering assignments through the Head Coach UI, verifies the shared roster, updates
+  an existing shared workout and creates a new planned workout as the contributing coach,
+  assigns a ready trainer program as fresh planned workouts, verifies restricted result
+  logging by the delivering coach, keeps the primary private note hidden from the
+  contributing coach, verifies the shared assessment/message scope for contributing and
+  delivering roles, denies an unrelated coach client/workout/note/message access, revokes
+  access and checks the duplicate-email guidance. The mock mirrors the role-aware RLS
+  contract and private-note boundary; it is not a real database proof.
 - A PGlite SQL acceptance test (`supabase/qa/tests/shared-client-roster-status.cjs`)
   runs in the portable PostgreSQL gate and checks the predecessor behavior, shared
-  joined status, revocation, unrelated role isolation, replay refusal and exact
-  rollback of the new SQL proposal.
+  joined status, role-scoped client assessment rows and coach message rows, revocation,
+  unrelated role isolation, replay refusal and exact rollback of the new SQL proposal.
+  The existing private-note acceptance remains in `supabase/qa/phase1/shared-client-access.sql`.
 
 ## 4. Architecture and security boundaries
 
@@ -106,6 +112,16 @@ Frontend and regression changes:
   keeps them visible to the primary coach, organization owner and delivering assignment.
   If the owner requires hidden private notes from delivering coaches as well, that is a
   separate policy decision and SQL change, not silently changed here.
+- Assessments are stored in `clients.data.assessments` and inherit the scoped client-row
+  read policy (`private.pf_can_read_client(text)`): the primary coach, organization owner,
+  contributing assignment and delivering assignment can read the shared client's
+  assessment row; unrelated coaches see none. Hiding assessments from a shared role
+  would be a separate schema/RLS decision.
+- Messages use `public.coach_messages` with the existing `can_manage_client(client_id)`
+  or client-self read policy: primary/owner/contributing coaches can read and write the
+  shared thread, a delivering assignment has no coach message thread under existing RLS,
+  and unrelated coaches/clients see no other thread. This is the existing contract;
+  widening or hiding message threads for a shared role is a separate policy decision.
 - The Head Coach/organization-owner role stays explicit in `org_members`; it is not
   inferred from browser metadata.
 
@@ -131,18 +147,26 @@ Record only anonymized identifiers, hashes and booleans in public receipts.
    shared coach with role `contributing` or `delivering` and `revoked_at IS NULL`; an
    active `org_members` row exists in the client organization; the coach profile role is
    `coach`, Auth email is confirmed and the email is in `private.coach_allowlist`.
-4. Confirm the live DB contract order before applying anything: if
-   `shared_client_access.sql` is not installed, it remains a separate owner-approved
-   package; the new `shared_client_roster_status.sql` requires
+4. Confirm the live DB contract order before applying anything: both
+   `supabase/proposals/shared_client_access.sql` (private-note boundary) and
+   `supabase/proposals/shared_client_roster_status.sql` (joined shared roster status) are
+   owner-approved production SQL steps; neither is applied by this branch or authorized
+   by this document. The new roster proposal requires
    `private.pf_can_deliver_for_client(text)` and the existing `pf_joined_client_ids()`.
    Apply SQL only in a separately approved window after fresh encrypted backup and
    isolated restore rehearsal. The frontend can ship independently; the new SQL
    proposal is backward compatible with the previous frontend.
 5. Live acceptance after separate frontend deployment (and any approved SQL):
-   the shared coach sees the client in the roster, opens history, saves a workout as
-   contributing, records a result as delivering, cannot see unrelated clients or
-   private notes per the agreed role contract, and loses access immediately after
-   revocation. Record only PASS/HOLD and anonymized identifiers.
+   the shared coach sees the client in the roster, opens the workspace, creates a new
+   workout and assigns a workout/program, has results recorded through the restricted
+   path as delivering, sees the role-appropriate private notes/assessments/messages
+   contract above (and no unrelated clients or private notes beyond that contract), and
+   loses access after revocation. Record only PASS/HOLD and anonymized identifiers.
+6. Current evidence blocker: this environment has no approved read-only Contabo
+   connection or credentials, so steps 1–3 and 5 remain owner-gated. Live deployment
+   commit, active release pointer, deployed SQL/function/policy catalog, the real
+   assignment/membership rows and backup/restore/email receipts are not verified here.
+   Do not mark live coach acceptance PASS from synthetic browser or PGlite evidence.
 
 ## 6. Rollback
 
