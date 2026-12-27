@@ -117,9 +117,9 @@ $$;
 
     await db.query("UPDATE public.coach_client_assignments SET revoked_at=now() WHERE coach_id=$1 AND client_id='client-a'", [ids.contributor]);
     assert.deepEqual(await joined(ids.contributor), [], 'revoked assignment removes joined status immediately');
-    await db.query("UPDATE public.auth.users SET encrypted_password='' WHERE id=$1", [ids.clientA]);
+    await db.query("UPDATE auth.users SET encrypted_password='' WHERE id=$1", [ids.clientA]);
     assert.deepEqual(await joined(ids.primary), [], 'incomplete client activation is not reported joined');
-    await db.query("UPDATE public.auth.users SET encrypted_password='hash' WHERE id=$1", [ids.clientA]);
+    await db.query("UPDATE auth.users SET encrypted_password='hash' WHERE id=$1", [ids.clientA]);
     await db.query("UPDATE public.coach_client_assignments SET revoked_at=NULL WHERE coach_id=$1 AND client_id='client-a'", [ids.contributor]);
 
     const beforeRollback = (await db.query("SELECT pg_get_functiondef('public.pf_joined_client_ids()'::regprocedure) AS def")).rows[0].def;

@@ -206,8 +206,7 @@ function workoutRow(clientId, data) {
     await poll(() => mock.db.assignments.some(a => a.coach_id === sharedCoach.id && a.client_id === 'client-shared' && a.revoked_at), 'contributing revocation');
     await reloadSettled(contributor);
     await contributor.getByRole('heading', { name: 'Clients', exact: true }).waitFor();
-    await contributorRoster.waitFor();
-    ok(await contributorRoster.getByText('Shared Athlete', { exact: true }).count() === 0, 'revoking shared access removes the client after reload');
+    ok(await contributor.getByText('Shared Athlete', { exact: true }).count() === 0, 'revoking shared access removes the client after reload');
     await contributor.getByRole('button', { name: 'Add client', exact: true }).first().click();
     await contributor.getByPlaceholder('e.g., Jordan Taylor').fill('Duplicate Attempt');
     await contributor.getByPlaceholder('jordan.taylor@example.com').fill('shared.athlete@example.test');
