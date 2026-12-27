@@ -1,3 +1,5 @@
+import type { CustomExerciseClassification } from '../../lib/workouts';
+
 import { scrollToWorkspaceControl } from '../../lib/useNavigationEntrance';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -17,7 +19,7 @@ import {
   X,
   AlertTriangle
 } from 'lucide-react';
-import { ClientProfile, Exercise, Workout, WorkoutBlock } from '../../types';
+import { BODY_PARTS, ClientProfile, EQUIPMENT, Exercise, PATTERNS, Workout, WorkoutBlock } from '../../types';
 import type { SyncState } from '../../cloud/useClientsStore';
 import { searchExercises, useExerciseLibrary } from '../../state/ExerciseLibrary';
 import { MUSCLE_GROUPS, equipmentTypeOf, groupOf } from '../../lib/exerciseSearch';
@@ -38,13 +40,13 @@ import {
   blockIsReplaceable,
   copyWeek,
   copyWorkouts,
-  customWorkoutBlock,
   dayShort,
   defaultBlockFor,
   effectiveStatus,
   formatDate,
   formatPerformance,
   formatWeekRange,
+  hasDuplicateBlockName,
   hasEditedLoads,
   hasResults,
   lastPerformance,
@@ -62,6 +64,12 @@ import {
   weekDates,
   workoutOn
 } from '../../lib/workouts';
+import {
+  copyWorkoutSelection,
+  moveWorkoutSelection,
+  type WorkoutSelectionOutcome,
+  type WorkoutSelectionPair
+} from '../../lib/workoutSelection';
 
 interface WorkoutBuilderViewProps {
   clients: ClientProfile[];
@@ -71,6 +79,14 @@ interface WorkoutBuilderViewProps {
   syncState?: SyncState;
   /** An explicit user retry (Save now / Retry save) also re-attempts records held for review. */
   onFlush?: (options?: { includeHeld?: boolean }) => Promise<boolean>;
+  /** Clients the batch Copy dialog may target; defaults to `clients`. */
+  copyTargets?: ClientProfile[];
+  /** Copies a selection into another client's calendar, loading that client first. */
+  onCopyWorkoutSelection?: (
+    sourceClientId: string,
+    targetClientId: string,
+    pairs: WorkoutSelectionPair[]
+  ) => Promise<WorkoutSelectionOutcome>;
 }
 
 const card = 'bg-white rounded-2xl shadow-[0_2px_14px_rgba(0,0,0,0.04)] border border-gray-100';
@@ -111,15 +127,26 @@ const RepsInput: React.FC<{ value: string; onCommit: (text: string) => void }> =
     onBlur={() => { if (draft !== value) onCommit(draft); }}
     onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} />;
 };
-/** A workout-only custom movement: name, instructions, sets and a repetition or
- * duration target. Nothing entered here reaches the coach's shared library. */
+const classificationOptions = [PATTERNS as readonly string[], BODY_PARTS as readonly string[], EQUIPMENT as readonly string[]];
+function Classification({ label, value, change }: { label: string; value: CustomExerciseClassification; change: (next: CustomExerciseClassification) => void }) {
+  return <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 min-w-0">
+    {(['pattern', 'bodyPart', 'equipment'] as const).map((key,i) => <label key={key} className="text-xs min-w-0">{['Pattern (required for new)','Body part','Equipment'][i]}
+      <select aria-label={`${label} ${key}`} className="block w-full min-w-0 min-h-[44px] text-base rounded-lg border bg-white" value={value[key] ?? ''}
+        onChange={e => change({ ...value, [key]: e.target.value || undefined } as CustomExerciseClassification)}>
+        <option value="">{['Choose or reuse','Full Body / reuse','Other / reuse'][i]}</option>
+        {classificationOptions[i].map(option => <option key={option}>{option}</option>)}
+      </select></label>)}
+  </div>;
+}
 const CustomExerciseForm: React.FC<{
   block?: WorkoutBlock;
   /** Throws a message for a validation failure; returns false when the workout
    * changed underneath the form, so the coach can reopen it safely. */
-  onSave: (draft: { name: string; notes: string; sets: number; reps: string }) => boolean;
+  onSave: (draft: { name: string; notes: string; sets: number; reps: string }, fields: CustomExerciseClassification) => Promise<boolean>;
   onCancel: () => void;
 }> = ({ block, onSave, onCancel }) => {
+  const [fields, setFields] = useState<CustomExerciseClassification>({});
+  const [busy, setBusy] = useState(false);
   const [name, setName] = useState(block?.name ?? '');
   const [notes, setNotes] = useState(block?.notes ?? '');
   const [sets, setSets] = useState(String(block?.sets ?? 3));
@@ -128,8 +155,10 @@ const CustomExerciseForm: React.FC<{
   return (
     <form
       className="my-3 space-y-2 rounded-xl border border-gray-200 bg-gray-50 p-3"
-      onSubmit={(event) => {
+      onSubmit={async (event) => {
         event.preventDefault();
+        if (busy) return;
+        setBusy(true);
         try {
           const count = Number(sets);
           const prescription = reps.trim();
@@ -139,17 +168,19 @@ const CustomExerciseForm: React.FC<{
           if (!prescription || prescription.length > 80) {
             throw new Error('Enter a repetition or duration target, such as 8-10 or 30s.');
           }
-          if (!onSave({ name, notes, sets: count, reps: prescription })) {
+          if (!await onSave({ name, notes, sets: count, reps: prescription }, fields)) {
             setError('The workout changed. Close this form and try again.');
             return;
           }
           setError('');
         } catch (issue) {
           setError(issue instanceof Error ? issue.message : 'Invalid exercise');
-        }
+        } finally { setBusy(false); }
       }}
     >
-      <p className="text-xs font-semibold text-gray-700">Workout only · Shared library unchanged</p>
+      <fieldset disabled={busy} className="space-y-2 min-w-0">
+      <p className="text-xs font-semibold text-gray-700">Names and classification are shared in Library. Instructions stay in this workout.</p>
+      <Classification label="Daily" value={fields} change={setFields} />
       <label className="block text-xs font-medium text-gray-600">
         Exercise name
         <input aria-label="Custom exercise name" value={name} onChange={(e) => setName(e.target.value)}
@@ -179,6 +210,7 @@ const CustomExerciseForm: React.FC<{
         </button>
         <button type="button" onClick={onCancel} className="min-h-[44px] px-3 text-sm text-gray-600">Cancel</button>
       </div>
+      </fieldset>
     </form>
   );
 };
@@ -196,15 +228,19 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
   onSelectClientId,
   onUpdateClient,
   syncState,
-  onFlush
+  onFlush,
+  copyTargets,
+  onCopyWorkoutSelection
 }) => {
   const today = todayISO();
-  const { exercises, getExercise } = useExerciseLibrary();
+  const { exercises, getExercise, ensureExercise } = useExerciseLibrary();
   const [selectedDate, setSelectedDate] = useState(() => savedWorkoutDate(client.id, today));
   const [weekStart, setWeekStart] = useState(() => startOfWeek(savedWorkoutDate(client.id, today)));
   /** The workout and movement the custom form belongs to; nothing is written
    * until the form is submitted and revalidated against the latest client. */
   const [customEditor, setCustomEditor] = useState<{ clientId: string; date: string; workoutId: string; blockId?: string } | null>(null);
+  const [quickClass, setQuickClass] = useState<CustomExerciseClassification>({});
+  const [quickBusy, setQuickBusy] = useState(false);
   const selectDate = (date: string) => {
     setSelectedDate(date);
     // A form opened on another day must never be applied to this one.
@@ -256,6 +292,11 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
   const customAvailable = customName.length >= 2 && customName.length <= 120 &&
     !exercises.some((e) => e.name.trim().toLowerCase() === customName.toLowerCase());
   const previewExercise = videoPreviewId ? getExercise(videoPreviewId) : undefined;
+  /** Destination choices for batch copy: only clients the coach may open here. */
+  const selectionCopyTargets = useMemo(() => {
+    const list = copyTargets && copyTargets.length > 0 ? copyTargets : clients;
+    return list.some((c) => c.id === client.id) ? list : [client, ...list];
+  }, [copyTargets, clients, client]);
 
   const flash = (text: string, warn = false) => {
     setToast({ text, warn });
@@ -313,17 +354,21 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
     flash(`Added ${exercise.name} to ${formatDate(selectedDate, { weekday: true })}`);
   };
 
-  const addCustomExercise = (name: string) => {
+  const addCustomExercise = async (name: string, fields: CustomExerciseClassification) => {
+    if (quickBusy || !customAvailable) return;
+    setQuickBusy(true);
     try {
-      const block = customWorkoutBlock(name);
+      const exercise = await ensureExercise(name, fields);
+      const block = defaultBlockFor(exercise);
       const latestClient = latestClientRef.current;
       const base = workoutOn(latestClient, selectedDate) ?? blankWorkout(selectedDate);
       saveWorkout({ ...base, blocks: [...base.blocks, block] });
       setSearch('');
-      flash(`Added ${block.name} to this workout (not the shared library)`);
+      setQuickClass({});
+      flash(`Added ${block.name} to this workout and Library`);
     } catch (error) {
       flash(error instanceof Error ? error.message : 'Invalid exercise name', true);
-    }
+    } finally { setQuickBusy(false); }
   };
 
   /** Applies the custom form to the latest client, never to the snapshot the
@@ -331,9 +376,19 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
    * and recorded results against the latest state, so a changed client, date,
    * removed workout or newly recorded result stops the write instead of
    * overwriting what arrived in between. */
-  const saveCustomEditor = (draft: { name: string; notes: string; sets: number; reps: string }): boolean => {
+  const saveCustomEditor = async (draft: { name: string; notes: string; sets: number; reps: string }, fields: CustomExerciseClassification): Promise<boolean> => {
     if (!customEditor || customEditor.clientId !== client.id || customEditor.date !== selectedDate) return false;
-    const result = applyCustomEditor(latestClientRef.current?.workouts, customEditor, draft);
+    const current = latestClientRef.current?.workouts?.find(w => w.id === customEditor.workoutId && w.date === customEditor.date);
+    const currentBlock = current?.blocks.find(b => b.id === customEditor.blockId);
+    if (!current || (customEditor.blockId && !currentBlock)) { setCustomEditor(null); return false; }
+    if (currentBlock && blockHasRecordedResults(currentBlock) && !blockIsReplaceable(current, currentBlock)) {
+      throw new Error('This exercise already has recorded results, so it cannot be replaced.');
+    }
+    if (hasDuplicateBlockName(current.blocks, draft.name, customEditor.blockId)) {
+      throw new Error(`“${draft.name.trim().replace(/\s+/g, ' ')}” is already in this workout. Edit that exercise instead.`);
+    }
+    const resolved = await ensureExercise(draft.name, fields);
+    const result = applyCustomEditor(latestClientRef.current?.workouts, customEditor, draft, resolved);
     if (!result.ok) {
       if (result.reason === 'duplicate-name') {
         throw new Error(`“${draft.name.trim().replace(/\s+/g, ' ')}” is already in this workout. Edit that exercise instead.`);
@@ -346,8 +401,8 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
     saveWorkout(result.workout);
     const freshName = draft.name.trim().replace(/\s+/g, ' ');
     flash(customEditor.blockId
-      ? `Replaced in this workout only (${formatDate(selectedDate, { weekday: true })})`
-      : `Added ${freshName} to this workout only (not the shared library)`);
+      ? `Replaced in this workout (${formatDate(selectedDate, { weekday: true })})`
+      : `Added ${freshName} to this workout and Library`);
     setCustomEditor(null);
     return true;
   };
@@ -455,6 +510,35 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
     return result.status;
   };
 
+  /** Batch copy of the days selected on the board: same client locally, another
+   * client through the parent handler (which loads that client and flushes). */
+  const handleBoardCopySelection = async (
+    pairs: WorkoutSelectionPair[],
+    targetClientId: string
+  ): Promise<WorkoutSelectionOutcome> => {
+    const latest = latestClientRef.current;
+    if (targetClientId === latest.id) {
+      const result = copyWorkoutSelection(latest, latest, pairs);
+      if (result.changed > 0) commitClient(result.client);
+      return result;
+    }
+    if (!onCopyWorkoutSelection) return { changed: 0, skipped: pairs.length, blockers: [] };
+    const result = await onCopyWorkoutSelection(latest.id, targetClientId, pairs);
+    if (result.changed > 0 && onFlush) {
+      const saved = await onFlush();
+      if (!saved) throw new Error('Workouts could not be saved to the server yet. Retry save before leaving.');
+    }
+    return result;
+  };
+
+  /** All-or-nothing batch move inside this client only; a blocked pair changes nothing. */
+  const handleBoardMoveSelection = (pairs: WorkoutSelectionPair[]): WorkoutSelectionOutcome => {
+    const latest = latestClientRef.current;
+    const result = moveWorkoutSelection(latest, pairs);
+    if (result.changed > 0) commitClient(result.client);
+    return result;
+  };
+
   const groups = workout ? workoutExerciseGroups(workout.blocks) : [];
   const status = workout ? effectiveStatus(workout, today) : null;
 
@@ -560,12 +644,15 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
         days={days}
         selectedDate={selectedDate}
         today={today}
+        copyTargets={selectionCopyTargets}
         onSelectDate={(d) => {
           selectDate(d);
           setDeleteTarget(null);
           setCopyTo(null);
         }}
         onTransfer={handleWeeklyTransfer}
+        onCopySelection={handleBoardCopySelection}
+        onMoveSelection={handleBoardMoveSelection}
       />
 
       {toast && (
@@ -721,7 +808,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                           </span>
                           <div className="min-w-0">
                             <div className="text-sm sm:text-base font-semibold text-[#111827] leading-snug">{b.name}</div>
-                            {b.exerciseId.startsWith('manual:') && <div className="text-[11px] text-gray-500 mt-0.5">Custom exercise</div>}
+                            {(getExercise(b.exerciseId)?.isCustom || b.exerciseId.startsWith('manual:')) && <div className="text-[11px] text-gray-500 mt-0.5">Custom exercise</div>}
                             {parseReps(b.reps).kind === 'time' && (
                               <div className="mt-0.5 inline-flex items-center rounded-full bg-[#FFF4CF] px-2 py-0.5 text-[10px] font-bold text-[#92400E]" role="status">
                                 Time-based — the client logs duration per set
@@ -864,7 +951,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                 >
                   <Plus className="w-4 h-4" /> Custom Exercise
                 </button>
-                <span className="text-[11px] text-gray-500">Name, instructions and prescription · workout only, library unchanged</span>
+                <span className="text-[11px] text-gray-500">Name, classification and instructions · saved to your Library</span>
               </div>
               {customEditor && customEditor.clientId === client.id && customEditor.date === selectedDate &&
                 customEditor.workoutId === workout.id && !customEditor.blockId && (
@@ -981,14 +1068,17 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
           </label>
 
             {customAvailable && (
-              <button type="button" onClick={() => addCustomExercise(customName)}
-                className="w-full mt-2 rounded-xl border border-dashed border-[#D6AC32] bg-[#FFFDF5] p-3 text-left hover:border-[#92400E] cursor-pointer"
-                aria-label={`Add custom exercise ${customName}`}>
-                <span className="flex items-center gap-2 text-sm font-semibold text-[#111827]">
-                  <Plus className="w-4 h-4 text-[#92400E]" /> Add “{customName}” as a custom exercise
-                </span>
-                <span className="mt-1 block text-xs text-gray-600">Workout only</span>
-              </button>
+              <>
+                <Classification label="Quick" value={quickClass} change={setQuickClass} />
+                <button type="button" disabled={quickBusy} onClick={() => void addCustomExercise(customName, quickClass)}
+                  className="w-full mt-2 rounded-xl border border-dashed border-[#D6AC32] bg-[#FFFDF5] p-3 text-left hover:border-[#92400E] cursor-pointer"
+                  aria-label={`Add custom exercise ${customName}`}>
+                  <span className="flex items-center gap-2 text-sm font-semibold text-[#111827]">
+                    <Plus className="w-4 h-4 text-[#92400E]" /> Add “{customName}” as a custom exercise
+                  </span>
+                  <span className="mt-1 block text-xs text-gray-600">Saved to your Library</span>
+                </button>
+              </>
             )}
           <div className="space-y-2 max-h-[560px] overflow-y-auto pr-1 -mr-1">
             {results.slice(0, LIST_LIMIT).map((ex) => (

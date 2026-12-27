@@ -1,5 +1,8 @@
 # Pure Function — Backup & Isolated Recovery Guide
 
+> **Historical scope warning — 2026-12-26.** This guide and its November 2026 receipts refer to the former hosted Supabase project `rugwzvztweiffprkxfdc`. The project owner reports that current Production runs on Contabo (`app.pure-function.com`). The old archives and restore receipts do **not** establish backup or recovery coverage for current Contabo. Until a current Contabo inventory, fresh encrypted backup receipt, successful verify-and-decrypt, and isolated restore rehearsal are recorded, Contabo backup/recovery status is **UNVERIFIED**. Do not treat the historical project reference or receipts below as current recovery evidence.
+
+
 **Target production Supabase project:** `rugwzvztweiffprkxfdc` (Free plan — no scheduled Supabase backups or PITR)  
 **Active repository:** `armshokri-debug/PUREFUNCTION-AISTUDIO`  
 **Status (2026-11-22):** **TWO LIVE ENCRYPTED BACKUPS VERIFIED; PRIOR EPHEMERAL DATABASE RESTORE PASSED; FIRST SCHEDULED BACKUP AND FULL SERVICE RECOVERY NOT YET VERIFIED.**  

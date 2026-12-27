@@ -3,7 +3,7 @@ import { Plus, X } from 'lucide-react';
 import type { ProgramTemplate } from '../../lib/programTemplates';
 import type { BodyPart, Equipment, MovementPattern, WorkoutBlock } from '../../types';
 import { BODY_PARTS, EQUIPMENT, PATTERNS } from '../../types';
-import { addDays, blankWorkout, customExercise, customWorkoutBlock, defaultBlockFor, newId, startOfWeek, todayISO } from '../../lib/workouts';
+import { addDays, blankWorkout, defaultBlockFor, newId, startOfWeek, todayISO } from '../../lib/workouts';
 import { searchExercises, useExerciseLibrary } from '../../state/ExerciseLibrary';
 
 /** A reusable program draft is independent of all client records until explicitly assigned. */
@@ -20,7 +20,7 @@ export const StandaloneTemplateBuilder: React.FC<{
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const savingRef = useRef(false);
-  const { exercises, saveExercise } = useExerciseLibrary();
+  const { exercises, ensureExercise } = useExerciseLibrary();
   const matches = useMemo(() => query.trim() ? searchExercises(exercises, query, { scope: 'all', group: 'All', equipment: 'All', plane: 'All', pattern: 'All' }, { favorites: new Set<string>(), sort: 'best' }).slice(0, 12) : [], [exercises, query]);
   const day = days.find(d => d.offset === offset);
   const updateBlock = (id: string, patch: Partial<WorkoutBlock>) => setDays(prev => prev.map(d => d.offset !== offset ? d : { ...d, workout: { ...d.workout, blocks: d.workout.blocks.map(b => b.id === id ? { ...b, ...patch } : b) } }));
@@ -29,18 +29,17 @@ export const StandaloneTemplateBuilder: React.FC<{
     ...(customClass.bodyPart ? { bodyPart: customClass.bodyPart as BodyPart } : {}),
     ...(customClass.equipment ? { equipment: customClass.equipment as Equipment } : {})
   };
-  const addCustom = () => {
+  const addCustom = async () => {
+    if (busy) return;
+    setBusy(true);
     try {
-      const name = query;
-      const block = customWorkoutBlock(name, classification);
+      const block = defaultBlockFor(await ensureExercise(query, classification));
       setDays(prev => prev.some(d => d.offset === offset)
         ? prev.map(d => d.offset === offset ? { ...d, workout: { ...d.workout, blocks: [...d.workout.blocks, block] } } : d)
         : [...prev, { offset, workout: { ...blankWorkout(addDays(startOfWeek(todayISO()), offset)), blocks: [block] } }]);
-      // Library save is fire-and-forget: a failed library save
-      // never blocks the workout block from being added.
-      saveExercise(customExercise(name, classification)).catch(() => {});
       setQuery(''); setCustomClass({ pattern: '', bodyPart: '', equipment: '' }); setError('');
     } catch (issue) { setError(issue instanceof Error ? issue.message : 'Invalid exercise name'); }
+    finally { setBusy(false); }
   };
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -62,9 +61,9 @@ export const StandaloneTemplateBuilder: React.FC<{
       <div className="flex gap-2 flex-wrap"><label className="text-xs font-semibold min-w-0">Workout day<select aria-label="Template workout day" className={field} value={offset} onChange={e => setOffset(Number(e.target.value))}>{Array.from({length:scope==='week'?7:84},(_,i)=><option key={i} value={i}>Week {Math.floor(i/7)+1} · {['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][i%7]}{days.some(d=>d.offset===i && d.workout.blocks.length) ? ' •' : ''}</option>)}</select></label><label className="text-xs font-semibold flex-1 min-w-0">Workout name<input aria-label="Template workout name" className={field} value={day?.workout.title ?? ''} placeholder="Workout" onChange={e=>{const title=e.target.value;setDays(prev=>prev.some(d=>d.offset===offset)?prev.map(d=>d.offset===offset?{...d,workout:{...d.workout,title}}:d):[...prev,{offset,workout:{...blankWorkout(addDays(startOfWeek(todayISO()),offset)),title}}]);}}/></label></div>
       <input aria-label="Find template exercise" className={field} value={query} onChange={e=>setQuery(e.target.value)} placeholder="Find exercise or enter custom name"/>
       {query.trim() && <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-        <label className="text-xs font-semibold min-w-0">Pattern
+        <label className="text-xs font-semibold min-w-0">Pattern (required for new)
           <select aria-label="Movement pattern for the custom exercise" className={field} value={customClass.pattern} onChange={e=>setCustomClass(prev=>({ ...prev, pattern: e.target.value }))}>
-            <option value="">Auto from name</option>
+            <option value="">Choose or reuse</option>
             {PATTERNS.map(p => <option key={p} value={p}>{p}</option>)}
           </select>
         </label>

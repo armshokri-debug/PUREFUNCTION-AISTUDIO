@@ -2,7 +2,7 @@
 
 Assessment-driven coaching PWA with independent coach rosters, client workouts, exercise programs, assessments and messaging.
 
-Production: https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/
+Production (owner-reported): https://app.pure-function.com/ on Contabo. The former GitHub Pages URL is a legacy deployment target, not current Production. The live signed release pointer must be independently verified before release claims.
 
 Repository: https://github.com/armshokri-debug/PUREFUNCTION-AISTUDIO
 
@@ -20,11 +20,11 @@ npm run build
 
 Without `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`, the app uses local sample data. A cloud build requires both variables; only a publishable key belongs in the browser. Never put a service-role key in a Vite variable.
 
-Browser validation is documented in [e2e/README.md](e2e/README.md). GitHub Actions runs checks at 375, 768, 1024 and 1440 pixels, library/PWA checks and isolated cloud-flow tests. Production deployment builds the React application and requires responsive/cloud validation; it never publishes the repository as static source.
+Browser validation is documented in [e2e/README.md](e2e/README.md). GitHub Actions runs checks at 375, 768, 1024 and 1440 pixels, library/PWA checks and isolated cloud-flow tests. The GitHub Pages workflow is a separate legacy/manual target. Current Contabo Production activation uses the signed release chain and requires a fresh live inventory plus backup/restore evidence; a green PR preview is not a Production deployment.
 
 ## Access and data
 
-Supabase project: `rugwzvztweiffprkxfdc`.
+Current Production backend (owner-reported): self-hosted Supabase/Edge Functions on Contabo; exact live API/database inventory is pending. Legacy hosted Supabase project `rugwzvztweiffprkxfdc` is historical and must not be treated as current Production.
 
 - Coach access requires a database profile, a verified email and membership in the private coach allowlist. The existing head-coach API manages invitations.
 - New clients are owned by their creating coach. Ownership is immutable; the app does not transfer clients between coaches.

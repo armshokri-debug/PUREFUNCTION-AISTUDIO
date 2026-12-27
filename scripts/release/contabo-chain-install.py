@@ -240,6 +240,26 @@ def monitor_units():
     run([SYSTEMCTL, "enable", "pf-release-health.timer"])
 
 
+def read_only_inventory(store):
+    """Verify the active signed release while holding existing locks; never repair or write host state."""
+    lock_path = store.root / "lock"
+    try:
+        lock_info = lock_path.lstat()
+    except FileNotFoundError:
+        raise RuntimeError("STORE_LOCK_MISSING") from None
+    need(stat.S_ISREG(lock_info.st_mode) and lock_info.st_uid == os.geteuid()
+         and stat.S_IMODE(lock_info.st_mode) == 0o600, "STORE_LOCK_PROTECTION")
+    with store.locked():
+        store.no_pending()
+        pointer = store.current()
+        need(pointer is not None and re.fullmatch(r"[a-f0-9]{64}", pointer), "ACTIVE_POINTER_MISSING")
+        release, manifest = store.verify_web(pointer)
+        need(store.current() == pointer, "ACTIVE_POINTER_CHANGED_DURING_INVENTORY")
+        commit = manifest.get("commit")
+        need(isinstance(commit, str) and re.fullmatch(r"[a-f0-9]{40}", commit), "ACTIVE_COMMIT_IDENTITY")
+    return pointer, release, manifest
+
+
 def monitor(store):
     if not (ROOT / "adopted.json").exists():
         if (ROOT / "adoption-plan.json").exists():
@@ -305,11 +325,11 @@ def main():
         protected(HERE / name)
     if args.mode == "inventory":
         if (ROOT / "adopted.json").exists():
-            # A rerun after successful installation is read-only.
+            # Inventory is strictly read-only: no timer start, recovery, lock creation or evidence writes.
             store = chain.Store(ROOT)
-            run([SYSTEMCTL, "start", "pf-release-health.timer"])
-            with store.locked():
-                monitor(store)
+            pointer, _, active = read_only_inventory(store)
+            print("LIVE_COMMIT " + active["commit"], flush=True)
+            print("LIVE_POINTER " + pointer, flush=True)
             print("PF_ALREADY_READY", flush=True)
         elif (ROOT / "adoption-plan.json").exists():
             store = chain.Store(ROOT)

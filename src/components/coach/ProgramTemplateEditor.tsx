@@ -4,7 +4,7 @@ import { Link2, Play, X } from 'lucide-react';
 import { ProgramTemplate } from '../../lib/programTemplates';
 import { durationEnd, emptyTrainingContext, validateTrainingPlan, type TrainerProgram, type TrainingContext } from '../../lib/trainerPrograms';
 import { WEIGHT_UNIT } from '../../lib/units';
-import { addDays, blankWorkout, cloneWorkout, customExercise, customWorkoutBlock, emptySets, newId, orderLabels, todayISO } from '../../lib/workouts';
+import { addDays, blankWorkout, cloneWorkout, defaultBlockFor, emptySets, newId, orderLabels, todayISO } from '../../lib/workouts';
 import type { BodyPart, Equipment, MovementPattern, Workout, WorkoutBlock } from '../../types';
 import { BODY_PARTS, EQUIPMENT, PATTERNS } from '../../types';
 import { WeightInput } from '../WeightInput';
@@ -121,7 +121,9 @@ export const ProgramTemplateEditor: React.FC<{
   details?: { designer: string; number?: string; context?: TrainingContext; clientWorkouts?: Workout[]; categories: string[] };
 }> = ({ snapshot, onDraft, saving, error, onSave, onCancel, details }) => {
   const [draft, setDraft] = useState<TrainerProgram>(() => cloneTemplate(snapshot));
-  const { getExercise, exercises, saveExercise } = useExerciseLibrary();
+  const { getExercise, exercises, ensureExercise } = useExerciseLibrary();
+  const [adding, setAdding] = useState(false);
+  saving = saving || adding;
   const [week, setWeek] = useState(1);
   const [exerciseQuery, setExerciseQuery] = useState('');
   const [customNames, setCustomNames] = useState<Record<string, string>>({});
@@ -360,7 +362,7 @@ export const ProgramTemplateEditor: React.FC<{
                   <label>Add exercise<select className={fieldCls} value="" onChange={e => {
                     const ex = getExercise(e.target.value);
                     if (ex) replaceDay(dayIdx,d => ({ ...d, workout: { ...d.workout, blocks: [...d.workout.blocks,
-                      { id: newId('blk'), exerciseId: ex.id, name: ex.name, sets: 3, reps: '10', loadKg: 0, restSec: 60, notes: '', loggedSets: emptySets(3,null) }] } }));
+                      ex.isCustom ? defaultBlockFor(ex) : { id: newId('blk'), exerciseId: ex.id, name: ex.name, sets: 3, reps: '10', loadKg: 0, restSec: 60, notes: '', loggedSets: emptySets(3,null) }] } }));
                   }}><option value="">Select exercise</option>{exercises.filter(ex => ex.name.toLowerCase().includes(exerciseQuery.trim().toLowerCase())).slice(0,25).map(ex => <option key={ex.id} value={ex.id}>{ex.name}</option>)}</select></label>
                   <button className="pf-program-secondary min-h-[44px]" type="button" onClick={() => {
                     setFieldErrors({}); setDraft(d => ({ ...d, days: d.days.filter((_,i) => i!==dayIdx) }));
@@ -373,7 +375,7 @@ export const ProgramTemplateEditor: React.FC<{
                       value={customNames[workout.id] ?? ''} maxLength={120}
                       onChange={e => { const name = e.target.value; setCustomNames(prev => ({ ...prev, [workout.id]: name })); setCustomErrors(prev => ({ ...prev, [workout.id]: '' })); }} />
                   </label>
-                  <label className="min-w-[9rem] text-xs font-medium text-gray-600">Pattern
+                  <label className="min-w-[9rem] text-xs font-medium text-gray-600">Pattern (required for new)
                     <select className={fieldCls} aria-label={`Movement pattern for ${workoutTitle} custom exercise`} disabled={saving}
                       value={customClass[workout.id]?.pattern ?? ''}
                       onChange={e => setCustomClass(prev => ({ ...prev, [workout.id]: {
@@ -381,7 +383,7 @@ export const ProgramTemplateEditor: React.FC<{
                         bodyPart: prev[workout.id]?.bodyPart ?? '',
                         equipment: prev[workout.id]?.equipment ?? ''
                       } }))}>
-                      <option value="">Auto from name</option>
+                      <option value="">Choose or reuse</option>
                       {PATTERNS.map(p => <option key={p} value={p}>{p}</option>)}
                     </select>
                   </label>
@@ -409,7 +411,7 @@ export const ProgramTemplateEditor: React.FC<{
                       {EQUIPMENT.map(p => <option key={p} value={p}>{p}</option>)}
                     </select>
                   </label>
-                  <button type="button" className="pf-program-secondary min-h-[44px]" disabled={saving || !(customNames[workout.id] ?? '').trim()} onClick={() => {
+                  <button type="button" className="pf-program-secondary min-h-[44px]" disabled={saving || !(customNames[workout.id] ?? '').trim()} onClick={async () => {
                     try {
                       const name = customNames[workout.id] ?? '';
                       const cls = customClass[workout.id] ?? { pattern: '', bodyPart: '', equipment: '' };
@@ -418,15 +420,16 @@ export const ProgramTemplateEditor: React.FC<{
                         ...(cls.bodyPart ? { bodyPart: cls.bodyPart as BodyPart } : {}),
                         ...(cls.equipment ? { equipment: cls.equipment as Equipment } : {})
                       };
-                      const block = customWorkoutBlock(name, classification);
-                      replaceDay(dayIdx, d => ({ ...d, workout: { ...d.workout, blocks: [...d.workout.blocks, block] } }));
+                      setAdding(true);
+                      const block = defaultBlockFor(await ensureExercise(name, classification));
+                      setDraft(prev => ({ ...prev, days: prev.days.map(day => day.workout.id !== workout.id ? day : {
+                        ...day, workout: { ...day.workout, blocks: [...day.workout.blocks, block] }
+                      }) }));
                       setCustomNames(prev => ({ ...prev, [workout.id]: '' }));
                       setCustomClass(prev => ({ ...prev, [workout.id]: { pattern: '', bodyPart: '', equipment: '' } }));
                       setCustomErrors(prev => ({ ...prev, [workout.id]: '' }));
-                      // Library save is fire-and-forget: a failed library save
-                      // never blocks the workout block from being added.
-                      saveExercise(customExercise(name, classification)).catch(() => {});
                     } catch (issue) { setCustomErrors(prev => ({ ...prev, [workout.id]: issue instanceof Error ? issue.message : 'Invalid exercise name' })); }
+                    finally { setAdding(false); }
                   }}>Add custom exercise</button>
                 </div>
                 {customErrors[workout.id] && <p role="alert" className="text-xs text-red-700">{customErrors[workout.id]}</p>}
