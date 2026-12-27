@@ -23,8 +23,10 @@ describe('canonical exercise identity', () => {
     const legacy = exercise('Pallof Press', 'coach-a', { id: 'manual:pallof press' });
     const found = resolveExercise([legacy], 'coach-a', 'pallof press', { pattern: 'Core' });
     expect(found).toEqual({ existing: true, exercise: legacy });
-    expect(() => resolveExercise([legacy], 'coach-a', 'PALLOF PRESS', { pattern: 'Core' }))
-      .toThrow(/Duplicate name/);
+    expect(resolveExercise([legacy], 'coach-a', 'PALLOF PRESS', { pattern: 'Core' }))
+      .toEqual({ existing: true, exercise: legacy });
+    expect(() => resolveExercise([legacy, exercise('Pallof Press', 'coach-a', { id: 'manual:other' })],
+      'coach-a', 'Pallof Press', { pattern: 'Core' })).toThrow(/Duplicate name/);
   });
 
   it('keeps coaches with the same custom name isolated by owner and id', async () => {
