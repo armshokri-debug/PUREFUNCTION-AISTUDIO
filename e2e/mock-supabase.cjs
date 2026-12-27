@@ -9,7 +9,7 @@ require('tsx/cjs');
 const { projectCoachDashboard } = require('../src/lib/coachDashboard.ts');
 
 module.exports = function createMock({ coachEmail = 'coach@example.com', otherCoachEmail = 'othercoach@example.com' } = {}) {
-  const db = { users: [], profiles: [], clients: [], workouts: [], exercises: [], files: {}, clientFiles: {}, emails: [], resetTokens: {}, verificationTokens: {}, inviteTokens: {}, coach_messages: [], coach_notes_secure: [], food_entries: [], food_items: [], posture_public_reports: [], program_templates: [], deletionJobs: {} };
+  const db = { users: [], profiles: [], clients: [], workouts: [], exercises: [], files: {}, clientFiles: {}, emails: [], resetTokens: {}, verificationTokens: {}, inviteTokens: {}, coach_messages: [], coach_notes_secure: [], food_entries: [], food_items: [], posture_public_reports: [], program_templates: [], deletionJobs: {}, assignments: [] };
   const log = [];
   const realtimeLog = [];
   // A complete CORS shape for both the preflight and the actual response.
@@ -56,16 +56,44 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
 
   const ownsTestOrganization = (prof, client) => !!client && client.organization_id &&
     db.orgOwners?.[client.organization_id] === prof?.id;
+  const assignmentFor = (prof, client) => prof?.role === 'coach' && client
+    ? (db.assignments || []).find((a) => a.coach_id === prof.id && a.client_id === client.id && !a.revoked_at)
+    : undefined;
+  const clientRole = (prof, client) => {
+    if (!prof || !client) return null;
+    if (prof.role !== 'coach') return client.id === prof.client_id ? 'client' : null;
+    if (client.coach_id === prof.id) return 'primary';
+    if (ownsTestOrganization(prof, client)) return 'owner';
+    const assignment = assignmentFor(prof, client);
+    return assignment ? assignment.assignment_role : null;
+  };
   const mayReadClient = (prof, client) => !!client && (prof?.role === 'coach'
-    ? client.coach_id === prof.id || ownsTestOrganization(prof, client)
+    ? Boolean(clientRole(prof, client))
     : client.id === prof?.client_id);
+  const canManageClient = (prof, client) => {
+    const role = clientRole(prof, client);
+    return role === 'primary' || role === 'owner' || role === 'contributing';
+  };
   const canRead = (prof, table, row) => {
     if (!prof) return false;
     if (prof.role === 'coach') {
       if (table === 'clients') return mayReadClient(prof, row);
-      if (table === 'profiles') return row.id === prof.id || db.clients.some(c => c.id === row.client_id && c.coach_id === prof.id);
+      if (table === 'profiles') return row.id === prof.id || db.clients.some(c => c.id === row.client_id && mayReadClient(prof, c));
       if (table === 'exercises') return true;
       if (table === 'program_templates') return row.owner_id === prof.id;
+      if (table === 'coach_notes_secure') {
+        const client = db.clients.find(c => c.id === row.client_id);
+        const role = clientRole(prof, client);
+        if (!role) return false;
+        if (row.shared) return true;
+        if (!db.privateNoteBoundary) return true;
+        return role === 'primary' || role === 'owner' || role === 'delivering';
+      }
+      if (table === 'coach_messages') {
+        const client = db.clients.find(c => c.id === row.client_id);
+        const role = clientRole(prof, client);
+        return role === 'primary' || role === 'owner' || role === 'contributing';
+      }
       return db.clients.some(c => c.id === row.client_id && mayReadClient(prof, c));
     }
     if (table === 'profiles') return row.id === prof.id;
@@ -80,9 +108,24 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
   const canWrite = (prof, table, row) => {
     if (!prof) return false;
     if (prof.role === 'coach') {
-      if (table === 'clients') return !db.clients.some(c => c.id === row.id) || row.coach_id === prof.id || db.clients.some(c => c.id === row.id && c.coach_id === prof.id);
+      if (table === 'clients') {
+        const existing = db.clients.find(c => c.id === row.id);
+        return !existing || canManageClient(prof, existing) || row.coach_id === prof.id;
+      }
       if (table === 'exercises') return !row.owner_id || row.owner_id === prof.id;
       if (table === 'program_templates') return !row.owner_id || row.owner_id === prof.id;
+      if (table === 'workouts') {
+        const client = db.clients.find(c => c.id === row.client_id);
+        return canManageClient(prof, client);
+      }
+      if (table === 'coach_notes_secure') {
+        const client = db.clients.find(c => c.id === row.client_id);
+        const role = clientRole(prof, client);
+        if (!role) return false;
+        if (row.shared) return role === 'primary' || role === 'owner' || role === 'contributing';
+        if (!db.privateNoteBoundary) return role === 'primary' || role === 'owner' || role === 'contributing' || role === 'delivering';
+        return role === 'primary' || role === 'owner';
+      }
       return canRead(prof, table, row);
     }
     if (table === 'clients') return row.id === prof.client_id;
@@ -439,13 +482,15 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
     if (db.trainingContexts && path === '/rest/v1/rpc/pf_get_training_context') {
       const id = url.searchParams.get('p_client');
       const profile = profileOf(uidFrom(req));
-      const canEdit = db.clients.some(c => c.id === id && c.coach_id === profile?.id);
-      if (!canEdit && profile?.client_id !== id) return json(route, 403, { code: '42501' });
+      const client = db.clients.find(c => c.id === id);
+      const canEdit = canManageClient(profile, client);
+      if (!mayReadClient(profile, client) && profile?.client_id !== id) return json(route, 403, { code: '42501' });
       return json(route, 200, { ...(db.trainingContexts[id] ?? { data: null, version: 0 }), canEdit });
     }
     if (db.trainingContexts && path === '/rest/v1/rpc/pf_save_training_context') {
       const { p_client, p_version, p_data } = JSON.parse(req.postData());
-      if (!db.clients.some(c => c.id === p_client && c.coach_id === uidFrom(req))) return json(route, 403, { code: '42501' });
+      const profile = profileOf(uidFrom(req));
+      if (!canManageClient(profile, db.clients.find(c => c.id === p_client))) return json(route, 403, { code: '42501' });
       const current = db.trainingContexts[p_client]?.version ?? 0;
       if (p_version !== current) return json(route, 409, { code: '40001' });
       db.trainingContexts[p_client] = { data: p_data, version: current+1 };
@@ -459,7 +504,7 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       const coach = profileOf(uidFrom(req));
       if (!coach || coach.role !== 'coach') return json(route, 200, []);
       return json(route, 200, db.profiles
-        .filter(p => p.role === 'client' && db.clients.some(c => c.id === p.client_id && c.coach_id === coach.id))
+        .filter(p => p.role === 'client' && db.clients.some(c => c.id === p.client_id && mayReadClient(coach, c)))
         .filter(p => db.users.some(u => u.id === p.id && u.confirmed && !!u.password))
         .map(p => p.client_id));
     }
@@ -505,12 +550,55 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       else p.role=args.p_action==='archive'?'archived_coach':'removed_coach';
       return json(route,200,true);
     }
+    if (path === '/rest/v1/rpc/pf_list_client_coach_access') {
+      if (!isTeamHead()) return json(route, 403, { code: '42501' });
+      const args = req.method() === 'GET' ? { p_client: url.searchParams.get('p_client') } : JSON.parse(req.postData() || '{}');
+      const client = db.clients.find(c => c.id === args.p_client);
+      if (!client) return json(route, 403, { code: '42501' });
+      return json(route, 200, db.profiles.filter(p => p.role === 'coach' && db.users.some(u => u.id === p.id && u.confirmed)).map(p => {
+        const assignment = (db.assignments || []).find(a => a.client_id === client.id && a.coach_id === p.id && !a.revoked_at);
+        return {
+          id: p.id,
+          role: client.coach_id === p.id ? 'primary' : (assignment ? assignment.assignment_role : null),
+          label: p.display_name || db.users.find(u => u.id === p.id).email
+        };
+      }));
+    }
+    if (path === '/rest/v1/rpc/pf_set_client_coach_access') {
+      if (!isTeamHead()) return json(route, 403, { code: '42501' });
+      const args = JSON.parse(req.postData() || '{}');
+      const client = db.clients.find(c => c.id === args.p_client);
+      const coach = profileOf(args.p_coach);
+      if (!client || !coach || coach.role !== 'coach' || !db.users.some(u => u.id === coach.id && u.confirmed) || args.p_coach === client.coach_id
+          || (args.p_role !== null && !['contributing', 'delivering'].includes(args.p_role))) {
+        return json(route, 403, { code: '42501' });
+      }
+      const current = (db.assignments || []).find(a => a.client_id === client.id && a.coach_id === args.p_coach && !a.revoked_at);
+      const prior = current ? current.assignment_role : null;
+      if (prior === args.p_role) return json(route, 200, null);
+      if (prior !== (args.p_expected ?? null)) return json(route, 409, { code: '40001', message: 'Coach access changed. Refresh first.' });
+      if (args.p_role === null) {
+        if (current) current.revoked_at = new Date().toISOString();
+      } else if (current) {
+        current.assignment_role = args.p_role;
+      } else {
+        db.assignments = db.assignments || [];
+        db.assignments.push({ coach_id: args.p_coach, client_id: client.id, assignment_role: args.p_role, revoked_at: null });
+      }
+      broadcast('clients', 'UPDATE', client);
+      return json(route, 200, null);
+    }
     if (path === '/rest/v1/rpc/pf_transfer_team_client') {
       if(!isTeamHead()) return json(route,403,{message:'Head coach only'});
       const args=JSON.parse(req.postData()||'{}'), c=db.clients.find(c=>c.id===args.p_client_id&&c.coach_id===args.p_expected_coach_id);
       if(!c||profileOf(args.p_new_coach_id)?.role!=='coach') return json(route,409,{message:'Assignment changed'});
+      const priorOwner=c.coach_id;
       c.coach_id=args.p_new_coach_id; c.updated_at=new Date().toISOString();
-      if (c.organization_id) broadcast('clients', 'UPDATE', c);
+      db.assignments = (db.assignments || []).filter(a => !(a.client_id === c.id && a.coach_id === priorOwner));
+      const next = (db.assignments || []).find(a => a.client_id === c.id && a.coach_id === args.p_new_coach_id);
+      if (next) { next.assignment_role = 'primary'; next.revoked_at = null; }
+      else { db.assignments = db.assignments || []; db.assignments.push({ coach_id: args.p_new_coach_id, client_id: c.id, assignment_role: 'primary', revoked_at: null }); }
+      broadcast('clients', 'UPDATE', c);
       return json(route,200,true);
     }
     if (db.orgOwners && path === '/rest/v1/rpc/save_coach_workout_batch') {
@@ -519,7 +607,7 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       const staged = [];
       const ack = [];
       for (const { expected_version, ...row } of batch) {
-        if (prof?.role !== 'coach' || !db.clients.some(client => client.id === row.client_id && mayReadClient(prof, client))) {
+        if (prof?.role !== 'coach' || !canManageClient(prof, db.clients.find(client => client.id === row.client_id))) {
           return json(route, 403, { code: '42501' });
         }
         const found = db.workouts.find(existing => existing.id === row.id);
@@ -544,7 +632,10 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
     if (path === '/rest/v1/rpc/save_workout_results_secure') {
       const prof = profileOf(uidFrom(req)); const x = JSON.parse(req.postData() || '{}');
       const row = db.workouts.find(w => w.id === x.p_workout_id && w.client_id === x.p_client_id);
-      if (!prof || prof.role !== 'client' || prof.client_id !== x.p_client_id || !row) return json(route, 403, { code: '42501', message: 'Own workout only' });
+      const allowed = prof?.role === 'client'
+        ? prof.client_id === x.p_client_id
+        : prof?.role === 'coach' && mayReadClient(prof, db.clients.find(c => c.id === x.p_client_id));
+      if (!prof || !allowed || !row) return json(route, 403, { code: '42501', message: 'Own workout only' });
       if (row.updated_at !== x.p_expected_version) return json(route, 409, { code: '40001', message: 'VERSION_CONFLICT' });
       const r = x.p_results;
       if (Object.keys(r).some(k => !['status','blocks','completedAt','sessionRpe','clientFeedback'].includes(k))) return json(route, 403, { code: '42501', message: 'Result fields only' });

@@ -498,6 +498,48 @@ describe('shared session coach persistence', () => {
     expect(state.workoutVersions.get('allowed')).toBe('wv2');
   });
 
+  it('saves a shared delivering coach result through the secure RPC without a direct workout update', async () => {
+    const client = profile('Delivery');
+    const session = workout('existing', '2026-12-01');
+    const state = maps();
+    seedClient(state, client);
+    seedWorkout(state, client, session);
+    client.workouts = [{ ...session, status: 'completed' }];
+    const io = transport({
+      updateWorkout: vi.fn(async () => { throw { code: '42501' }; }),
+      saveWorkoutResults: vi.fn(async () => 'wv2')
+    });
+    const result = await syncRecords({
+      getList: () => [client], maps: state, isCoach: true,
+      actor: { id: 'delivering-coach', clientId: null }, transport: io, requireActive: active,
+    });
+    expect(result.failures).toEqual([]);
+    expect(io.updateWorkout).not.toHaveBeenCalled();
+    expect(io.saveWorkoutResults).toHaveBeenCalledWith(
+      'existing', client.id, 'wv1', expect.objectContaining({ status: 'completed' })
+    );
+    expect(state.workoutVersions.get('existing')).toBe('wv2');
+  });
+
+  it('keeps plan edits on the versioned workout update path for shared contributing coaches', async () => {
+    const client = profile('Planner');
+    const session = workout('existing', '2026-12-01');
+    const state = maps();
+    seedClient(state, client);
+    seedWorkout(state, client, session);
+    client.workouts = [{ ...session, title: 'Updated plan' }];
+    const io = transport({ updateWorkout: vi.fn(async () => 'wv2') });
+    const result = await syncRecords({
+      getList: () => [client], maps: state, isCoach: true,
+      actor: { id: 'contributing-coach', clientId: null }, transport: io, requireActive: active,
+    });
+    expect(result.failures).toEqual([]);
+    expect(io.updateWorkout).toHaveBeenCalledWith(
+      workoutRow(client.id, client.workouts[0]), 'wv1'
+    );
+    expect(io.saveWorkoutResults).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])('preserves prescriptions and uses the existing secure results RPC only for results (%s)', async (resultOnly) => {
     const client = profile('Shared');
     const session = workout('existing', '2026-12-01');

@@ -143,7 +143,7 @@ export function CloudApp({ profile }: { profile: Profile }) {
                       } finally { setRecovering(false); }
                     }}>Recover planned workouts to existing client</button>
                   ) : duplicate ? (
-                    <p className="text-xs">A client with this email already exists. Reload latest data or download the local draft for review.</p>
+                    <p className="text-xs">A client with this email already exists. Reload latest data, or ask the Head Coach for Shared access if another coach owns this client. Download the local draft for review.</p>
                   ) : <button type="button" className="min-h-[44px] underline" onClick={() => store.retryHeldRecord(record.kind, record.id)}>
                     Retry this save
                   </button>}

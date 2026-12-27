@@ -156,7 +156,10 @@ describe('Task 1: client invitation email error handling (mocked fetch/supabase)
     ) as typeof fetch;
     const ownership = await sendInviteEmailResult('client-1');
     expect(ownership.ok).toBe(false);
-    if (!ownership.ok) expect(ownership.kind).toBe('ownership');
+    if (!ownership.ok) {
+      expect(ownership.kind).toBe('ownership');
+      expect(ownership.error).toContain('primary coach');
+    }
 
     // Network failure
     globalThis.fetch = vi.fn(async () => {

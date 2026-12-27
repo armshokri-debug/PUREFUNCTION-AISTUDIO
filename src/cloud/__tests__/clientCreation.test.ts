@@ -45,6 +45,7 @@ describe('new client creation', () => {
     f.insert.mockImplementationOnce(async () => { throw { code: '23505' }; });
     await expect(persistNewClient(row, 'coach-a', f)).rejects.toMatchObject({ code: '23505' });
     expect(clientSaveProblem('23505', true)).toContain('No existing client was overwritten');
+    expect(clientSaveProblem('23505', true)).toContain('Head Coach for Shared access');
     expect(clientSaveProblem('42501', true)).toContain('authorize');
   });
   it('requires a verified server version', async () => {
