@@ -66,7 +66,7 @@ async function run(viewport) {
     await check('focus and notes remain editable', Promise.all([focus.inputValue(),notes.inputValue()]).then(([a,b])=>a==='Synthetic focus'&&b==='Synthetic coach notes'));
     await details.locator('summary').click();
     await search.fill('Stability Ball Body Saw');
-    await p.getByLabel('Daily pattern').selectOption('Core');
+    await p.getByLabel('Quick pattern').selectOption('Core');
     await p.getByRole('button', { name: 'Add custom exercise Stability Ball Body Saw' }).click();
     await p.getByText('Custom exercise', { exact:true }).first().waitFor();
     await check('custom movement appears in the prescribed workout', p.getByText('Stability Ball Body Saw', { exact:true }).first().isVisible());

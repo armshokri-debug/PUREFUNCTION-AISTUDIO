@@ -1062,7 +1062,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
 
             {customAvailable && (
               <>
-                <Classification label="Daily" value={quickClass} change={setQuickClass} />
+                <Classification label="Quick" value={quickClass} change={setQuickClass} />
                 <button type="button" disabled={quickBusy} onClick={() => void addCustomExercise(customName, quickClass)}
                   className="w-full mt-2 rounded-xl border border-dashed border-[#D6AC32] bg-[#FFFDF5] p-3 text-left hover:border-[#92400E] cursor-pointer"
                   aria-label={`Add custom exercise ${customName}`}>
