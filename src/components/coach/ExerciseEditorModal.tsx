@@ -97,6 +97,9 @@ export const ExerciseEditorModal: React.FC<Props> = ({ exercise, saveAsCopy = fa
       setFormError('Give the exercise a name.');
       return;
     }
+    if (!PATTERNS.includes(pattern as NonNullable<Exercise['pattern']>)) {
+      setFormError('Choose a movement pattern.'); return;
+    }
     const id = exercise && !saveAsCopy ? exercise.id : `ex-custom-${crypto.randomUUID()}`;
     let finalVideo = video;
 
@@ -152,7 +155,7 @@ export const ExerciseEditorModal: React.FC<Props> = ({ exercise, saveAsCopy = fa
     clearPending();
     setSaving(false);
     onClose();
-    } catch { setFormError("Exercise was not saved. Your existing exercise and video are unchanged."); }
+    } catch (issue) { setFormError(issue instanceof Error ? issue.message : 'Exercise was not saved.'); }
     finally { setSaving(false); }
   };
 
@@ -330,7 +333,7 @@ export const ExerciseEditorModal: React.FC<Props> = ({ exercise, saveAsCopy = fa
               </div>
               <div className="col-span-2">
                 <label className={labelCls}>Movement pattern</label>
-                <select value={pattern} onChange={(e) => setPattern(e.target.value)} className={inputCls}>
+                <select aria-label="Library movement pattern" required value={pattern} onChange={(e) => setPattern(e.target.value)} className={inputCls}>
                   <option value="">—</option>
                   {PATTERNS.map((o) => <option key={o}>{o}</option>)}
                 </select>

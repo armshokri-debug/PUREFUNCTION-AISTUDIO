@@ -1,3 +1,6 @@
+import { libraryId, resolveExercise } from '../lib/exerciseIdentity';
+import type { CustomExerciseClassification } from '../lib/workouts';
+
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { Exercise } from '../types';
 import { EXERCISES_LIBRARY } from '../data/coreExercises';
@@ -22,7 +25,8 @@ interface ExerciseLibraryValue {
   exercises: Exercise[];
   catalogLoaded: boolean;
   getExercise: (id: string) => Exercise | undefined;
-  saveExercise: (exercise: Exercise) => Promise<void>;
+  saveExercise: (exercise: Exercise, editId?: string) => Promise<Exercise>;
+  ensureExercise: (name: string, fields: CustomExerciseClassification) => Promise<Exercise>;
   deleteExercise: (id: string) => Promise<void>;
 }
 
@@ -154,20 +158,46 @@ export const ExerciseLibraryProvider: React.FC<{ children: React.ReactNode }> = 
     return m;
   }, [exercises, aliases]);
 
-  const saveExercise = async (exercise: Exercise) => {
-    // The ownerId field is UI metadata. Only the server-supplied owner_id column
-    // defines write access. Never copy the owner claim into editable JSON data.
-    const { ownerId: _ownerId, ...payload } = exercise;
-    let saved: Exercise = payload;
-    if (cloud && supabase) {
-      const { data, error } = await supabase.from('exercises')
-        .upsert({ id: exercise.id, data: payload }, { onConflict: 'id' }).select('id, owner_id');
-      if (error || !data?.length) throw new Error('Exercise was not saved. Check your connection and access.');
-      saved = { ...payload, ownerId: data[0].owner_id };
-    }
-    // Keep replaced media: existing assessments/workouts may still reference it.
-    setCoach((c) => ({ edits: { ...c.edits, [saved.id]: saved } }));
+  const owner = cloud ? profile?.id : undefined;
+  const account = React.useRef(owner);
+  account.current = owner;
+  const pending = React.useRef(false);
+  const persist = async (name: string, fields: CustomExerciseClassification, details?: Exercise, editId?: string) => {
+    if (pending.current) throw Error('An exercise is being saved. Please try again.');
+    pending.current = true;
+    try {
+      if (cloud && (!supabase || !owner || profile?.role !== 'coach' || (typeof navigator !== 'undefined' && navigator.onLine === false)))
+        throw Error('Exercise was not saved. Reconnect and try again.');
+      let rows = Object.values(coach.edits);
+      if (cloud && supabase) {
+        const { data, error } = await supabase.from('exercises').select('id,data,owner_id');
+        if (error || !data || data.length >= 1000) throw Error('Cannot verify library names. Refresh and try again.');
+        rows = data.filter(row => row.owner_id === owner || !row.owner_id).map(row => ({ ...row.data, id: row.id, ownerId: row.owner_id ?? undefined }));
+      }
+      const result = resolveExercise(rows, owner, name, fields, editId);
+      if (account.current !== owner) throw Error('Account changed. Reopen the editor.');
+      if (result.existing) {
+        if (!details) return result.exercise;
+        if (result.exercise.ownerId !== undefined || !cloud) throw Error('This exercise already exists. Open it in your library to edit it.');
+      }
+      const id = editId ?? await libraryId(owner, name);
+      if (!editId && rows.some(row => row.id === id)) throw Error('This name belongs to a renamed exercise. Choose another name.');
+      const { ownerId: _ownerId, ...payload } = { ...(details ?? result.exercise), name: result.exercise.name, id };
+      const saved = { ...payload, ownerId: owner };
+      if (account.current !== owner) throw Error('Account changed. Reopen the editor.');
+      if (cloud && supabase) {
+        const table = supabase.from('exercises');
+        const write = editId ? table.update({ data: payload }).eq('id', id).eq('owner_id', owner!) : table.insert({ id, data: payload });
+        const { data, error } = await write.select('id,owner_id');
+        if (error || data?.length !== 1 || data[0].id !== id || data[0].owner_id !== owner || account.current !== owner)
+          throw Error('Exercise was not saved or could not be confirmed. Refresh your library.');
+      }
+      setCoach(c => ({ edits: { ...c.edits, [id]: saved } }));
+      return saved;
+    } finally { pending.current = false; }
   };
+  const saveExercise = (exercise: Exercise, editId?: string) => persist(exercise.name, exercise, exercise, editId);
+  const ensureExercise = (name: string, fields: CustomExerciseClassification) => persist(name, fields);
 
   const deleteExercise = async (id: string) => {
     const ex = byId.get(id);
@@ -184,7 +214,7 @@ export const ExerciseLibraryProvider: React.FC<{ children: React.ReactNode }> = 
 
   return (
     <ExerciseLibraryContext.Provider
-      value={{ exercises, catalogLoaded, getExercise: (id) => byId.get(id), saveExercise, deleteExercise }}
+      value={{ exercises, catalogLoaded, getExercise: (id) => byId.get(id), saveExercise, ensureExercise, deleteExercise }}
     >
       {children}
     </ExerciseLibraryContext.Provider>

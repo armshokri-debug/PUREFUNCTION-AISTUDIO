@@ -78,12 +78,16 @@ async function run(viewport) {
 
     const search=page.getByRole('textbox',{name:'Search exercises or enter a custom exercise name'});
     await search.fill('Stability Ball Body Saw');
+    await page.getByLabel('Quick pattern').selectOption('Core');
     await page.getByRole('button',{name:'Add custom exercise Stability Ball Body Saw'}).click();
+    await page.locator('[data-editor-exercise]').filter({hasText:'Stability Ball Body Saw'}).first().waitFor();
     await search.fill('1 arm row with rotation');
     await page.getByRole('button',{name:'Add 1 arm row with rotation',exact:true}).click();
     await page.getByRole('button',{name:'Superset with previous'}).last().click();
     await search.fill('Synthetic QA third movement');
+    await page.getByLabel('Quick pattern').selectOption('Core');
     await page.getByRole('button',{name:'Add custom exercise Synthetic QA third movement'}).click();
+    await page.locator('[data-editor-exercise]').filter({hasText:'Synthetic QA third movement'}).first().waitFor();
     await page.getByRole('button',{name:'Superset with previous'}).last().click();
     const assertGroup = async (day, labels, count) => {
       const weeklyLabels = await day.locator('[data-weekly-exercise][data-superset-member]').evaluateAll(nodes =>
@@ -201,7 +205,9 @@ async function run(viewport) {
       await activate(day.getByText('No workout planned',{exact:true}));
       await page.getByRole('button',{name:'Create workout'}).click();
       await search.fill(customName);
+      await page.getByLabel('Quick pattern').selectOption('Core');
       await page.getByRole('button',{name:`Add custom exercise ${customName}`,exact:true}).click();
+      await page.locator('[data-editor-exercise]').filter({hasText:customName}).first().waitFor();
       return day;
     };
 
@@ -220,7 +226,9 @@ async function run(viewport) {
 
     const removeDay = await createEmptyDay('Tue', 'QA remove me');
     await search.fill('QA keep me');
+    await page.getByLabel('Quick pattern').selectOption('Core');
     await page.getByRole('button',{name:'Add custom exercise QA keep me',exact:true}).click();
+    await page.locator('[data-editor-exercise]').filter({hasText:'QA keep me'}).first().waitFor();
     const removeBlock = page.locator('[data-editor-exercise]').filter({hasText:'QA remove me'});
     await removeBlock.getByRole('button',{name:'Remove exercise',exact:true}).click();
     await requireTrue('removing an unlogged exercise leaves the other movement',
