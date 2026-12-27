@@ -62,7 +62,7 @@ export function patternSpectrum(
     for (const b of w.blocks) {
       const n = mode === 'planned' ? b.sets : b.loggedSets.filter((s) => s.completed).length;
       if (!n) continue;
-      const ex = getExercise(b.exerciseId);
+      const ex = b.classification ?? getExercise(b.exerciseId);
       const axis = axisOf(ex, b.name);
       if (axis) sets[axis] += n;
       else unclassified += n;

@@ -138,6 +138,7 @@ const ok = (c, m) => {
     });
     await chooseFrame.click();
     await p.getByText(/^Cover: /).waitFor();
+    await p.getByLabel('Library movement pattern').selectOption('Push');
     await p.getByRole('textbox',{name:'Exercise name',exact:true}).fill('PF video cover acceptance');
     await p.getByRole('button',{name:'Save',exact:true}).click();
     await search.fill('PF video cover acceptance');

@@ -180,6 +180,7 @@ export function defaultBlockFor(exercise: Exercise): WorkoutBlock {
   return {
     id: newId('blk'),
     exerciseId: exercise.id,
+    ...(exercise.isCustom && exercise.pattern ? { classification: { pattern: exercise.pattern, bodyPart: exercise.bodyPart, equipment: exercise.equipment, plane: exercise.plane, phase: exercise.phase } } : {}),
     name: exercise.name,
     sets: 3,
     reps,
@@ -264,6 +265,7 @@ export function cloneWorkout(w: Workout, date: string): Workout {
       id: ids.get(b.id)!,
       exerciseId: b.exerciseId,
       name: b.name,
+      ...(b.classification ? { classification: { ...b.classification } } : {}),
       supersetWithPrevious: b.supersetWithPrevious,
       sets: b.sets,
       reps: b.reps,
@@ -391,7 +393,8 @@ export type CustomEditorResult =
 export function applyCustomEditor(
   clientWorkouts: readonly Workout[] | undefined,
   editor: CustomEditorTarget,
-  draft: CustomEditorDraft
+  draft: CustomEditorDraft,
+  resolved?: Exercise
 ): CustomEditorResult {
   const existing = (clientWorkouts ?? []).find(w => w.date === editor.date && w.id === editor.workoutId);
   if (!existing) return { ok: false, reason: 'workout-changed' };
@@ -400,7 +403,7 @@ export function applyCustomEditor(
     if (!current) return { ok: false, reason: 'block-removed' };
     if (hasDuplicateBlockName(existing.blocks, draft.name, editor.blockId)) return { ok: false, reason: 'duplicate-name' };
     if (!blockIsReplaceable(existing, current)) return { ok: false, reason: 'block-has-results' };
-    const fresh = customWorkoutBlock(draft.name);
+    const fresh = resolved ? defaultBlockFor(resolved) : customWorkoutBlock(draft.name);
     return { ok: true, workout: { ...existing, blocks: existing.blocks.map(b => b.id === current.id ? {
       ...fresh,
       id: current.id,
@@ -414,7 +417,7 @@ export function applyCustomEditor(
     } : b) } };
   }
   if (hasDuplicateBlockName(existing.blocks, draft.name)) return { ok: false, reason: 'duplicate-name' };
-  const fresh = customWorkoutBlock(draft.name);
+  const fresh = resolved ? defaultBlockFor(resolved) : customWorkoutBlock(draft.name);
   return { ok: true, workout: { ...existing, blocks: [...existing.blocks, {
     ...fresh, sets: draft.sets, reps: draft.reps, notes: draft.notes,
     loggedSets: resizeSets([], draft.sets, null) }] } };

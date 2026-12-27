@@ -517,12 +517,20 @@ const today = iso(new Date());
   await C.getByLabel('Custom exercise instructions', { exact: true }).fill('Hold steady and breathe slowly.');
   await C.getByLabel('Custom exercise sets', { exact: true }).fill('2');
   await C.getByLabel('Custom exercise reps or duration', { exact: true }).fill('30s');
+  await C.getByLabel('Daily pattern').selectOption('Core');
   await C.getByRole('button', { name: 'Add custom exercise', exact: true }).click();
   const customRow = await waitForBlock((b) => b.name === 'QA no-video balance drill');
-  ok(customRow?.exerciseId === 'manual:qa no-video balance drill' && customRow?.sets === 2 &&
+  ok(customRow?.exerciseId.startsWith('ex-custom-') && customRow?.sets === 2 &&
     customRow?.reps === '30s' && customRow?.notes === 'Hold steady and breathe slowly.',
     'custom exercise saves its exact name, instructions, sets and duration prescription');
-  ok(JSON.stringify(mock.db.exercises) === libraryBeforeCustom, 'a workout-only custom exercise never enters the shared library');
+  const verifyLibrary = (block, count) => {
+    const row = mock.db.exercises.find(e => e.id === block.exerciseId);
+    ok(row?.owner_id === ryanRow.coach_id && row.data.pattern === 'Core' && row.data.name === block.name &&
+      !JSON.stringify(row.data).includes(block.notes) && mock.db.exercises.length === JSON.parse(libraryBeforeCustom).length + count &&
+      JSON.stringify(mock.db.exercises.slice(0, JSON.parse(libraryBeforeCustom).length)) === libraryBeforeCustom,
+      'canonical owner exercise without private instructions; previous library preserved');
+  };
+  verifyLibrary(customRow, 1);
   await R.getByRole('heading', { name: 'QA no-video balance drill', exact: true }).waitFor({ timeout: 8000 }).catch(() => {});
   ok(await R.getByRole('heading', { name: 'QA no-video balance drill', exact: true }).isVisible(), 'client sees the custom movement live');
   ok(await R.getByText('Hold steady and breathe slowly.', { exact: true }).isVisible() &&
@@ -538,6 +546,7 @@ const today = iso(new Date());
     'a refused replacement writes nothing');
 
   // An unlogged movement may be replaced in place: same block ID and position.
+  await C.getByLabel('Daily pattern').selectOption('Core');
   await C.getByLabel('Custom exercise name', { exact: true }).fill('QA replacement balance drill');
   await C.getByRole('button', { name: 'Save replacement', exact: true }).click();
   const replacedRow = await waitForBlock((b) => b.id === customRow.id && b.name === 'QA replacement balance drill');
@@ -545,38 +554,39 @@ const today = iso(new Date());
     'an eligible unlogged movement is replaced in place with its identity and prescription kept');
   ok(mock.db.workouts.find((x) => x.id === w.id).data.blocks.filter((b) => b.id === customRow.id).length === 1,
     'replacement keeps one movement in the same position instead of adding another');
-  ok(JSON.stringify(mock.db.exercises) === libraryBeforeCustom, 'replacement leaves the shared library byte-for-byte');
+  verifyLibrary(replacedRow, 2);
+  verifyLibrary(customRow, 2);
   await R.getByRole('heading', { name: 'QA replacement balance drill', exact: true }).waitFor({ timeout: 8000 }).catch(() => {});
   ok(await R.getByRole('heading', { name: 'QA replacement balance drill', exact: true }).isVisible() &&
     await R.getByText('Hold steady and breathe slowly.', { exact: true }).isVisible(), 'replacement reaches the client without a reload');
   await reloadSettled(R);
   await R.getByRole('heading', { name: 'QA replacement balance drill', exact: true }).waitFor({ timeout: 10000 }).catch(() => {});
   ok(await R.getByRole('heading', { name: 'QA replacement balance drill', exact: true }).isVisible(),
-    'workout-only custom exercise persists after a client reload');
+    'canonical custom exercise persists after a client reload');
 
   // A save that cannot reach the server must never claim persistence: while
-  // offline the movement exists only locally, the explicit offline status
-  // shows instead of a saved state, and reconnecting flushes the exact fields
-  // through the ordinary save path.
+  // offline the form stays open with a visible error and nothing is written.
   await goOffline(C);
   await C.getByRole('button', { name: 'Custom Exercise', exact: true }).click();
   await C.getByLabel('Custom exercise name', { exact: true }).fill('QA offline glute bridge');
   await C.getByLabel('Custom exercise instructions', { exact: true }).fill('Squeeze at the top.');
   await C.getByLabel('Custom exercise sets', { exact: true }).fill('3');
   await C.getByLabel('Custom exercise reps or duration', { exact: true }).fill('10');
+  await C.getByLabel('Daily pattern').selectOption('Core');
   await C.getByRole('button', { name: 'Add custom exercise', exact: true }).click();
-  await C.getByText('Added QA offline glute bridge to this workout only', { exact: false }).waitFor();
+  await C.getByRole('alert').filter({ hasText: 'Reconnect and try again' }).waitFor();
   await C.waitForTimeout(1200);
-  ok(!mock.db.workouts.some((row) => (row.data?.blocks ?? []).some((b) => b.name === 'QA offline glute bridge')),
+  ok(!mock.db.workouts.some((row) => (row.data?.blocks ?? []).some((b) => b.name === 'QA offline glute bridge')) &&
+    !mock.db.exercises.some(e => e.data.name === 'QA offline glute bridge'),
     'an unreachable save is never reported as persisted to the server');
-  ok(await C.getByText('Offline — will save', { exact: true }).first().isVisible(),
-    'the offline save status is explicit instead of a false saved state');
   await C.context().setOffline(false);
+  await C.getByRole('button', { name: 'Add custom exercise', exact: true }).click();
   const offlineRow = await waitForBlock((b) => b.name === 'QA offline glute bridge');
   ok(offlineRow?.sets === 3 && offlineRow?.reps === '10' && offlineRow?.notes === 'Squeeze at the top.',
-    'the deferred custom exercise persists with its exact fields after reconnecting');
-  ok(JSON.stringify(mock.db.exercises) === libraryBeforeCustom,
-    'an offline custom creation also stays out of the shared library');
+    'the custom exercise persists after an explicit retry when reconnected');
+  verifyLibrary(offlineRow, 3);
+  ok(JSON.stringify(mock.db.exercises).includes('QA offline glute bridge'),
+    'the retried custom creation is saved to the owner library');
 
   // client logs and finishes
   const postsBefore = mock.log.filter((l) => l.startsWith('POST /rest/v1/workouts')).length;
@@ -674,6 +684,7 @@ const today = iso(new Date());
   });
   await C.getByRole('button',{name:'Use current frame as cover',exact:true}).click();
   await C.getByText(/^Cover: /).waitFor();
+  await C.getByLabel('Library movement pattern').selectOption('Core');
   await C.getByRole('textbox', { name: 'Exercise name', exact: true }).fill('Ryan Wall Drill');
   await C.getByRole('button', { name: 'Save' }).click();
   await C.waitForTimeout(2000);
@@ -728,6 +739,7 @@ const today = iso(new Date());
 
   // Failed library writes keep the editor open and preserve existing media.
   await C.getByRole('button', { name: 'New exercise' }).click();
+  await C.getByLabel('Library movement pattern').selectOption('Core');
   await C.getByRole('textbox', { name: 'Exercise name', exact: true }).fill('Unconfirmed exercise');
   mock.db.failNextExerciseWrite = true;
   await C.getByRole('button', { name: 'Save', exact: true }).click();
@@ -960,6 +972,18 @@ const today = iso(new Date());
   ok(scopeChecks.foreign.length === 0 && scopeChecks.notes.length === 0, 'scoped REST hides foreign client and private notes');
   ok(mock.db.workouts.find(x => x.id === w.id).data.title !== 'forged', 'direct client PATCH cannot overwrite a prescription');
   ok(mock.log.some(l => l.startsWith('POST /rest/v1/rpc/save_workout_results_secure')), 'client logging uses secure result RPC');
+
+  // Two coaches can use the same custom name without sharing or overwriting ids.
+  await O.getByRole('button', { name: 'Library' }).first().click();
+  await O.getByRole('button', { name: 'New exercise' }).click();
+  await O.getByLabel('Library movement pattern').selectOption('Core');
+  await O.getByRole('textbox', { name: 'Exercise name', exact: true }).fill('Ryan Wall Drill');
+  await O.getByRole('button', { name: 'Save', exact: true }).click();
+  await O.getByText('Ryan Wall Drill', { exact: true }).first().waitFor({ timeout: 10000 });
+  const sameName = mock.db.exercises.filter(e => e.data.name === 'Ryan Wall Drill');
+  ok(sameName.length === 2 && new Set(sameName.map(e => e.id)).size === 2 &&
+    sameName.some(e => e.owner_id === ownerUid) && sameName.some(e => e.owner_id !== ownerUid),
+    'the same custom name belongs to two coaches under distinct canonical ids');
   O.errors.forEach(e => C.errors.push(e));
 
   for (const width of [375, 768, 1024, 1440]) {
