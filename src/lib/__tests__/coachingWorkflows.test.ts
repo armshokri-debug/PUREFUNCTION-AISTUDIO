@@ -136,6 +136,22 @@ describe('Task 1: client invitation email error handling (mocked fetch/supabase)
       expect(active.error).toContain('Forgot password');
     }
 
+    // 409 account conflict from a newer server: do not claim the client is active.
+    for (const code of ['linked_other_client', 'unlinked_account', 'email_in_use']) {
+      globalThis.fetch = vi.fn(async () =>
+        new Response(JSON.stringify({ code, error: `Conflict: ${code}` }), {
+          status: 409,
+          headers: { 'Content-Type': 'application/json' }
+        })
+      ) as typeof fetch;
+      const conflict = await sendInviteEmailResult('client-1');
+      expect(conflict.ok).toBe(false);
+      if (!conflict.ok) {
+        expect(conflict.kind).toBe('account_conflict');
+        expect(conflict.error).toContain(code);
+      }
+    }
+
     // Expired link/token message
     globalThis.fetch = vi.fn(async () =>
       new Response(JSON.stringify({ error: 'Invitation link expired. Request a new invitation.' }), {

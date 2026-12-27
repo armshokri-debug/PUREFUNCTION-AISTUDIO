@@ -1,3 +1,5 @@
+> **HISTORICAL RELEASE PROCEDURE — DO NOT EXECUTE AS WRITTEN (2026-12-26).** The release steps below are pinned to older commits (including `3e8639d` and `7074caf`) and a prior deployment baseline. They are not a validated release plan for current `main` or the current Contabo Production environment. Do **not** run the old `PF-Contabo-P0-Hotfix.command`, SQL, activation, or rollback commands from this document until a new procedure is reviewed against the current signed live pointer and a fresh Contabo backup/restore receipt. The only newly documented operation that is currently safe to run is the standalone read-only inventory command: `python3 scripts/release/contabo-readonly-inventory.py`.
+
 ## Stabilization after 3e8639d
 
 This supersedes earlier launch procedures below for this release. The repository
@@ -90,9 +92,10 @@ bash PF-Contabo-P0-Hotfix.command
 
 It verifies the pinned commit `3e8639d` in a throwaway worktree, confirms the
 signed production predecessor **through the installed host chain over SSH**
-(`contabo-chain-install.py inventory` prints the verified live commit, and the
-live pointer must name the same release; any mismatch, unreachable host or
-unreadable pointer fails closed before a build), resolves the production
+(
+
+From the trusted Mac checkout, the one-command owner audit is `python3 scripts/release/contabo-readonly-inventory.py`. It uses the existing pinned SSH identity and host fingerprint, verifies the signed active manifest and pointer, refuses pending releases, and prints only the live commit, pointer and manifest SHA-256. It does not call the installed `inventory` command, start services, run recovery, or write receipts.
+`contabo-chain-install.py inventory` is strictly read-only: it verifies the signed active manifest and web tree, prints `LIVE_COMMIT` and `LIVE_POINTER`, and refuses a pending release. It does not start systemd timers, run recovery, create locks, or write health/backup evidence; any mismatch, unreachable host or unreadable pointer fails closed before a build), resolves the production
 connection values (owner file first, otherwise read back from the active release
 and accepted only when exactly one base passes the recorded zero-row PostgREST
 probe plus the Auth settings/health probe — no OpenAPI root is required),

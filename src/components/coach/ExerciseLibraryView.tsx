@@ -474,8 +474,8 @@ export const ExerciseLibraryView: React.FC<ExerciseLibraryViewProps> = ({
           exercise={editing}
           saveAsCopy={Boolean(editing && !ownsExercise(editing))}
           onSave={async (ex) => {
-            await saveExercise(ex);
-            setActiveExerciseId(ex.id);
+            const saved = await saveExercise(ex, editing && ownsExercise(editing) ? editing.id : undefined);
+            setActiveExerciseId(saved.id);
           }}
           onDelete={async (id) => {
             await deleteExercise(id);

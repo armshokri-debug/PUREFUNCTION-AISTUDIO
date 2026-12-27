@@ -497,6 +497,97 @@ const today = iso(new Date());
   await R.getByRole('heading', { name: 'Romanian Deadlift' }).waitFor({ timeout: 8000 }).catch(() => {});
   ok(await R.getByRole('heading', { name: 'Romanian Deadlift' }).isVisible(), 'coach change appears live on the client’s phone');
 
+  // Workout-only custom prescription: explicit form, exact fields, client
+  // visibility, reload persistence, and a safe in-place replacement that never
+  // touches the shared exercise library.
+  const libraryBeforeCustom = JSON.stringify(mock.db.exercises);
+  // Wait for the saved block instead of a fixed delay: the label can already be
+  // lit from an earlier save.
+  const waitForBlock = async (matches) => {
+    const stop = Date.now() + 10_000;
+    while (Date.now() < stop) {
+      const block = mock.db.workouts.find((x) => x.id === w.id)?.data.blocks.find(matches);
+      if (block) return block;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return undefined;
+  };
+  await C.getByRole('button', { name: 'Custom Exercise', exact: true }).click();
+  await C.getByLabel('Custom exercise name', { exact: true }).fill('QA no-video balance drill');
+  await C.getByLabel('Custom exercise instructions', { exact: true }).fill('Hold steady and breathe slowly.');
+  await C.getByLabel('Custom exercise sets', { exact: true }).fill('2');
+  await C.getByLabel('Custom exercise reps or duration', { exact: true }).fill('30s');
+  await C.getByLabel('Daily pattern').selectOption('Core');
+  await C.getByRole('button', { name: 'Add custom exercise', exact: true }).click();
+  const customRow = await waitForBlock((b) => b.name === 'QA no-video balance drill');
+  ok(customRow?.exerciseId.startsWith('ex-custom-') && customRow?.sets === 2 &&
+    customRow?.reps === '30s' && customRow?.notes === 'Hold steady and breathe slowly.',
+    'custom exercise saves its exact name, instructions, sets and duration prescription');
+  const verifyLibrary = (block, count) => {
+    const row = mock.db.exercises.find(e => e.id === block.exerciseId);
+    ok(row?.owner_id === ryanRow.coach_id && row.data.pattern === 'Core' && row.data.name === block.name &&
+      !JSON.stringify(row.data).includes(block.notes) && mock.db.exercises.length === JSON.parse(libraryBeforeCustom).length + count &&
+      JSON.stringify(mock.db.exercises.slice(0, JSON.parse(libraryBeforeCustom).length)) === libraryBeforeCustom,
+      'canonical owner exercise without private instructions; previous library preserved');
+  };
+  verifyLibrary(customRow, 1);
+  await R.getByRole('heading', { name: 'QA no-video balance drill', exact: true }).waitFor({ timeout: 8000 }).catch(() => {});
+  ok(await R.getByRole('heading', { name: 'QA no-video balance drill', exact: true }).isVisible(), 'client sees the custom movement live');
+  ok(await R.getByText('Hold steady and breathe slowly.', { exact: true }).isVisible() &&
+    await R.getByText('2 × 30s', { exact: false }).isVisible(), 'client sees the exact prescription and instructions');
+
+  // Duplicate names are refused instead of creating two identical movements.
+  await C.getByRole('button', { name: 'Edit or replace QA no-video balance drill in this workout', exact: true }).click();
+  await C.getByLabel('Custom exercise name', { exact: true }).fill('romanian deadlift');
+  await C.getByRole('button', { name: 'Save replacement', exact: true }).click();
+  ok(await C.getByRole('alert').filter({ hasText: 'already in this workout' }).isVisible(),
+    'a duplicate movement name is refused with a clear message');
+  ok(mock.db.workouts.find((x) => x.id === w.id).data.blocks.some((b) => b.name === 'QA no-video balance drill'),
+    'a refused replacement writes nothing');
+
+  // An unlogged movement may be replaced in place: same block ID and position.
+  await C.getByLabel('Daily pattern').selectOption('Core');
+  await C.getByLabel('Custom exercise name', { exact: true }).fill('QA replacement balance drill');
+  await C.getByRole('button', { name: 'Save replacement', exact: true }).click();
+  const replacedRow = await waitForBlock((b) => b.id === customRow.id && b.name === 'QA replacement balance drill');
+  ok(replacedRow?.reps === '30s' && replacedRow?.sets === 2 && replacedRow?.notes === 'Hold steady and breathe slowly.',
+    'an eligible unlogged movement is replaced in place with its identity and prescription kept');
+  ok(mock.db.workouts.find((x) => x.id === w.id).data.blocks.filter((b) => b.id === customRow.id).length === 1,
+    'replacement keeps one movement in the same position instead of adding another');
+  verifyLibrary(replacedRow, 2);
+  verifyLibrary(customRow, 2);
+  await R.getByRole('heading', { name: 'QA replacement balance drill', exact: true }).waitFor({ timeout: 8000 }).catch(() => {});
+  ok(await R.getByRole('heading', { name: 'QA replacement balance drill', exact: true }).isVisible() &&
+    await R.getByText('Hold steady and breathe slowly.', { exact: true }).isVisible(), 'replacement reaches the client without a reload');
+  await reloadSettled(R);
+  await R.getByRole('heading', { name: 'QA replacement balance drill', exact: true }).waitFor({ timeout: 10000 }).catch(() => {});
+  ok(await R.getByRole('heading', { name: 'QA replacement balance drill', exact: true }).isVisible(),
+    'canonical custom exercise persists after a client reload');
+
+  // A save that cannot reach the server must never claim persistence: while
+  // offline the form stays open with a visible error and nothing is written.
+  await goOffline(C);
+  await C.getByRole('button', { name: 'Custom Exercise', exact: true }).click();
+  await C.getByLabel('Custom exercise name', { exact: true }).fill('QA offline glute bridge');
+  await C.getByLabel('Custom exercise instructions', { exact: true }).fill('Squeeze at the top.');
+  await C.getByLabel('Custom exercise sets', { exact: true }).fill('3');
+  await C.getByLabel('Custom exercise reps or duration', { exact: true }).fill('10');
+  await C.getByLabel('Daily pattern').selectOption('Core');
+  await C.getByRole('button', { name: 'Add custom exercise', exact: true }).click();
+  await C.getByRole('alert').filter({ hasText: 'Reconnect and try again' }).waitFor();
+  await C.waitForTimeout(1200);
+  ok(!mock.db.workouts.some((row) => (row.data?.blocks ?? []).some((b) => b.name === 'QA offline glute bridge')) &&
+    !mock.db.exercises.some(e => e.data.name === 'QA offline glute bridge'),
+    'an unreachable save is never reported as persisted to the server');
+  await C.context().setOffline(false);
+  await C.getByRole('button', { name: 'Add custom exercise', exact: true }).click();
+  const offlineRow = await waitForBlock((b) => b.name === 'QA offline glute bridge');
+  ok(offlineRow?.sets === 3 && offlineRow?.reps === '10' && offlineRow?.notes === 'Squeeze at the top.',
+    'the custom exercise persists after an explicit retry when reconnected');
+  verifyLibrary(offlineRow, 3);
+  ok(JSON.stringify(mock.db.exercises).includes('QA offline glute bridge'),
+    'the retried custom creation is saved to the owner library');
+
   // client logs and finishes
   const postsBefore = mock.log.filter((l) => l.startsWith('POST /rest/v1/workouts')).length;
   await R.getByLabel('Set 1 duration', { exact: true }).first().fill('1 min');
@@ -528,6 +619,10 @@ const today = iso(new Date());
   const beforeCoach = JSON.parse(JSON.stringify(mock.db.workouts.find(x => x.id === w.id).data));
   await C.getByRole('combobox', {name:'Workout status'}).selectOption('planned');
   await C.getByText('All changes saved', {exact:true}).waitFor();
+  // Status alone is not the guard: this session is planned again but still holds
+  // a logged set, session RPE and client feedback, so nothing may be relabelled.
+  ok((await C.getByRole('button', { name: /^Edit or replace .* in this workout$/ }).count()) === 0,
+    'a planned session that already holds results offers no replacement');
   await C.getByRole('button', {name:'Log workout results',exact:true}).click();
   await C.getByRole('button', {name:'Complete set 2',exact:true}).first().click();
   const coachSet = C.getByRole('spinbutton', {name:'Set 2 reps',exact:true}).first();
@@ -545,6 +640,10 @@ const today = iso(new Date());
   await R.getByRole('button', {name:'Undo set 2',exact:true}).first().waitFor();
   ok(await R.getByRole('spinbutton', {name:'Set 2 reps',exact:true}).first().inputValue() === '9', 'coach results appear live on client device');
   await C.getByRole('button', {name:'Back to program',exact:true}).click();
+  ok((await C.getByRole('button', { name: /^Edit or replace .* in this workout$/ }).count()) === 0,
+    'a completed session offers no replacement at all');
+  ok(mock.db.workouts.find((x) => x.id === w.id).data.blocks.find((b) => b.id === customRow.id)?.name === 'QA replacement balance drill',
+    'recorded history keeps the movement names it was completed with');
 
   // client photo syncs to the coach
   await R.locator('input[type=file][accept^="image"]').setInputFiles(path.join(__dirname, 'fixtures', 'face.png'));
@@ -585,6 +684,7 @@ const today = iso(new Date());
   });
   await C.getByRole('button',{name:'Use current frame as cover',exact:true}).click();
   await C.getByText(/^Cover: /).waitFor();
+  await C.getByLabel('Library movement pattern').selectOption('Core');
   await C.getByRole('textbox', { name: 'Exercise name', exact: true }).fill('Ryan Wall Drill');
   await C.getByRole('button', { name: 'Save' }).click();
   await C.waitForTimeout(2000);
@@ -639,6 +739,7 @@ const today = iso(new Date());
 
   // Failed library writes keep the editor open and preserve existing media.
   await C.getByRole('button', { name: 'New exercise' }).click();
+  await C.getByLabel('Library movement pattern').selectOption('Core');
   await C.getByRole('textbox', { name: 'Exercise name', exact: true }).fill('Unconfirmed exercise');
   mock.db.failNextExerciseWrite = true;
   await C.getByRole('button', { name: 'Save', exact: true }).click();
@@ -871,6 +972,20 @@ const today = iso(new Date());
   ok(scopeChecks.foreign.length === 0 && scopeChecks.notes.length === 0, 'scoped REST hides foreign client and private notes');
   ok(mock.db.workouts.find(x => x.id === w.id).data.title !== 'forged', 'direct client PATCH cannot overwrite a prescription');
   ok(mock.log.some(l => l.startsWith('POST /rest/v1/rpc/save_workout_results_secure')), 'client logging uses secure result RPC');
+
+  // Two coaches can use the same custom name without sharing or overwriting ids.
+  await O.getByRole('button', { name: 'Library' }).first().click();
+  await O.getByRole('button', { name: 'New exercise' }).click();
+  await O.getByLabel('Library movement pattern').selectOption('Core');
+  await O.getByRole('textbox', { name: 'Exercise name', exact: true }).fill('Ryan Wall Drill');
+  await O.getByRole('button', { name: 'Save', exact: true }).click();
+  const waitSameName = Date.now() + 10000;
+  while (Date.now() < waitSameName && mock.db.exercises.filter(e => e.data.name === 'Ryan Wall Drill').length < 2)
+    await new Promise(resolve => setTimeout(resolve, 50));
+  const sameName = mock.db.exercises.filter(e => e.data.name === 'Ryan Wall Drill');
+  ok(sameName.length === 2 && new Set(sameName.map(e => e.id)).size === 2 &&
+    sameName.some(e => e.owner_id === ownerUid) && sameName.some(e => e.owner_id !== ownerUid),
+    'the same custom name belongs to two coaches under distinct canonical ids');
   O.errors.forEach(e => C.errors.push(e));
 
   for (const width of [375, 768, 1024, 1440]) {
@@ -1412,6 +1527,498 @@ const today = iso(new Date());
   fallbackPage.errors.forEach(error => C.errors.push(error));
   await fallbackPage.close();
   mock.db.legacyRoster = false;
+
+  // W01: a session with recorded results is deleted only through the explicit
+  // warning button, and a stale confirmation never follows a date/client change.
+  const delPage = await newRecoveryPage();
+  await openRecoveryBuilder(delPage);
+  const waitForWorkoutGone = async (id) => {
+    const stop = Date.now() + 10_000;
+    while (Date.now() < stop) {
+      if (!mock.db.workouts.some(x => x.id === id)) return true;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return false;
+  };
+  const currentW = mock.db.workouts.find(x => x.id === w.id);
+  const resultBlock = currentW.data.blocks.find(b => Array.isArray(b.loggedSets) &&
+    b.loggedSets.some(s => s.completed || s.reps != null || s.durationSec != null ||
+      s.durationLeftSec != null || s.durationRightSec != null)) ?? currentW.data.blocks[0];
+  ok(Boolean(resultBlock), 'W01 result fixture has a movement with recorded results');
+  const blocksBeforeRemove = JSON.stringify(currentW.data.blocks);
+  const workoutIdsBeforeRemove = mock.db.workouts.map(x => x.id).sort().join(',');
+  const protectedBlock = delPage.locator('[data-editor-exercise]').filter({ hasText: resultBlock.name }).first();
+  await protectedBlock.getByRole('button', { name: 'Remove exercise', exact: true }).click();
+  ok(await delPage.getByText(/already has recorded results — it was not removed/).isVisible(),
+    'removing an exercise with recorded results is refused');
+  await delPage.waitForTimeout(700);
+  ok(JSON.stringify(mock.db.workouts.find(x => x.id === w.id)?.data.blocks) === blocksBeforeRemove,
+    'refused removal keeps the exercise and every recorded result');
+  ok(mock.db.workouts.map(x => x.id).sort().join(',') === workoutIdsBeforeRemove,
+    'refused removal never deletes another session');
+  await delPage.reload();
+  const reloadLandedOnBuilder = await delPage.getByRole('heading', { name: 'Workout Builder' })
+    .waitFor({ timeout: 8000 }).then(() => true).catch(() => false);
+  if (!reloadLandedOnBuilder) await openRecoveryBuilder(delPage);
+  const protectedAfter = delPage.locator('[data-editor-exercise]').filter({ hasText: resultBlock.name }).first();
+  ok(await protectedAfter.isVisible() &&
+    JSON.stringify(mock.db.workouts.find(x => x.id === w.id)?.data.blocks) === blocksBeforeRemove,
+    'refused removal remains stable after reload');
+  ok(await protectedAfter.getByText(/Logged:/).isVisible(), 'recorded result remains visible after reload');
+  await delPage.getByRole('button', { name: 'Workout actions' }).click();
+  await delPage.getByRole('menuitem', { name: 'Delete workout', exact: true }).click();
+  ok(await delPage.getByText('This session has recorded results. Deleting removes them permanently.', { exact: true }).isVisible(),
+    'delete warning appears for a session with recorded results');
+  const deleteResults = delPage.getByRole('button', { name: 'Delete workout and its results', exact: true });
+  ok(await deleteResults.isVisible(), 'delete with results uses an explicit confirmation button');
+  await delPage.getByRole('button', { name: 'Cancel', exact: true }).click();
+  ok(mock.db.workouts.some(x => x.id === w.id), 'cancel keeps the session with its results');
+
+  await delPage.getByRole('button', { name: 'Workout actions' }).click();
+  await delPage.getByRole('menuitem', { name: 'Delete workout', exact: true }).click();
+  const delBoard = delPage.getByRole('region', { name: 'Weekly workout overview' });
+  await delBoard.locator('article[data-day-selected="false"] button[aria-pressed]').first().click();
+  ok(await delPage.getByRole('button', { name: 'Confirm delete workout', exact: true }).count() === 0 &&
+    await deleteResults.count() === 0, 'changing the date clears the stale delete confirmation');
+  await delBoard.locator('article[data-day-today="true"] button[aria-current="date"]').click();
+  ok(await delPage.getByRole('button', { name: 'Confirm delete workout', exact: true }).count() === 0 &&
+    await deleteResults.count() === 0, 'returning to the day does not resurrect a stale confirmation');
+  ok(mock.db.workouts.some(x => x.id === w.id), 'changing the date never deletes the session');
+
+  await delPage.getByRole('button', { name: 'Workout actions' }).click();
+  await delPage.getByRole('menuitem', { name: 'Delete workout', exact: true }).click();
+  ok(await deleteResults.isVisible(), 'stale client setup has the delete confirmation');
+  await delPage.getByRole('button', { name: 'All clients' }).click();
+  await delPage.locator('section[aria-label="Client list"]').getByText('Casey Pri', { exact: true }).first().dblclick();
+  await delPage.getByRole('heading', { name: 'Workout Builder' }).waitFor({ timeout: 5000 });
+  ok(await delPage.getByRole('button', { name: 'Confirm delete workout', exact: true }).count() === 0 &&
+    await deleteResults.count() === 0, 'changing the client clears the stale delete confirmation');
+  ok(mock.db.workouts.some(x => x.id === w.id), 'changing the client never deletes the first client session');
+  await delPage.getByRole('button', { name: 'All clients' }).click();
+  await delPage.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().dblclick();
+  await delPage.getByRole('heading', { name: 'Workout Builder' }).waitFor({ timeout: 5000 });
+  await delPage.getByRole('button', { name: 'Workout actions' }).click();
+  await delPage.getByRole('menuitem', { name: 'Delete workout', exact: true }).click();
+  await deleteResults.click();
+  ok(await waitForWorkoutGone(w.id), 'confirmed delete removes the session with results from the server');
+  ok(await delPage.getByText('Rest day', { exact: true }).first().isVisible(), 'deleted session leaves the day empty');
+  delPage.errors.forEach(error => C.errors.push(error));
+  await delPage.close();
+
+  /* ---------------- safe week copy: occupied destinations survive ---------------- */
+  // The exact coach path: Workout actions → Copy week to next week, verified
+  // against the real cloud store and the mock server rows, never unit-only.
+  const toISO = (d) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const parseISO = (date) => {
+    const [y, m, d] = date.split('-').map(Number);
+    return new Date(y, m - 1, d);
+  };
+  const addDaysISO = (date, n) => {
+    const d = parseISO(date);
+    d.setDate(d.getDate() + n);
+    return toISO(d);
+  };
+  const mondayOf = (date) => {
+    const d = parseISO(date);
+    return addDaysISO(date, -((d.getDay() + 6) % 7));
+  };
+  // Two weeks ahead keeps the copied week clear of every earlier fixture date.
+  const copySourceMon = addDaysISO(mondayOf(today), 14);
+  const copySourceWed = addDaysISO(copySourceMon, 2);
+  const copySourceFri = addDaysISO(copySourceMon, 4);
+  const copyDestMon = addDaysISO(copySourceMon, 7);
+  const copyDestWed = addDaysISO(copyDestMon, 2);
+  const copyDestFri = addDaysISO(copyDestMon, 4);
+  const copySet = (setNumber, kg, reps, completed, extra = {}) => ({ setNumber, kg, reps, completed, ...extra });
+  mock.db.workouts.push(
+    {
+      id: 'copy-src-mon', client_id: ryanRow.id, date: copySourceMon, updated_at: new Date().toISOString(),
+      data: {
+        id: 'copy-src-mon', date: copySourceMon, title: 'Week Copy Source Mon', focus: 'Strength',
+        coachNotes: 'Keep the tempo', durationMin: 45, status: 'planned',
+        blocks: [
+          { id: 'copy-src-a1', exerciseId: 'ex-goblet-squat', name: 'Goblet Squat', sets: 3, reps: '8-10',
+            loadKg: 30, restSec: 90, notes: 'Brace before each rep',
+            loggedSets: [copySet(1, 30, 10, true), copySet(2, 30, null, false), copySet(3, 30, null, false)], rpe: 8 },
+          { id: 'copy-src-a2', exerciseId: 'ex-push-up', name: 'Push-up', sets: 2, reps: '12',
+            loadKg: 0, restSec: 60, notes: 'Slow lowering', supersetWithPrevious: true,
+            loggedSets: [copySet(1, 0, 12, true), copySet(2, 0, null, false)] }
+        ]
+      }
+    },
+    {
+      id: 'copy-src-wed', client_id: ryanRow.id, date: copySourceWed, updated_at: new Date().toISOString(),
+      data: {
+        id: 'copy-src-wed', date: copySourceWed, title: 'Week Copy Source Wed', focus: 'Mobility', status: 'planned',
+        blocks: [
+          { id: 'copy-src-w1', exerciseId: 'manual:week copy stretch', name: 'Week copy stretch',
+            sets: 2, reps: '30s', loadKg: 0, restSec: 45, notes: 'Breathe slowly',
+            loggedSets: [copySet(1, null, null, false), copySet(2, null, null, false)] }
+        ]
+      }
+    },
+    {
+      id: 'copy-src-fri', client_id: ryanRow.id, date: copySourceFri, updated_at: new Date().toISOString(),
+      data: {
+        id: 'copy-src-fri', date: copySourceFri, title: 'Week Copy Source Fri', status: 'planned',
+        blocks: [
+          { id: 'copy-src-f1', exerciseId: 'ex-bike', name: 'Bike', sets: 1, reps: '10',
+            loadKg: 0, restSec: 0, notes: 'Easy spin', loggedSets: [] }
+        ]
+      }
+    },
+    {
+      id: 'copy-dest-mon', client_id: ryanRow.id, date: copyDestMon, updated_at: new Date().toISOString(),
+      data: {
+        id: 'copy-dest-mon', date: copyDestMon, title: 'Coach Destination Plan', focus: 'Keep this',
+        coachNotes: 'Do not overwrite this session', durationMin: 55, status: 'completed',
+        completedAt: `${copyDestMon}T18:00:00.000Z`, sessionRpe: 8, clientFeedback: 'Felt strong',
+        blocks: [
+          { id: 'copy-dest-b1', exerciseId: 'ex-goblet-squat', name: 'Goblet Squat', sets: 2, reps: '8',
+            loadKg: 24, restSec: 90, notes: 'Existing note',
+            loggedSets: [copySet(1, 24, 8, true, { durationSec: 45 }), copySet(2, 24, 8, true)],
+            rpe: 8, pain: false, clientNote: 'Good session' },
+          { id: 'copy-dest-b2', exerciseId: 'ex-row', name: 'Row', sets: 2, reps: '10', loadKg: 20,
+            restSec: 60, notes: 'Existing superset', supersetWithPrevious: true,
+            loggedSets: [copySet(1, 20, 10, true), copySet(2, 20, 10, true)] }
+        ]
+      }
+    },
+    {
+      id: 'copy-dest-fri', client_id: ryanRow.id, date: copyDestFri, updated_at: new Date().toISOString(),
+      data: {
+        id: 'copy-dest-fri', date: copyDestFri, title: 'Coach Friday Plan', focus: 'Conditioning',
+        coachNotes: 'Coach wrote this day', status: 'planned',
+        blocks: [
+          { id: 'copy-dest-f1', exerciseId: 'ex-bike', name: 'Bike', sets: 1, reps: '20',
+            loadKg: 0, restSec: 0, notes: 'Coach planned this', loggedSets: [] }
+        ]
+      }
+    }
+  );
+  const otherClientsBefore = JSON.stringify(mock.db.workouts.filter((row) => row.client_id !== ryanRow.id));
+  const sourceWeekBefore = JSON.stringify(
+    mock.db.workouts.filter((row) => ['copy-src-mon', 'copy-src-wed', 'copy-src-fri'].includes(row.id))
+  );
+  const occupiedCompletedBefore = JSON.stringify(mock.db.workouts.find((row) => row.id === 'copy-dest-mon'));
+  const occupiedPlannedBefore = JSON.stringify(mock.db.workouts.find((row) => row.id === 'copy-dest-fri'));
+
+  const showWeek = async (page, weekMonday) => {
+    // The builder keeps the last edited week; navigate explicitly until the
+    // requested Monday card is on screen.
+    for (let step = 0; step < 6; step++) {
+      if (await page.locator(`[data-day-date="${weekMonday}"]`).count()) return;
+      await page.getByRole('button', { name: 'Next week', exact: true }).click();
+    }
+    throw Error(`Week ${weekMonday} never appeared on the weekly board`);
+  };
+  const openCopyWeekBuilder = async (page) => {
+    await page.goto(`http://localhost:${PORT}/`);
+    await page.getByRole('region', { name: 'Client list' }).getByText('Ryan Lee', { exact: true }).first().waitFor();
+    await page.locator('section[aria-label="Client list"]').getByText('Ryan Lee', { exact: true }).first().dblclick();
+    await page.getByRole('heading', { name: 'Workout Builder' }).waitFor({ timeout: 5000 });
+  };
+  const workoutWrites = () =>
+    mock.log.filter((entry) => /^(POST|PATCH|DELETE) \/rest\/v1\/(workouts|rpc\/save_coach_workout_batch)/.test(entry)).length;
+
+  const WC = await newRecoveryPage();
+  await openCopyWeekBuilder(WC);
+  await showWeek(WC, copySourceMon);
+  ok((await WC.locator(`[data-day-date="${copySourceMon}"]`).getByText('Week Copy Source Mon').count()) === 1,
+    'week copy: the source week is visible before copying');
+
+  const writesBeforeCopy = workoutWrites();
+  await WC.getByRole('button', { name: 'Workout actions' }).click();
+  await WC.getByRole('menuitem', { name: 'Copy week to next week' }).click();
+  await WC.getByText(/Copied 1 workout to/).waitFor();
+  await WC.getByText(/2 skipped/).waitFor();
+  await WC.getByText('All changes saved', { exact: true }).waitFor({ timeout: 10000 });
+
+  const copiedWed = mock.db.workouts.find((row) => row.client_id === ryanRow.id && row.date === copyDestWed);
+  ok(!!copiedWed && copiedWed.id !== 'copy-src-wed' &&
+    copiedWed.data.title === 'Week Copy Source Wed' && copiedWed.data.status === 'planned' &&
+    copiedWed.data.focus === 'Mobility' &&
+    JSON.stringify(copiedWed.data.blocks.map((b) => [b.exerciseId, b.name, b.sets, b.reps, b.loadKg, b.restSec, b.notes])) ===
+      JSON.stringify([['manual:week copy stretch', 'Week copy stretch', 2, '30s', 0, 45, 'Breathe slowly']]) &&
+    copiedWed.data.blocks.every((b) => b.id !== 'copy-src-w1' &&
+      b.loggedSets.every((s) => !s.completed && s.reps === null && s.durationSec === undefined)),
+    'week copy: the empty destination day receives the copied workout with its exact prescription, fresh IDs and no source results');
+  ok(workoutWrites() - writesBeforeCopy === 1,
+    'week copy: only the one new destination row is written to the cloud');
+
+  ok(JSON.stringify(mock.db.workouts.find((row) => row.id === 'copy-dest-mon')) === occupiedCompletedBefore,
+    'week copy: a destination day with recorded results, feedback and notes stays byte-for-byte');
+  ok(JSON.stringify(mock.db.workouts.find((row) => row.id === 'copy-dest-fri')) === occupiedPlannedBefore,
+    'week copy: a planned destination day is skipped instead of receiving appended blocks');
+  ok(JSON.stringify(mock.db.workouts.filter((row) => ['copy-src-mon', 'copy-src-wed', 'copy-src-fri'].includes(row.id))) === sourceWeekBefore,
+    'week copy: the source week stays byte-for-byte');
+  ok(JSON.stringify(mock.db.workouts.filter((row) => row.client_id !== ryanRow.id)) === otherClientsBefore,
+    'week copy: other clients stay untouched');
+  ok(mock.db.workouts.filter((row) => row.client_id === ryanRow.id && row.date === copyDestWed).length === 1,
+    'week copy: the destination day holds exactly one workout (no duplicates)');
+
+  // Repeating the same copy changes nothing and sends no workout writes.
+  const afterFirstCopy = JSON.stringify(mock.db.workouts);
+  const writesAfterCopy = workoutWrites();
+  await WC.getByRole('button', { name: 'Workout actions' }).click();
+  await WC.getByRole('menuitem', { name: 'Copy week to next week' }).click();
+  await WC.getByText(/Copied 0 workouts to/).waitFor();
+  await WC.getByText(/3 skipped/).waitFor();
+  await WC.getByText('All changes saved', { exact: true }).waitFor({ timeout: 10000 });
+  ok(JSON.stringify(mock.db.workouts) === afterFirstCopy,
+    'week copy: repeating the copy changes nothing and creates no duplicates');
+  ok(workoutWrites() === writesAfterCopy, 'week copy: a repeated copy sends no workout writes');
+
+  // The explicit replace action stays separate: a confirmed replace only
+  // touches unlogged planned days and still keeps a day with results.
+  WC.once('dialog', (dialog) => dialog.accept());
+  await WC.getByRole('button', { name: 'Workout actions' }).click();
+  await WC.getByRole('menuitem', { name: 'Replace next week with a copy' }).click();
+  await WC.getByText(/Copied 2 workouts to/).waitFor();
+  ok(JSON.stringify(mock.db.workouts.find((row) => row.id === 'copy-dest-mon')) === occupiedCompletedBefore,
+    'week copy: explicit replace still keeps a destination day with recorded results');
+  ok(mock.db.workouts.find((row) => row.client_id === ryanRow.id && row.date === copyDestWed)?.id === copiedWed.id &&
+    mock.db.workouts.filter((row) => row.client_id === ryanRow.id && row.date === copyDestWed).length === 1,
+    'week copy: explicit replace keeps the destination row identity without duplicates');
+  await WC.getByText('All changes saved', { exact: true }).waitFor({ timeout: 10000 });
+
+  // The preserved and replaced days stay on screen, and a fresh session reads
+  // everything back from the server: nothing was only in the page that
+  // performed the copy.
+  await showWeek(WC, copyDestMon);
+  ok((await WC.locator(`[data-day-date="${copyDestMon}"]`).getByText('Coach Destination Plan').count()) === 1,
+    'week copy: the preserved destination day is shown in the weekly board');
+  ok((await WC.locator(`[data-day-date="${copyDestWed}"]`).getByText('Week Copy Source Wed').count()) === 1,
+    'week copy: the copied workout appears on its destination day');
+  WC.errors.forEach((error) => C.errors.push(error));
+  await settle(WC.context());
+  await WC.close();
+  const WD = await newRecoveryPage();
+  await openCopyWeekBuilder(WD);
+  await showWeek(WD, copyDestMon);
+  ok((await WD.locator(`[data-day-date="${copyDestMon}"]`).getByText('Coach Destination Plan').count()) === 1 &&
+    (await WD.locator(`[data-day-date="${copyDestWed}"]`).getByText('Week Copy Source Wed').count()) === 1 &&
+    (await WD.locator(`[data-day-date="${copyDestFri}"]`).getByText('Week Copy Source Fri').count()) === 1,
+    'week copy: preserved and replaced days persist in a fresh session');
+  ok(JSON.stringify(mock.db.workouts.find((row) => row.id === 'copy-dest-mon')) === occupiedCompletedBefore,
+    'week copy: the occupied destination row still matches the original bytes');
+  WD.errors.forEach((error) => C.errors.push(error));
+  await settle(WD.context());
+  await WD.close();
+
+  /* ---------------- W01 multi-select clipboard across clients ---------------- */
+  // The real coach path: select several days on the board, copy them to another
+  // client's arbitrary week (an occupied day stays byte-for-byte), repeat with no
+  // duplicate or extra write, and confirm Move stays inside one client.
+  const selectionSourceMon = addDaysISO(mondayOf(today), 28);
+  const selectionSourceTue = addDaysISO(selectionSourceMon, 1);
+  const selectionSourceWed = addDaysISO(selectionSourceMon, 2);
+  const selectionTargetMon = addDaysISO(mondayOf(today), 35);
+  const selectionTargetTue = addDaysISO(selectionTargetMon, 1);
+  const selectionTargetWed = addDaysISO(selectionTargetMon, 2);
+  mock.db.workouts.push(
+    {
+      id: 'sel-src-mon', client_id: ryanRow.id, date: selectionSourceMon, updated_at: new Date().toISOString(),
+      data: {
+        id: 'sel-src-mon', date: selectionSourceMon, title: 'Selection Copy Mon', focus: 'Strength',
+        coachNotes: 'Keep the tempo', durationMin: 40, status: 'planned',
+        blocks: [
+          { id: 'sel-src-a1', exerciseId: 'ex-goblet-squat', name: 'Goblet Squat', sets: 3, reps: '8-10',
+            loadKg: 30, restSec: 90, notes: 'Brace before each rep',
+            loggedSets: [copySet(1, 30, null, false), copySet(2, 30, null, false), copySet(3, 30, null, false)] },
+          { id: 'sel-src-a2', exerciseId: 'ex-push-up', name: 'Push-up', sets: 2, reps: '12',
+            loadKg: 0, restSec: 60, notes: 'Slow lowering', supersetWithPrevious: true,
+            loggedSets: [copySet(1, null, null, false), copySet(2, null, null, false)] }
+        ]
+      }
+    },
+    {
+      id: 'sel-src-tue', client_id: ryanRow.id, date: selectionSourceTue, updated_at: new Date().toISOString(),
+      data: {
+        id: 'sel-src-tue', date: selectionSourceTue, title: 'Selection Copy Tue', focus: 'Conditioning',
+        coachNotes: 'Own it', durationMin: 30, status: 'completed',
+        completedAt: `${selectionSourceTue}T18:00:00.000Z`, sessionRpe: 8, clientFeedback: 'Felt strong',
+        blocks: [
+          { id: 'sel-src-t1', exerciseId: 'ex-row', name: 'Row', sets: 2, reps: '10',
+            loadKg: 20, restSec: 60, notes: 'Squeeze', rpe: 8,
+            loggedSets: [copySet(1, 20, 10, true), copySet(2, 20, 9, true)] }
+        ]
+      }
+    },
+    {
+      id: 'sel-src-wed', client_id: ryanRow.id, date: selectionSourceWed, updated_at: new Date().toISOString(),
+      data: {
+        id: 'sel-src-wed', date: selectionSourceWed, title: 'Selection Copy Wed', focus: 'Mobility',
+        status: 'planned',
+        blocks: [
+          { id: 'sel-src-w1', exerciseId: 'ex-bike', name: 'Bike', sets: 1, reps: '10',
+            loadKg: 0, restSec: 0, notes: 'Easy spin', loggedSets: [] }
+        ]
+      }
+    },
+    {
+      id: 'sel-dest-wed', client_id: caseyRow.id, date: selectionTargetWed, updated_at: new Date().toISOString(),
+      data: {
+        id: 'sel-dest-wed', date: selectionTargetWed, title: 'Coach Kept Wed', focus: 'Keep this',
+        coachNotes: 'Do not overwrite this session', durationMin: 55, status: 'completed',
+        completedAt: `${selectionTargetWed}T18:00:00.000Z`, sessionRpe: 7, clientFeedback: 'Kept it',
+        blocks: [
+          { id: 'sel-dest-b1', exerciseId: 'ex-goblet-squat', name: 'Goblet Squat', sets: 2, reps: '8',
+            loadKg: 24, restSec: 90, notes: 'Existing note',
+            loggedSets: [copySet(1, 24, 8, true), copySet(2, 24, 8, true)], rpe: 8 }
+        ]
+      }
+    }
+  );
+  const selectionRyanBefore = JSON.stringify(mock.db.workouts.filter((row) => row.client_id === ryanRow.id));
+  const selectionCaseyBefore = JSON.stringify(mock.db.workouts.filter((row) => row.client_id === caseyRow.id));
+  const selectionOthersBefore = JSON.stringify(
+    mock.db.workouts.filter((row) => row.client_id !== ryanRow.id && row.client_id !== caseyRow.id));
+  const selectionOccupiedBefore = JSON.stringify(mock.db.workouts.find((row) => row.id === 'sel-dest-wed'));
+
+  const openNamedBuilder = async (page, name) => {
+    await page.goto(`http://localhost:${PORT}/`);
+    await page.getByRole('heading', { name: 'Clients' }).waitFor({ timeout: 15000 });
+    await page.locator('section[aria-label="Client list"]').getByText(name, { exact: true }).first().dblclick();
+    await page.getByRole('heading', { name: 'Workout Builder' }).waitFor({ timeout: 5000 });
+  };
+  const selectDays = async (page, weekdays) => {
+    for (const weekday of weekdays) {
+      await page.getByRole('button', { name: new RegExp('^Select ' + weekday + ' ') }).click();
+    }
+  };
+  const selectionLogStart = mock.log.length;
+  const selectionWritesBefore = workoutWrites();
+
+  const SC = await newRecoveryPage();
+  await openNamedBuilder(SC, 'Ryan Lee');
+  await showWeek(SC, selectionSourceMon);
+  ok((await SC.locator(`[data-day-date="${selectionSourceMon}"]`).getByText('Selection Copy Mon').count()) === 1,
+    'selection copy: the source week is visible before copying');
+  await selectDays(SC, ['Mon', 'Tue', 'Wed']);
+  const selectionToolbar = SC.getByRole('toolbar', { name: 'Workout selection actions' });
+  await selectionToolbar.getByText('3 selected', { exact: true }).waitFor();
+  ok(await selectionToolbar.getByText('3 selected', { exact: true }).isVisible(),
+    'selection copy: selecting three days shows the batch toolbar with its count');
+
+  await selectionToolbar.getByRole('button', { name: 'Copy selected' }).click();
+  const selectionCopyDialog = SC.getByRole('dialog', { name: 'Copy selected workouts' });
+  await selectionCopyDialog.waitFor();
+  await selectionCopyDialog.getByLabel('Target client').selectOption({ label: 'Casey Pri' });
+  await selectionCopyDialog.getByLabel('Target week').fill(selectionTargetWed);
+  ok((await selectionCopyDialog.getByLabel('Target week').inputValue()) === selectionTargetWed,
+    'selection copy: an arbitrary date picks that week for the copy');
+  await selectionCopyDialog.getByRole('button', { name: 'Confirm copy' }).click();
+  await SC.getByText('Copied 2; skipped 1.', { exact: true }).waitFor();
+  await SC.getByText('All changes saved', { exact: true }).waitFor({ timeout: 10000 });
+
+  const copiedSelectionMon = mock.db.workouts.find((row) => row.client_id === caseyRow.id && row.date === selectionTargetMon);
+  const copiedSelectionTue = mock.db.workouts.find((row) => row.client_id === caseyRow.id && row.date === selectionTargetTue);
+  ok(Boolean(copiedSelectionMon) && Boolean(copiedSelectionTue) &&
+    copiedSelectionMon.id !== 'sel-src-mon' && copiedSelectionTue.id !== 'sel-src-tue' &&
+    copiedSelectionMon.data.status === 'planned' && copiedSelectionTue.data.status === 'planned' &&
+    copiedSelectionMon.data.title === 'Selection Copy Mon' && copiedSelectionMon.data.focus === 'Strength' &&
+    copiedSelectionMon.data.coachNotes === 'Keep the tempo' && copiedSelectionMon.data.durationMin === 40 &&
+    copiedSelectionTue.data.title === 'Selection Copy Tue' && copiedSelectionTue.data.focus === 'Conditioning' &&
+    copiedSelectionTue.data.coachNotes === 'Own it' && copiedSelectionTue.data.durationMin === 30 &&
+    copiedSelectionTue.data.completedAt === undefined && copiedSelectionTue.data.sessionRpe === undefined &&
+    copiedSelectionTue.data.clientFeedback === undefined,
+    'selection copy: empty destination days receive independent planned workouts with their exact metadata and no source results');
+  ok(JSON.stringify((copiedSelectionMon?.data.blocks ?? []).map((b) => [
+      b.exerciseId, b.name, b.sets, b.reps, b.loadKg, b.restSec, b.notes, b.supersetWithPrevious === true])) ===
+      JSON.stringify([
+        ['ex-goblet-squat', 'Goblet Squat', 3, '8-10', 30, 90, 'Brace before each rep', false],
+        ['ex-push-up', 'Push-up', 2, '12', 0, 60, 'Slow lowering', true]
+      ]) &&
+    (copiedSelectionMon?.data.blocks ?? []).every((b) => b.id !== 'sel-src-a1' && b.id !== 'sel-src-a2' &&
+      b.loggedSets.length === b.sets && b.rpe === undefined && b.pain === undefined && b.clientNote === undefined &&
+      b.loggedSets.every((s) => s.completed === false && s.reps === null && s.durationSec === undefined &&
+        s.durationLeftSec === undefined && s.durationRightSec === undefined && s.kg === (b.loadKg || null))) &&
+    JSON.stringify((copiedSelectionTue?.data.blocks ?? []).map((b) => [
+      b.exerciseId, b.name, b.sets, b.reps, b.loadKg, b.restSec, b.notes])) ===
+      JSON.stringify([['ex-row', 'Row', 2, '10', 20, 60, 'Squeeze']]) &&
+    copiedSelectionTue?.data.blocks?.[0]?.id !== 'sel-src-t1' &&
+    (copiedSelectionTue?.data.blocks?.[0]?.loggedSets ?? []).every((s) => s.completed === false && s.reps === null && s.kg === 20) &&
+    copiedSelectionTue?.data.blocks?.[0]?.rpe === undefined,
+    'selection copy: every exercise, set, load, note and superset link is cloned with cleared client results');
+  ok(JSON.stringify(mock.db.workouts.filter((row) => row.client_id === ryanRow.id)) === selectionRyanBefore,
+    'selection copy: the source client calendar including recorded results stays byte-for-byte');
+  ok(JSON.stringify(mock.db.workouts.filter((row) => row.client_id === caseyRow.id)) !== selectionCaseyBefore &&
+    JSON.stringify(mock.db.workouts.find((row) => row.id === 'sel-dest-wed')) === selectionOccupiedBefore,
+    'selection copy: the occupied destination day with results stays byte-for-byte');
+  ok(JSON.stringify(mock.db.workouts.filter((row) => row.client_id !== ryanRow.id && row.client_id !== caseyRow.id)) === selectionOthersBefore,
+    'selection copy: other clients stay untouched');
+  ok(mock.db.workouts.filter((row) => row.client_id === caseyRow.id && row.date === selectionTargetMon).length === 1 &&
+    mock.db.workouts.filter((row) => row.client_id === caseyRow.id && row.date === selectionTargetTue).length === 1 &&
+    mock.db.workouts.filter((row) => row.client_id === caseyRow.id && row.date === selectionTargetWed).length === 1,
+    'selection copy: each destination day holds exactly one workout (no duplicates)');
+  const selectionWrites = mock.log.slice(selectionLogStart).filter((entry) =>
+    /^(POST|PATCH|DELETE) \/rest\/v1\/(workouts|rpc\/save_coach_workout_batch)/.test(entry));
+  ok(workoutWrites() > selectionWritesBefore && selectionWrites.length > 0 &&
+    selectionWrites.every((entry) => entry.startsWith('POST ')),
+    'selection copy: copied rows are written as new rows only (no update and no source delete)');
+  ok(!mock.log.slice(selectionLogStart).some((entry) => entry.startsWith('DELETE ')),
+    'selection copy: no delete request is sent while copying');
+  const selectionCaseyAfterCopy = JSON.stringify(mock.db.workouts.filter((row) => row.client_id === caseyRow.id));
+  const selectionWritesAfterCopy = workoutWrites();
+
+  // Repeating the same cross-client copy: both copied days are occupied now, so
+  // the preview marks them skipped and confirmation stays disabled.
+  await selectDays(SC, ['Mon', 'Tue', 'Wed']);
+  await selectionToolbar.getByText('3 selected', { exact: true }).waitFor();
+  await selectionToolbar.getByRole('button', { name: 'Copy selected' }).click();
+  await selectionCopyDialog.waitFor();
+  await selectionCopyDialog.getByLabel('Target client').selectOption({ label: 'Casey Pri' });
+  await selectionCopyDialog.getByLabel('Target week').fill(selectionTargetWed);
+  const repeatSelectionPreview = selectionCopyDialog.getByRole('list', { name: 'Copy preview' });
+  await repeatSelectionPreview.getByText('Skip: already occupied', { exact: true }).first().waitFor();
+  ok((await repeatSelectionPreview.getByText('Skip: already occupied', { exact: true }).count()) === 2 &&
+    (await repeatSelectionPreview.getByText('Skip: destination has recorded results', { exact: true }).count()) === 1,
+    'selection copy: a repeat previews the two occupied days and the protected day as skipped');
+  ok(await selectionCopyDialog.getByRole('button', { name: 'Confirm copy' }).isDisabled(),
+    'selection copy: a repeat with no empty destination cannot be confirmed');
+  await selectionCopyDialog.getByRole('button', { name: 'Cancel' }).click();
+  await selectionToolbar.getByRole('button', { name: 'Clear' }).click();
+  ok(JSON.stringify(mock.db.workouts.filter((row) => row.client_id === caseyRow.id)) === selectionCaseyAfterCopy &&
+    workoutWrites() === selectionWritesAfterCopy,
+    'selection copy: a blocked repeat creates no duplicate and sends no extra writes');
+
+  // Move stays inside the current client: no target client selector, no source deletion.
+  await selectDays(SC, ['Mon', 'Wed']);
+  await selectionToolbar.getByText('2 selected', { exact: true }).waitFor();
+  await selectionToolbar.getByRole('button', { name: 'Move selected' }).click();
+  const selectionMoveDialog = SC.getByRole('dialog', { name: 'Move selected workouts' });
+  await selectionMoveDialog.waitFor();
+  ok(await selectionMoveDialog.getByText('Move removes the selected workout(s) from their current day only when every destination is empty.', { exact: true }).isVisible() &&
+    await selectionMoveDialog.getByText(/Move stays in this client.s program\. A cross-client Move is not offered\./).isVisible(),
+    'selection move: the dialog states the all-or-nothing rule and stays inside the current client');
+  ok(await selectionMoveDialog.getByLabel('Target client').count() === 0,
+    'selection move: no target client selector is offered (no cross-client move)');
+  await selectionMoveDialog.getByRole('button', { name: 'Cancel' }).click();
+  await selectionToolbar.getByRole('button', { name: 'Clear' }).click();
+  ok(JSON.stringify(mock.db.workouts.filter((row) => row.client_id === ryanRow.id)) === selectionRyanBefore &&
+    !mock.log.slice(selectionLogStart).some((entry) => entry.startsWith('DELETE ')),
+    'selection move: opening the move dialog deletes nothing and leaves the source byte-for-byte');
+
+  SC.errors.forEach((error) => C.errors.push(error));
+  await settle(SC.context());
+  await SC.close();
+
+  // A fresh session reads the copied workouts back from the server.
+  const SD = await newRecoveryPage();
+  await openNamedBuilder(SD, 'Casey Pri');
+  await showWeek(SD, selectionTargetMon);
+  ok((await SD.locator(`[data-day-date="${selectionTargetMon}"]`).getByText('Selection Copy Mon').count()) === 1 &&
+    (await SD.locator(`[data-day-date="${selectionTargetTue}"]`).getByText('Selection Copy Tue').count()) === 1 &&
+    (await SD.locator(`[data-day-date="${selectionTargetWed}"]`).getByText('Coach Kept Wed').count()) === 1,
+    'selection copy: a fresh session reads the copied workouts back from the server');
+  ok(JSON.stringify(mock.db.workouts.filter((row) => row.client_id === ryanRow.id)) === selectionRyanBefore &&
+    JSON.stringify(mock.db.workouts.find((row) => row.id === 'sel-dest-wed')) === selectionOccupiedBefore,
+    'selection copy: after reload the source client and the occupied day still match their original bytes');
+  SD.errors.forEach((error) => C.errors.push(error));
+  await settle(SD.context());
+  await SD.close();
 
   // layout
   for (const [n, p] of [['client', R], ['stranger', S], ['reset', F]]) {

@@ -1,3 +1,5 @@
+> **Historical handoff snapshot — 2026-12-26.** The PR #95 / `5ecb7a6` candidate and November 13 catalog below are historical evidence, not the current `main` or current Contabo release. The project owner reports current Production on Contabo (`app.pure-function.com`); its live pointer and current backup/restore state have not yet been independently verified. Do not execute the old handoff steps or infer current Production readiness from these receipts. Use the standalone read-only inventory command documented in `CONTABO_RELEASE_PROCEDURE.md` first.
+
 # Phase 1 release handoff
 
 **Status: HOLD for production approval.** This package changes acceptance tooling and documentation only. The application candidate is the tree originally reviewed at `5ecb7a609a021d286617575c3a22cc71eed42923` (PR #95). The approved Body Assessment and all production accounts stay at their baseline.

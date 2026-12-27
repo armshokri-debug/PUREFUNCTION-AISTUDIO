@@ -117,7 +117,7 @@ export function validateTrainingPlan(workouts: readonly Workout[], context: Trai
   const patterns = new Set<string>();
   let missingMetadata = false;
   for (const workout of workouts) for (const block of workout.blocks) {
-    const detail = exercise(block.exerciseId);
+    const detail = block.classification ?? exercise(block.exerciseId);
     if (detail?.pattern) patterns.add(normalize(detail.pattern));
     else missingMetadata = true;
     for (const limit of context.limitations) {

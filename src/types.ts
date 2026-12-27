@@ -221,6 +221,7 @@ export interface SetLog {
 }
 
 export interface WorkoutBlock {
+  classification?: Pick<Exercise, 'pattern' | 'bodyPart' | 'equipment' | 'plane' | 'phase'>;
   id: string;
   exerciseId: string;
   name: string;

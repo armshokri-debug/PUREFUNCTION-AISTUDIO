@@ -69,3 +69,26 @@ export function applyProgramTemplate(
   });
   return { clients: next, copied, skipped };
 }
+
+/** Copies one template workout into one client's calendar on the chosen date.
+ * It rides the same safe append path as a full template apply: an occupied
+ * destination day is skipped and never overwritten, results on that day are
+ * untouched, and the template itself stays unchanged. */
+export function copyTemplateWorkoutToClient(
+  clients: ClientProfile[], template: ProgramTemplate, dayOffset: number, clientId: string, date: string
+): { clients: ClientProfile[]; copied: number; skipped: number } {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || addDays(date, 0) !== date) throw new Error('Choose a valid date.');
+  const day = (template.days ?? []).find(d => d.offset === dayOffset);
+  if (!day) throw new Error('Choose a workout from this template.');
+  let copied = 0, skipped = 0;
+  const next = clients.map((client) => {
+    if (client.id !== clientId) return client;
+    const result = appendWorkoutSessions(client, [{
+      from: day.workout, toDate: date, key: `template:${template.id}:${date}:${day.workout.id}`
+    }]);
+    copied += result.copied;
+    skipped += result.skipped;
+    return result.client;
+  });
+  return { clients: next, copied, skipped };
+}

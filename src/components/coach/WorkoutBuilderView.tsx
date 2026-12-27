@@ -1,3 +1,5 @@
+import type { CustomExerciseClassification } from '../../lib/workouts';
+
 import { scrollToWorkspaceControl } from '../../lib/useNavigationEntrance';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -17,7 +19,7 @@ import {
   X,
   AlertTriangle
 } from 'lucide-react';
-import { ClientProfile, Exercise, Workout, WorkoutBlock } from '../../types';
+import { BODY_PARTS, ClientProfile, EQUIPMENT, Exercise, PATTERNS, Workout, WorkoutBlock } from '../../types';
 import type { SyncState } from '../../cloud/useClientsStore';
 import { searchExercises, useExerciseLibrary } from '../../state/ExerciseLibrary';
 import { MUSCLE_GROUPS, equipmentTypeOf, groupOf } from '../../lib/exerciseSearch';
@@ -31,17 +33,22 @@ import { WorkoutCoachAttribution } from '../WorkoutCoachAttribution';
 import { safeCoachDisplayName } from '../../cloud/workoutCoachLabels';
 import {
   addDays,
+  applyBlockPatch,
+  applyCustomEditor,
   blankWorkout,
+  blockHasRecordedResults,
+  blockIsReplaceable,
   copyWeek,
-  hasSetDuration,
   copyWorkouts,
-  customWorkoutBlock,
   dayShort,
   defaultBlockFor,
   effectiveStatus,
   formatDate,
   formatPerformance,
   formatWeekRange,
+  hasDuplicateBlockName,
+  hasEditedLoads,
+  hasResults,
   lastPerformance,
   parseReps,
   workoutExerciseGroups,
@@ -57,6 +64,12 @@ import {
   weekDates,
   workoutOn
 } from '../../lib/workouts';
+import {
+  copyWorkoutSelection,
+  moveWorkoutSelection,
+  type WorkoutSelectionOutcome,
+  type WorkoutSelectionPair
+} from '../../lib/workoutSelection';
 
 interface WorkoutBuilderViewProps {
   clients: ClientProfile[];
@@ -66,6 +79,14 @@ interface WorkoutBuilderViewProps {
   syncState?: SyncState;
   /** An explicit user retry (Save now / Retry save) also re-attempts records held for review. */
   onFlush?: (options?: { includeHeld?: boolean }) => Promise<boolean>;
+  /** Clients the batch Copy dialog may target; defaults to `clients`. */
+  copyTargets?: ClientProfile[];
+  /** Copies a selection into another client's calendar, loading that client first. */
+  onCopyWorkoutSelection?: (
+    sourceClientId: string,
+    targetClientId: string,
+    pairs: WorkoutSelectionPair[]
+  ) => Promise<WorkoutSelectionOutcome>;
 }
 
 const card = 'bg-white rounded-2xl shadow-[0_2px_14px_rgba(0,0,0,0.04)] border border-gray-100';
@@ -106,6 +127,94 @@ const RepsInput: React.FC<{ value: string; onCommit: (text: string) => void }> =
     onBlur={() => { if (draft !== value) onCommit(draft); }}
     onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} />;
 };
+const classificationOptions = [PATTERNS as readonly string[], BODY_PARTS as readonly string[], EQUIPMENT as readonly string[]];
+function Classification({ label, value, change }: { label: string; value: CustomExerciseClassification; change: (next: CustomExerciseClassification) => void }) {
+  return <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 min-w-0">
+    {(['pattern', 'bodyPart', 'equipment'] as const).map((key,i) => <label key={key} className="text-xs min-w-0">{['Pattern (required for new)','Body part','Equipment'][i]}
+      <select aria-label={`${label} ${key}`} className="block w-full min-w-0 min-h-[44px] text-base rounded-lg border bg-white" value={value[key] ?? ''}
+        onChange={e => change({ ...value, [key]: e.target.value || undefined } as CustomExerciseClassification)}>
+        <option value="">{['Choose or reuse','Full Body / reuse','Other / reuse'][i]}</option>
+        {classificationOptions[i].map(option => <option key={option}>{option}</option>)}
+      </select></label>)}
+  </div>;
+}
+const CustomExerciseForm: React.FC<{
+  block?: WorkoutBlock;
+  /** Throws a message for a validation failure; returns false when the workout
+   * changed underneath the form, so the coach can reopen it safely. */
+  onSave: (draft: { name: string; notes: string; sets: number; reps: string }, fields: CustomExerciseClassification) => Promise<boolean>;
+  onCancel: () => void;
+}> = ({ block, onSave, onCancel }) => {
+  const [fields, setFields] = useState<CustomExerciseClassification>({});
+  const [busy, setBusy] = useState(false);
+  const [name, setName] = useState(block?.name ?? '');
+  const [notes, setNotes] = useState(block?.notes ?? '');
+  const [sets, setSets] = useState(String(block?.sets ?? 3));
+  const [reps, setReps] = useState(block?.reps ?? '8-10');
+  const [error, setError] = useState('');
+  return (
+    <form
+      className="my-3 space-y-2 rounded-xl border border-gray-200 bg-gray-50 p-3"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (busy) return;
+        setBusy(true);
+        try {
+          const count = Number(sets);
+          const prescription = reps.trim();
+          if (!Number.isInteger(count) || count < 1 || count > 20) {
+            throw new Error('Enter 1–20 sets.');
+          }
+          if (!prescription || prescription.length > 80) {
+            throw new Error('Enter a repetition or duration target, such as 8-10 or 30s.');
+          }
+          if (!await onSave({ name, notes, sets: count, reps: prescription }, fields)) {
+            setError('The workout changed. Close this form and try again.');
+            return;
+          }
+          setError('');
+        } catch (issue) {
+          setError(issue instanceof Error ? issue.message : 'Invalid exercise');
+        } finally { setBusy(false); }
+      }}
+    >
+      <fieldset disabled={busy} className="space-y-2 min-w-0">
+      <p className="text-xs font-semibold text-gray-700">Names and classification are shared in Library. Instructions stay in this workout.</p>
+      <Classification label="Daily" value={fields} change={setFields} />
+      <label className="block text-xs font-medium text-gray-600">
+        Exercise name
+        <input aria-label="Custom exercise name" value={name} onChange={(e) => setName(e.target.value)}
+          maxLength={120} required className={numInput} />
+      </label>
+      <label className="block text-xs font-medium text-gray-600">
+        Instructions
+        <textarea aria-label="Custom exercise instructions" value={notes} onChange={(e) => setNotes(e.target.value)}
+          rows={2} className={numInput} />
+      </label>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="block text-xs font-medium text-gray-600">
+          Sets
+          <input aria-label="Custom exercise sets" value={sets} onChange={(e) => setSets(e.target.value)}
+            inputMode="numeric" className={numInput} />
+        </label>
+        <label className="block text-xs font-medium text-gray-600">
+          Reps or duration
+          <input aria-label="Custom exercise reps or duration" value={reps} onChange={(e) => setReps(e.target.value)}
+            placeholder="8-10 or 30s" className={numInput} />
+        </label>
+      </div>
+      {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" className="min-h-[44px] rounded-lg bg-[#111827] px-3 text-sm font-semibold text-white">
+          {block ? 'Save replacement' : 'Add custom exercise'}
+        </button>
+        <button type="button" onClick={onCancel} className="min-h-[44px] px-3 text-sm text-gray-600">Cancel</button>
+      </div>
+      </fieldset>
+    </form>
+  );
+};
+
 function savedWorkoutDate(clientId: string, fallback: string): string {
   try {
     const value = sessionStorage.getItem(`pf.workout.date.${clientId}`);
@@ -119,19 +228,23 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
   onSelectClientId,
   onUpdateClient,
   syncState,
-  onFlush
+  onFlush,
+  copyTargets,
+  onCopyWorkoutSelection
 }) => {
   const today = todayISO();
-  const { exercises, getExercise } = useExerciseLibrary();
+  const { exercises, getExercise, ensureExercise } = useExerciseLibrary();
   const [selectedDate, setSelectedDate] = useState(() => savedWorkoutDate(client.id, today));
   const [weekStart, setWeekStart] = useState(() => startOfWeek(savedWorkoutDate(client.id, today)));
-  useEffect(() => {
-    const date = savedWorkoutDate(client.id, todayISO());
-    setSelectedDate(date);
-    setWeekStart(startOfWeek(date));
-  }, [client.id]);
+  /** The workout and movement the custom form belongs to; nothing is written
+   * until the form is submitted and revalidated against the latest client. */
+  const [customEditor, setCustomEditor] = useState<{ clientId: string; date: string; workoutId: string; blockId?: string } | null>(null);
+  const [quickClass, setQuickClass] = useState<CustomExerciseClassification>({});
+  const [quickBusy, setQuickBusy] = useState(false);
   const selectDate = (date: string) => {
     setSelectedDate(date);
+    // A form opened on another day must never be applied to this one.
+    setCustomEditor(null);
     try { sessionStorage.setItem(`pf.workout.date.${client.id}`, date); } catch { /* storage unavailable */ }
   };
   const [resultWorkoutId, setResultWorkoutId] = useState<string | null>(null);
@@ -141,13 +254,35 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
   const [isDragOver, setIsDragOver] = useState(false);
   const [toast, setToast] = useState<{ text: string; warn?: boolean } | null>(null);
   const [copyTo, setCopyTo] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  /** The exact session the coach confirmed deleting. A changed client, date or
+   * session makes the old confirmation stale, so it can never delete another day. */
+  const [deleteTarget, setDeleteTarget] = useState<{ clientId: string; date: string; workoutId: string } | null>(null);
+  /** A changed client starts on that client's own day with no stale copy or delete prompt. */
+  useEffect(() => {
+    const date = savedWorkoutDate(client.id, todayISO());
+    setSelectedDate(date);
+    setWeekStart(startOfWeek(date));
+    setCustomEditor(null);
+    setCopyTo(null);
+    setDeleteTarget(null);
+    setResultWorkoutId(null);
+  }, [client.id]);
   const libraryRef = useRef<HTMLDivElement>(null);
   const latestClientRef = useRef(client);
   latestClientRef.current = client;
 
   const days = weekDates(weekStart);
   const workout = workoutOn(client, selectedDate);
+  /** The chosen copy destination decides whether an explicit replace is offered. */
+  const copyDestination = copyTo ? workoutOn(client, copyTo) : undefined;
+  const copyDestinationReplaceable = Boolean(
+    copyDestination && !hasResults(copyDestination) && !hasEditedLoads(copyDestination)
+  );
+  /** Only the exact client, day and session the coach asked to delete can be deleted. */
+  const deletePending = Boolean(
+    deleteTarget && workout && deleteTarget.clientId === client.id &&
+    deleteTarget.date === selectedDate && deleteTarget.workoutId === workout.id
+  );
 
   const results = useMemo(
     () => searchExercises(exercises, search, { group: bodyPart }),
@@ -157,6 +292,11 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
   const customAvailable = customName.length >= 2 && customName.length <= 120 &&
     !exercises.some((e) => e.name.trim().toLowerCase() === customName.toLowerCase());
   const previewExercise = videoPreviewId ? getExercise(videoPreviewId) : undefined;
+  /** Destination choices for batch copy: only clients the coach may open here. */
+  const selectionCopyTargets = useMemo(() => {
+    const list = copyTargets && copyTargets.length > 0 ? copyTargets : clients;
+    return list.some((c) => c.id === client.id) ? list : [client, ...list];
+  }, [copyTargets, clients, client]);
 
   const flash = (text: string, warn = false) => {
     setToast({ text, warn });
@@ -168,7 +308,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
     setWeekStart(ws);
     const dow = (parseISODate(selectedDate).getDay() + 6) % 7;
     selectDate(addDays(ws, dow));
-    setConfirmDelete(false);
+    setDeleteTarget(null);
     setCopyTo(null);
   };
 
@@ -194,25 +334,9 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
   const patchBlock = (blockId: string, patch: Partial<WorkoutBlock>) => {
     const currentWorkout = workoutOn(latestClientRef.current, selectedDate);
     if (!currentWorkout) return;
-    saveWorkout({
-      ...currentWorkout,
-      blocks: currentWorkout.blocks.map((b) => {
-        if (b.id !== blockId) return b;
-        const next = { ...b, ...patch };
-        if (patch.sets !== undefined || patch.loadKg !== undefined) {
-          const minLogged = next.loggedSets.reduce(
-            (max, s, idx) => (s.completed || s.reps != null || hasSetDuration(s) ? idx + 1 : max),
-            0
-          );
-          const sets = resizeSets(next.loggedSets, Math.max(next.sets, minLogged), next.loadKg || null);
-          next.loggedSets =
-            patch.loadKg !== undefined
-              ? sets.map((s) => (s.completed ? s : { ...s, kg: next.loadKg || null }))
-              : sets;
-        }
-        return next;
-      })
-    });
+    // applyBlockPatch keeps every completed or partially logged set (and its own
+    // recorded load) intact when the prescribed sets or load change.
+    saveWorkout(applyBlockPatch(currentWorkout, blockId, patch));
   };
 
   const addExercise = (exercise: Exercise) => {
@@ -230,17 +354,57 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
     flash(`Added ${exercise.name} to ${formatDate(selectedDate, { weekday: true })}`);
   };
 
-  const addCustomExercise = (name: string) => {
+  const addCustomExercise = async (name: string, fields: CustomExerciseClassification) => {
+    if (quickBusy || !customAvailable) return;
+    setQuickBusy(true);
     try {
-      const block = customWorkoutBlock(name);
+      const exercise = await ensureExercise(name, fields);
+      const block = defaultBlockFor(exercise);
       const latestClient = latestClientRef.current;
       const base = workoutOn(latestClient, selectedDate) ?? blankWorkout(selectedDate);
       saveWorkout({ ...base, blocks: [...base.blocks, block] });
       setSearch('');
-      flash(`Added ${block.name} to this workout (not the shared library)`);
+      setQuickClass({});
+      flash(`Added ${block.name} to this workout and Library`);
     } catch (error) {
       flash(error instanceof Error ? error.message : 'Invalid exercise name', true);
+    } finally { setQuickBusy(false); }
+  };
+
+  /** Applies the custom form to the latest client, never to the snapshot the
+   * form was opened with: applyCustomEditor re-checks the workout, movement
+   * and recorded results against the latest state, so a changed client, date,
+   * removed workout or newly recorded result stops the write instead of
+   * overwriting what arrived in between. */
+  const saveCustomEditor = async (draft: { name: string; notes: string; sets: number; reps: string }, fields: CustomExerciseClassification): Promise<boolean> => {
+    if (!customEditor || customEditor.clientId !== client.id || customEditor.date !== selectedDate) return false;
+    const current = latestClientRef.current?.workouts?.find(w => w.id === customEditor.workoutId && w.date === customEditor.date);
+    const currentBlock = current?.blocks.find(b => b.id === customEditor.blockId);
+    if (!current || (customEditor.blockId && !currentBlock)) { setCustomEditor(null); return false; }
+    if (currentBlock && blockHasRecordedResults(currentBlock) && !blockIsReplaceable(current, currentBlock)) {
+      throw new Error('This exercise already has recorded results, so it cannot be replaced.');
     }
+    if (hasDuplicateBlockName(current.blocks, draft.name, customEditor.blockId)) {
+      throw new Error(`“${draft.name.trim().replace(/\s+/g, ' ')}” is already in this workout. Edit that exercise instead.`);
+    }
+    const resolved = await ensureExercise(draft.name, fields);
+    const result = applyCustomEditor(latestClientRef.current?.workouts, customEditor, draft, resolved);
+    if (!result.ok) {
+      if (result.reason === 'duplicate-name') {
+        throw new Error(`“${draft.name.trim().replace(/\s+/g, ' ')}” is already in this workout. Edit that exercise instead.`);
+      }
+      if (result.reason === 'block-has-results') {
+        throw new Error('This exercise already has recorded results, so it cannot be replaced.');
+      }
+      return false;
+    }
+    saveWorkout(result.workout);
+    const freshName = draft.name.trim().replace(/\s+/g, ' ');
+    flash(customEditor.blockId
+      ? `Replaced in this workout (${formatDate(selectedDate, { weekday: true })})`
+      : `Added ${freshName} to this workout and Library`);
+    setCustomEditor(null);
+    return true;
   };
 
   const moveBlock = (index: number, dir: -1 | 1) => {
@@ -257,6 +421,15 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
   const removeBlock = (blockId: string) => {
     const currentWorkout = workoutOn(latestClientRef.current, selectedDate);
     if (!currentWorkout) return;
+    const target = currentWorkout.blocks.find((b) => b.id === blockId);
+    if (!target) return;
+    // Removing a movement that already carries a logged or partially logged set,
+    // a timed result, an entered load, RPE, pain or a client note would erase
+    // the client's record, so the movement is kept instead.
+    if (blockHasRecordedResults(target)) {
+      flash(`${target.name} already has recorded results — it was not removed.`, true);
+      return;
+    }
     const blocks = currentWorkout.blocks.filter((b) => b.id !== blockId);
     if (blocks[0]?.supersetWithPrevious) blocks[0] = { ...blocks[0], supersetWithPrevious: false };
     saveWorkout({ ...currentWorkout, blocks });
@@ -278,16 +451,32 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
     );
   };
 
-  const handleCopyDay = () => {
-    const currentWorkout = workoutOn(latestClientRef.current, selectedDate);
+  /** Default copy never touches an occupied day. Only the coach's explicit
+   * "Replace plan" action replaces an unlogged planned day, and results always
+   * stay protected. */
+  const handleCopyDay = (replace = false) => {
+    const latest = latestClientRef.current;
+    const currentWorkout = workoutOn(latest, selectedDate);
     if (!currentWorkout || !copyTo) return;
-    const r = copyWorkouts(latestClientRef.current, [{ from: currentWorkout, toDate: copyTo }]);
-    if (r.skipped) {
-      flash(`${formatDate(copyTo, { weekday: true })} already has logged results — not overwritten.`, true);
+    const label = formatDate(copyTo, { weekday: true });
+    if (copyTo === selectedDate) {
+      flash('Choose another date.', true);
+      return;
+    }
+    const existing = workoutOn(latest, copyTo);
+    const r = copyWorkouts(latest, [{ from: currentWorkout, toDate: copyTo }], replace);
+    if (r.copied === 0) {
+      if (existing && (hasResults(existing) || hasEditedLoads(existing))) {
+        flash(`${label} already has client results — nothing was overwritten.`, true);
+      } else if (existing) {
+        flash(`${label} already has a workout — nothing was overwritten.`, true);
+      } else {
+        flash('Nothing was copied.', true);
+      }
       return;
     }
     commitClient(r.client);
-    flash(`Copied to ${formatDate(copyTo, { weekday: true })}`);
+    flash(replace ? `Replaced ${label} with a copy` : `Copied to ${label}`);
     setCopyTo(null);
   };
 
@@ -299,20 +488,55 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
       return 'blocked-sync';
     }
     const result = transferWorkout(latestClientRef.current, fromDate, toDate, mode, replaceExisting);
+    const label = formatDate(toDate, { weekday: true });
     if (result.status === 'done') {
       commitClient(result.client);
-      flash(`${mode === 'copy' ? 'Copied' : 'Moved'} workout to ${formatDate(toDate, { weekday: true })} · changes saving`);
+      flash(`${mode === 'copy' ? 'Copied' : 'Moved'} workout to ${label} · changes saving`);
+    } else if (result.status === 'destination-occupied' && mode === 'move') {
+      // Moving onto an occupied day would delete that day before the moved
+      // workout is confirmed. Until the transfer is one atomic operation it is
+      // refused before any local change; Copy can replace a planned day instead.
+      flash(`${label} already has a workout. Move to an empty day, or use Copy to replace it.`, true);
     } else if (result.status !== 'destination-occupied') {
       const explanations: Record<Exclude<WorkoutTransferStatus, 'done' | 'destination-occupied'>, string> = {
         'same-day': 'Choose another date.',
         'missing-source': 'The source workout is no longer available.',
         'source-protected': 'Completed or logged workouts cannot be moved. Use Copy to reuse the plan.',
-        'destination-protected': 'This day has client results and cannot be overwritten.',
+        'destination-protected': 'This day has client results or edited loads and cannot be overwritten.',
         'blocked-sync': 'Saving is unavailable. Try again after reconnecting.'
       };
       flash(explanations[result.status], true);
     }
     return result.status;
+  };
+
+  /** Batch copy of the days selected on the board: same client locally, another
+   * client through the parent handler (which loads that client and flushes). */
+  const handleBoardCopySelection = async (
+    pairs: WorkoutSelectionPair[],
+    targetClientId: string
+  ): Promise<WorkoutSelectionOutcome> => {
+    const latest = latestClientRef.current;
+    if (targetClientId === latest.id) {
+      const result = copyWorkoutSelection(latest, latest, pairs);
+      if (result.changed > 0) commitClient(result.client);
+      return result;
+    }
+    if (!onCopyWorkoutSelection) return { changed: 0, skipped: pairs.length, blockers: [] };
+    const result = await onCopyWorkoutSelection(latest.id, targetClientId, pairs);
+    if (result.changed > 0 && onFlush) {
+      const saved = await onFlush();
+      if (!saved) throw new Error('Workouts could not be saved to the server yet. Retry save before leaving.');
+    }
+    return result;
+  };
+
+  /** All-or-nothing batch move inside this client only; a blocked pair changes nothing. */
+  const handleBoardMoveSelection = (pairs: WorkoutSelectionPair[]): WorkoutSelectionOutcome => {
+    const latest = latestClientRef.current;
+    const result = moveWorkoutSelection(latest, pairs);
+    if (result.changed > 0) commitClient(result.client);
+    return result;
   };
 
   const groups = workout ? workoutExerciseGroups(workout.blocks) : [];
@@ -405,7 +629,11 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
             { label: 'Replace next week with a copy', onSelect: () => handleCopyWeek(true) },
             ...(workout ? [
               { label: 'Copy workout to date', onSelect: () => setCopyTo(addDays(selectedDate, 7)) },
-              { label: 'Delete workout', onSelect: () => setConfirmDelete(true), destructive: true }
+              {
+                label: 'Delete workout',
+                onSelect: () => setDeleteTarget({ clientId: client.id, date: selectedDate, workoutId: workout.id }),
+                destructive: true
+              }
             ] : [])
           ]} />
         </div>
@@ -416,12 +644,15 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
         days={days}
         selectedDate={selectedDate}
         today={today}
+        copyTargets={selectionCopyTargets}
         onSelectDate={(d) => {
           selectDate(d);
-          setConfirmDelete(false);
+          setDeleteTarget(null);
           setCopyTo(null);
         }}
         onTransfer={handleWeeklyTransfer}
+        onCopySelection={handleBoardCopySelection}
+        onMoveSelection={handleBoardMoveSelection}
       />
 
       {toast && (
@@ -479,10 +710,15 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                 {workoutOn(client, addDays(selectedDate, -7)) && (
                   <button
                     onClick={() => {
-                      const r = copyWorkouts(client, [
-                        { from: workoutOn(client, addDays(selectedDate, -7))!, toDate: selectedDate }
-                      ]);
-                      onUpdateClient(r.client);
+                      const latest = latestClientRef.current;
+                      const source = workoutOn(latest, addDays(selectedDate, -7));
+                      if (!source) return;
+                      const r = copyWorkouts(latest, [{ from: source, toDate: selectedDate }]);
+                      if (r.copied === 0) {
+                        flash('Nothing was copied — this day changed.', true);
+                        return;
+                      }
+                      commitClient(r.client);
                       flash('Repeated last week’s workout');
                     }}
                     className="inline-flex items-center gap-2 bg-white border border-gray-200 text-sm font-medium px-4 py-2.5 rounded-xl cursor-pointer"
@@ -572,7 +808,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                           </span>
                           <div className="min-w-0">
                             <div className="text-sm sm:text-base font-semibold text-[#111827] leading-snug">{b.name}</div>
-                            {b.exerciseId.startsWith('manual:') && <div className="text-[11px] text-gray-500 mt-0.5">Custom exercise</div>}
+                            {(getExercise(b.exerciseId)?.isCustom || b.exerciseId.startsWith('manual:')) && <div className="text-[11px] text-gray-500 mt-0.5">Custom exercise</div>}
                             {parseReps(b.reps).kind === 'time' && (
                               <div className="mt-0.5 inline-flex items-center rounded-full bg-[#FFF4CF] px-2 py-0.5 text-[10px] font-bold text-[#92400E]" role="status">
                                 Time-based — the client logs duration per set
@@ -611,7 +847,9 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                           <button onClick={() => moveBlock(i, 1)} disabled={i === workout.blocks.length - 1} aria-label="Move down" className="p-1.5 rounded-lg text-gray-400 hover:text-[#111827] disabled:opacity-30 cursor-pointer">
                             <ArrowDown className="w-4 h-4" />
                           </button>
-                          <button onClick={() => removeBlock(b.id)} aria-label="Remove exercise" className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 cursor-pointer">
+                          <button onClick={() => removeBlock(b.id)} aria-label="Remove exercise"
+                            title={blockHasRecordedResults(b) ? 'Recorded results protect this exercise' : 'Remove exercise'}
+                            className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 cursor-pointer">
                             <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
@@ -666,6 +904,21 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                         className="w-full text-base sm:text-xs text-gray-700 bg-gray-50 border border-gray-100 rounded-lg px-3 py-2 focus:outline-none focus:border-gray-300"
                       />
 
+                      {blockIsReplaceable(workout, b) && (
+                        <button
+                          type="button"
+                          aria-label={`Edit or replace ${b.name} in this workout`}
+                          onClick={() => setCustomEditor({ clientId: client.id, date: selectedDate, workoutId: workout.id, blockId: b.id })}
+                          className="mt-2 min-h-[44px] rounded-lg px-2 text-xs font-semibold text-gray-700 hover:bg-gray-100"
+                        >
+                          Edit / replace in this workout
+                        </button>
+                      )}
+                      {customEditor && customEditor.clientId === client.id && customEditor.date === selectedDate &&
+                        customEditor.workoutId === workout.id && customEditor.blockId === b.id && (
+                        <CustomExerciseForm key={b.id} block={b} onSave={saveCustomEditor} onCancel={() => setCustomEditor(null)} />
+                      )}
+
                       {/* Client results */}
                       {(done.length > 0 || b.pain || b.clientNote) && (
                         <div className="mt-2.5 text-xs text-[#111827] bg-[#F9FAFB] rounded-lg px-3 py-2">
@@ -682,6 +935,21 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                   );
                 })}
               </div>
+
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCustomEditor({ clientId: client.id, date: selectedDate, workoutId: workout.id })}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#FFC809] px-3 text-sm font-semibold text-[#111827]"
+                >
+                  <Plus className="w-4 h-4" /> Custom Exercise
+                </button>
+                <span className="text-[11px] text-gray-500">Name, classification and instructions · saved to your Library</span>
+              </div>
+              {customEditor && customEditor.clientId === client.id && customEditor.date === selectedDate &&
+                customEditor.workoutId === workout.id && !customEditor.blockId && (
+                <CustomExerciseForm key={`${workout.id}:${selectedDate}`} onSave={saveCustomEditor} onCancel={() => setCustomEditor(null)} />
+              )}
 
               <button
                 onClick={() => scrollToWorkspaceControl(libraryRef.current)}
@@ -711,23 +979,39 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                   <span className="inline-flex flex-wrap items-center gap-1.5">
                     <input type="date" value={copyTo} onChange={(e) => setCopyTo(e.target.value)}
                       aria-label="Copy to date" className="border border-gray-200 rounded-lg px-2 py-1.5 text-base sm:text-sm" />
-                    <button onClick={handleCopyDay} disabled={!copyTo || copyTo === selectedDate}
+                    <button onClick={() => handleCopyDay(false)} disabled={!copyTo || copyTo === selectedDate}
                       className="min-h-[44px] px-3 rounded-lg text-sm font-semibold bg-[#111827] text-white disabled:opacity-40">Copy</button>
+                    {copyDestinationReplaceable && (
+                      <button onClick={() => handleCopyDay(true)} disabled={copyTo === selectedDate}
+                        className="min-h-[44px] px-3 rounded-lg text-sm font-semibold bg-white border border-gray-200 text-[#111827] disabled:opacity-40">Replace plan</button>
+                    )}
                     <button onClick={() => setCopyTo(null)} aria-label="Cancel copy"
                       className="min-h-[44px] px-2 text-gray-500"><X className="w-4 h-4" /></button>
                   </span>
                 )}
                 <span className="flex-1" />
-                {confirmDelete && (
+                {deletePending && workout && (
                   <div className="inline-flex flex-wrap items-center gap-2">
+                    {hasResults(workout) && (
+                      <span className="text-xs font-semibold text-red-700">
+                        This session has recorded results. Deleting removes them permanently.
+                      </span>
+                    )}
                     <button onClick={() => {
-                      commitClient(removeWorkout(latestClientRef.current, workout.id));
-                      setConfirmDelete(false);
+                      const latest = latestClientRef.current;
+                      const current = workoutOn(latest, selectedDate);
+                      if (!current || current.id !== deleteTarget?.workoutId) {
+                        setDeleteTarget(null);
+                        flash('The workout changed — nothing was deleted.', true);
+                        return;
+                      }
+                      commitClient(removeWorkout(latest, current.id));
+                      setDeleteTarget(null);
                       flash('Workout deleted');
                     }} className="min-h-[44px] rounded-xl bg-red-600 px-3 text-sm font-semibold text-white">
-                      Confirm delete workout
+                      {hasResults(workout) ? 'Delete workout and its results' : 'Confirm delete workout'}
                     </button>
-                    <button onClick={() => setConfirmDelete(false)}
+                    <button onClick={() => setDeleteTarget(null)}
                       className="min-h-[44px] px-2 text-sm text-gray-600">Cancel</button>
                   </div>
                 )}
@@ -777,14 +1061,17 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
           </label>
 
             {customAvailable && (
-              <button type="button" onClick={() => addCustomExercise(customName)}
-                className="w-full mt-2 rounded-xl border border-dashed border-[#D6AC32] bg-[#FFFDF5] p-3 text-left hover:border-[#92400E] cursor-pointer"
-                aria-label={`Add custom exercise ${customName}`}>
-                <span className="flex items-center gap-2 text-sm font-semibold text-[#111827]">
-                  <Plus className="w-4 h-4 text-[#92400E]" /> Add “{customName}” as a custom exercise
-                </span>
-                <span className="mt-1 block text-xs text-gray-600">Workout only</span>
-              </button>
+              <>
+                <Classification label="Quick" value={quickClass} change={setQuickClass} />
+                <button type="button" disabled={quickBusy} onClick={() => void addCustomExercise(customName, quickClass)}
+                  className="w-full mt-2 rounded-xl border border-dashed border-[#D6AC32] bg-[#FFFDF5] p-3 text-left hover:border-[#92400E] cursor-pointer"
+                  aria-label={`Add custom exercise ${customName}`}>
+                  <span className="flex items-center gap-2 text-sm font-semibold text-[#111827]">
+                    <Plus className="w-4 h-4 text-[#92400E]" /> Add “{customName}” as a custom exercise
+                  </span>
+                  <span className="mt-1 block text-xs text-gray-600">Saved to your Library</span>
+                </button>
+              </>
             )}
           <div className="space-y-2 max-h-[560px] overflow-y-auto pr-1 -mr-1">
             {results.slice(0, LIST_LIMIT).map((ex) => (

@@ -1035,6 +1035,42 @@ async function measureOverflow(page) {
     (await page.locator('#program-template-preview').innerText()).includes('Lifecycle Week Template'),
     'lifecycle: saved template is available after signing in from a clean context'
   );
+
+  // 7. Copy one preview workout to a chosen client on a chosen date.
+  const occupiedBeforeCopy = JSON.stringify(mock.db.workouts.find(w => w.id === 'wo-lc-comp-mon'));
+  await page.getByRole('button', { name: 'Copy Lifecycle Core C to a client' }).click();
+  await page.getByLabel('Copy Lifecycle Core C to client').selectOption('client-syn-1');
+  const copyDate = addDaysISO(destMon, 1);
+  await page.getByLabel('Copy Lifecycle Core C to date').fill(copyDate);
+  await page.getByRole('button', { name: 'Copy workout', exact: true }).click();
+  await page.getByText(/Copied to Synthetic Athlete on/).waitFor();
+  let copiedRow = null;
+  for (let i = 0; i < 50; i++) {
+    copiedRow = mock.db.workouts.find((w) => w.client_id === 'client-syn-1' && w.date === copyDate);
+    if (copiedRow) break;
+    await page.waitForTimeout(100);
+  }
+  ok(
+    !!copiedRow && copiedRow.data.title === 'Lifecycle Core C' &&
+      copiedRow.data.status === 'planned' &&
+      copiedRow.data.blocks.some((b) => b.name === 'Pallof Press' && b.reps === '10') &&
+      copiedRow.data.blocks.every((b) => b.loggedSets.every((s) => !s.completed)),
+    'lifecycle: one preview workout copied to the chosen client and date with its exact prescription'
+  );
+  ok(
+    JSON.stringify(mock.db.workouts.find(w => w.id === 'wo-lc-comp-mon')) === occupiedBeforeCopy,
+    'lifecycle: an occupied destination day stays untouched by the single-workout copy'
+  );
+  // Copying the same workout to the same occupied day skips instead of overwriting.
+  await page.getByRole('button', { name: 'Copy Lifecycle Pull B to a client' }).click();
+  await page.getByLabel('Copy Lifecycle Pull B to client').selectOption('client-syn-1');
+  await page.getByLabel('Copy Lifecycle Pull B to date').fill(copyDate);
+  await page.getByRole('button', { name: 'Copy workout', exact: true }).click();
+  await page.getByText('That day already has a workout, so nothing was copied or overwritten.').waitFor();
+  ok(
+    mock.db.workouts.find((w) => w.client_id === 'client-syn-1' && w.date === copyDate).data.title === 'Lifecycle Core C',
+    'lifecycle: an occupied copy destination is skipped, not overwritten'
+  );
   await page.getByRole('button', { name: 'Hide preview' }).click();
   await page.getByLabel('Program for client').selectOption('client-syn-2');
   await page.getByRole('button', { name: 'Next week', exact: true }).click();

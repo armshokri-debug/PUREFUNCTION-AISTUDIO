@@ -1,6 +1,7 @@
 // Coach-only: email a client their invite link (verify_jwt = true).
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { APP_URL, CooldownTracker, sendTransactionalEmail } from '../_shared/email.ts';
+import { transactionalAppUrl } from '../_shared/app-url.ts';
 import { handleSendInvite } from './handler.ts';
 
 const inviteCooldown = new CooldownTracker();
@@ -12,7 +13,7 @@ Deno.serve(async (req) => {
   });
 
   return handleSendInvite(req, {
-    appUrl: APP_URL,
+    appUrl: transactionalAppUrl(APP_URL, url),
     cooldown: inviteCooldown,
     reserveAttempt: async (subject) => {
       const { data, error } = await admin.rpc('pf_reserve_api_budget', { p_scope: 'client_invite', p_subject: subject });

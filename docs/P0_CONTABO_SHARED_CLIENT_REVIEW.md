@@ -1,5 +1,8 @@
 # Contabo shared-client stabilization (review only)
 
+> **Historical baseline warning — 2026-12-26.** This review is pinned to signed release `ca83b59...` and is not a current Production inventory. The repository has advanced, and the project owner reports current Production on Contabo (`app.pure-function.com`). The live release pointer and catalog have not yet been independently re-verified in this workflow. Do not apply SQL or widen policies from this historical review; refresh the read-only live inventory and compare it with current `main` first.
+
+
 Baseline: signed active release ca83b59dec12e8477d6e161144ec3f45d9330617.
 The owner-provided read-only authorization catalog matched the signed release.
 The live catalog already provides contributing read/write access, delivering

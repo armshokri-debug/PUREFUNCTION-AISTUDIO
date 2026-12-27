@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { resolveAppUrl } from '../../../supabase/functions/_shared/app-url';
 import {
+  classifyMailFailure,
   CooldownTracker,
   DEFAULT_FROM,
   layout,
@@ -47,7 +48,7 @@ describe('Shared email-core (_shared/email-core.ts)', () => {
     });
     expect(safeHtml).not.toContain('<script>');
     expect(safeHtml).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
-    expect(safeHtml).toContain('href="https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/?join=client%40example.invalid"');
+    expect(safeHtml).toContain('href="https://app.pure-function.com/?join=client%40example.invalid"');
 
     const unsafeBtn = layout('Hello', ['Test'], {
       text: 'Bad',
@@ -137,6 +138,47 @@ describe('Shared email-core (_shared/email-core.ts)', () => {
       error: 'Email delivery could not be confirmed. Check your inbox before requesting another email.'
     });
   });
+
+  it('reports a refused mail key as a setup fault rather than a transient provider failure', async () => {
+    const err401 = await sendEmailWith(
+      {
+        apiKey: 'mock-key',
+        fetchImpl: (async () =>
+          new Response(JSON.stringify({ statusCode: 401, message: 'API key is invalid' }), { status: 401 })) as typeof fetch
+      },
+      'client@example.invalid',
+      'Test',
+      '<p>Hello</p>'
+    );
+    expect(err401).toEqual({
+      ok: false,
+      status: 503,
+      error: 'Email is not set up correctly: the mail service rejected the API key.'
+    });
+    // A refused key is a definite rejection, never an ambiguous delivery.
+    if (!err401.ok) expect(classifyMailFailure(err401)).toBe('mail_key_rejected');
+  });
+
+  it('keeps a provider rate limit as a rate limit even when the message mentions a key', async () => {
+    const limited = await sendEmailWith(
+      {
+        apiKey: 'mock-key',
+        fetchImpl: (async () =>
+          new Response(JSON.stringify({ statusCode: 429, message: 'Too many requests for this API key' }), {
+            status: 429
+          })) as typeof fetch
+      },
+      'client@example.invalid',
+      'Test',
+      '<p>Hello</p>'
+    );
+    expect(limited).toEqual({
+      ok: false,
+      status: 429,
+      error: 'Too many emails sent right now. Wait a moment and try again.'
+    });
+    if (!limited.ok) expect(classifyMailFailure(limited)).toBe('rate_limited');
+  });
 });
 
 describe('Route 1: send-invite (client invitation)', () => {
@@ -208,6 +250,10 @@ describe('Route 1: send-invite (client invitation)', () => {
       deps
     );
     expect(confirmedRes.status).toBe(409);
+    expect(await confirmedRes.json()).toEqual({
+      code: 'active_account',
+      error: 'This client already has an active account.'
+    });
     expect(deps.sendEmail).not.toHaveBeenCalled();
 
     // Provider error -> does NOT start cooldown and returns provider error
@@ -230,7 +276,7 @@ describe('Route 1: send-invite (client invitation)', () => {
     expect(html).toContain('The Pure Function Fitness team has invited you to start training.');
     expect(subject).not.toContain('Coach Armin');
     expect(html).not.toContain('Coach Armin');
-    expect(html).toContain('https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/?invite=invite-hash');
+    expect(html).toContain('https://app.pure-function.com/?invite=invite-hash');
     expect(html).not.toContain('verify=');
     expect(deps.deleteNewUser).toHaveBeenCalledWith('fresh-invite-uid');
 
@@ -285,6 +331,10 @@ describe('Route 1: send-invite (client invitation)', () => {
       deps
     );
     expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      code: 'email_in_use',
+      error: 'An account already exists for this email. Ask the client to sign in. Contact support if their training is missing.'
+    });
     expect(deps.generateInviteLink).not.toHaveBeenCalled();
     expect(deps.sendEmail).not.toHaveBeenCalled();
   });
@@ -324,6 +374,193 @@ describe('Route 1: send-invite (client invitation)', () => {
     expect(deps.getExistingAccount.mock.calls.map(([email]) => email))
       .toEqual(['person@gmail.com', 'person@googlemail.com']);
     expect(deps.generateInviteLink).not.toHaveBeenCalled();
+  });
+
+  it('refuses a missing or malformed client email before creating an account or sending mail', async () => {
+    const deps = baseDeps();
+    const invite = () =>
+      handleSendInvite(
+        postJson('https://fn.local/send-invite', { clientId: 'client-1' }, { Authorization: 'Bearer coach-jwt' }),
+        deps
+      );
+
+    deps.getOwnedClient.mockResolvedValueOnce({
+      id: 'client-1', email: '   ', coach_id: 'coach-1', data: { name: 'No Mail' }
+    });
+    const missing = await invite();
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toEqual({ error: 'This client needs a valid email address.' });
+
+    deps.getOwnedClient.mockResolvedValueOnce({
+      id: 'client-1', email: 'not-an-email', coach_id: 'coach-1', data: { name: 'Bad Mail' }
+    });
+    const malformed = await invite();
+    expect(malformed.status).toBe(400);
+    expect(deps.isClientAccountConfirmed).not.toHaveBeenCalled();
+    expect(deps.generateInviteLink).not.toHaveBeenCalled();
+    expect(deps.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the shared invite budget denies or cannot be read', async () => {
+    const denied = { ...baseDeps(), reserveAttempt: vi.fn(async () => false) };
+    const limited = await handleSendInvite(
+      postJson('https://fn.local/send-invite', { clientId: 'client-1' }, { Authorization: 'Bearer coach-jwt' }),
+      denied
+    );
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toEqual({ error: 'Invitation limit reached. Wait before trying again.' });
+    expect(denied.generateInviteLink).not.toHaveBeenCalled();
+    expect(denied.sendEmail).not.toHaveBeenCalled();
+
+    const unavailable = { ...baseDeps(), reserveAttempt: vi.fn(async () => { throw new Error('rpc missing'); }) };
+    const failed = await handleSendInvite(
+      postJson('https://fn.local/send-invite', { clientId: 'client-1' }, { Authorization: 'Bearer coach-jwt' }),
+      unavailable
+    );
+    expect(failed.status).toBe(503);
+    expect(await failed.json()).toEqual({ error: 'Invitation temporarily unavailable.' });
+    expect(unavailable.generateInviteLink).not.toHaveBeenCalled();
+    expect(unavailable.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('returns 503 without sending or cleaning up when the one-time invite link cannot be created', async () => {
+    const deps = baseDeps();
+    deps.generateInviteLink.mockResolvedValueOnce({
+      hashedToken: undefined, userId: undefined, error: { message: 'Auth unavailable' }
+    } as never);
+    const response = await handleSendInvite(
+      postJson('https://fn.local/send-invite', { clientId: 'client-1' }, { Authorization: 'Bearer coach-jwt' }),
+      deps
+    );
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: 'Could not create a secure invitation. Please try again.' });
+    expect(deps.sendEmail).not.toHaveBeenCalled();
+    expect(deps.deleteNewUser).not.toHaveBeenCalled();
+  });
+
+  it('keeps the provider refusal when rolling back a freshly created account also fails', async () => {
+    const deps = baseDeps();
+    deps.sendEmail.mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      error: 'Email works only to your own address until a domain is verified in Resend.'
+    });
+    deps.deleteNewUser.mockRejectedValueOnce(new Error('cleanup failed'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const response = await handleSendInvite(
+        postJson('https://fn.local/send-invite', { clientId: 'client-1' }, { Authorization: 'Bearer coach-jwt' }),
+        deps
+      );
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({
+        error: 'Email works only to your own address until a domain is verified in Resend.'
+      });
+      expect(warn).toHaveBeenCalledWith(JSON.stringify({ event: 'invite_cleanup_failed' }));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('names an unlinked existing account accurately instead of blaming a duplicate client record', async () => {
+    const deps = baseDeps();
+    const invite = () =>
+      handleSendInvite(
+        postJson('https://fn.local/send-invite', { clientId: 'client-1' }, { Authorization: 'Bearer coach-jwt' }),
+        deps
+      );
+
+    deps.getExistingAccount.mockResolvedValueOnce({
+      data: { email: 'athlete@example.invalid', confirmed: true, hasPassword: true, clientId: null },
+      error: null
+    });
+    const unlinked = await invite();
+    expect(unlinked.status).toBe(409);
+    expect(await unlinked.json()).toEqual({
+      code: 'unlinked_account',
+      error:
+        'An account already exists for this email but is not linked to this client. Ask the client to sign in, or contact support to link the account.'
+    });
+    expect(deps.generateMagicLink).not.toHaveBeenCalled();
+    expect(deps.sendEmail).not.toHaveBeenCalled();
+
+    deps.getExistingAccount.mockResolvedValueOnce({
+      data: { email: 'athlete@example.invalid', confirmed: false, hasPassword: false, clientId: 'client-other' },
+      error: null
+    });
+    const otherClient = await invite();
+    expect(otherClient.status).toBe(409);
+    expect(await otherClient.json()).toEqual({
+      code: 'linked_other_client',
+      error: 'This address is linked to a different client record. Review duplicate client emails before inviting.'
+    });
+    expect(deps.generateInviteLink).not.toHaveBeenCalled();
+    expect(deps.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('rejects an unknown session token and a missing client id before any lookup', async () => {
+    const deps = baseDeps();
+    const unknownToken = await handleSendInvite(
+      postJson('https://fn.local/send-invite', { clientId: 'client-1' }, { Authorization: 'Bearer stale-token' }),
+      deps
+    );
+    expect(unknownToken.status).toBe(401);
+    expect(await unknownToken.json()).toEqual({ error: 'Sign in again.' });
+    expect(deps.getCoachProfile).not.toHaveBeenCalled();
+
+    const noClient = await handleSendInvite(
+      postJson('https://fn.local/send-invite', { clientId: '   ' }, { Authorization: 'Bearer coach-jwt' }),
+      deps
+    );
+    expect(noClient.status).toBe(400);
+    expect(await noClient.json()).toEqual({ error: 'Save the client before sending an invite.' });
+    expect(deps.getOwnedClient).not.toHaveBeenCalled();
+    expect(deps.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('returns 503 without mail or cleanup when an unconfirmed resend cannot create its magic link', async () => {
+    const deps = baseDeps();
+    deps.getExistingAccount.mockResolvedValueOnce({
+      data: { email: 'athlete@example.invalid', confirmed: false, hasPassword: false, clientId: 'client-1' },
+      error: null
+    });
+    deps.generateMagicLink.mockResolvedValueOnce({ hashedToken: undefined, error: { message: 'Auth down' } } as never);
+    const response = await handleSendInvite(
+      postJson('https://fn.local/send-invite', { clientId: 'client-1' }, { Authorization: 'Bearer coach-jwt' }),
+      deps
+    );
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: 'Could not create a secure invitation. Please try again.' });
+    expect(deps.generateInviteLink).not.toHaveBeenCalled();
+    expect(deps.sendEmail).not.toHaveBeenCalled();
+    expect(deps.deleteNewUser).not.toHaveBeenCalled();
+  });
+
+  it('keeps an existing account and starts the cooldown when a resend outcome is unknown', async () => {
+    const deps = baseDeps();
+    deps.getExistingAccount.mockResolvedValue({
+      data: { email: 'athlete@example.invalid', confirmed: false, hasPassword: false, clientId: 'client-1' },
+      error: null
+    });
+    deps.sendEmail.mockResolvedValueOnce({
+      ok: false, status: 502, deliveryUnknown: true, error: 'Unknown delivery'
+    });
+    const invite = () =>
+      handleSendInvite(
+        postJson('https://fn.local/send-invite', { clientId: 'client-1' }, { Authorization: 'Bearer coach-jwt' }),
+        deps
+      );
+
+    const first = await invite();
+    expect(first.status).toBe(502);
+    expect(deps.generateMagicLink).toHaveBeenCalledTimes(1);
+    expect(deps.generateInviteLink).not.toHaveBeenCalled();
+    expect(deps.deleteNewUser).not.toHaveBeenCalled();
+
+    // The ambiguous send holds the cooldown so a second click cannot mail twice.
+    const second = await invite();
+    expect(second.status).toBe(429);
+    expect(deps.sendEmail).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -383,7 +620,7 @@ describe('Route 2: sign-up (registration & email verification)', () => {
     expect(deps.sendEmail).toHaveBeenCalledTimes(1);
     const [to, , html] = deps.sendEmail.mock.calls[0];
     expect(to).toBe('invited@example.invalid');
-    expect(html).toContain('https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/?verify=signup-tok-1');
+    expect(html).toContain('https://app.pure-function.com/?verify=signup-tok-1');
     expect(deps.deleteUser).not.toHaveBeenCalled();
 
     // Simulate Resend delivery failure -> must delete unconfirmed user & log PII-free warning
@@ -426,7 +663,7 @@ describe('Route 2: sign-up (registration & email verification)', () => {
     expect(deps.generateSignupLink).not.toHaveBeenCalled();
     expect(deps.sendEmail).toHaveBeenCalledTimes(1);
     expect(deps.sendEmail.mock.calls[0][2]).toContain(
-      'https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/?verify=magic-tok-1&amp;verifyType=magiclink'
+      'https://app.pure-function.com/?verify=magic-tok-1&amp;verifyType=magiclink'
     );
 
     // Rate-limited (permitted = false) -> must not generate or send link
@@ -531,7 +768,7 @@ describe('Route 3: reset-password (password recovery)', () => {
     expect(ok.status).toBe(200);
     expect(sendEmail).toHaveBeenCalledTimes(1);
     expect(sendEmail.mock.calls[0][2]).toContain(
-      'https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/?reset=rec-tok-99'
+      'https://app.pure-function.com/?reset=rec-tok-99'
     );
 
     // Immediate duplicate request within cooldown -> 200 without sending second email
@@ -709,7 +946,7 @@ describe('Route 4: daily-reminders (cron auth, timezone, dedup, pause gate)', ()
 
     expect(sendEmail).toHaveBeenCalledTimes(2);
     expect(sendEmail.mock.calls[0][0]).toBe('c1@example.invalid');
-    expect(sendEmail.mock.calls[0][2]).toContain('https://armshokri-debug.github.io/PUREFUNCTION-AISTUDIO/');
+    expect(sendEmail.mock.calls[0][2]).toContain('https://app.pure-function.com/');
     expect(sendEmail.mock.calls[0][3]).toEqual({ idempotencyKey: 'daily-reminder:2026-11-20:c1' });
     expect(sendEmail.mock.calls[1][3]).toEqual({ idempotencyKey: 'daily-reminder:2026-11-20:c2' });
   });
