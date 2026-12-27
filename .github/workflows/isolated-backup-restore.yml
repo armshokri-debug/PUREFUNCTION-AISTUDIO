@@ -1,10 +1,6 @@
 name: Isolated Production Backup Restore Rehearsal
 
 on:
-  pull_request:
-    paths:
-      - 'scripts/backup/isolated-restore-rehearsal.cjs'
-      - '.github/workflows/isolated-backup-restore.yml'
   workflow_dispatch:
     inputs:
       archive_name:
@@ -23,23 +19,15 @@ jobs:
   restore:
     if: >-
       github.repository == 'armshokri-debug/PUREFUNCTION-AISTUDIO' &&
-      (github.event_name == 'pull_request' &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        (github.head_ref == 'safety/backup-restore-acceptance-20261124' ||
-         github.head_ref == 'safety/deletion-recovery-hardening-20261128' ||
-         github.head_ref == 'safety/integrated-release-20261128')) ||
-      (github.event_name == 'workflow_dispatch' &&
-        github.ref == 'refs/heads/main' &&
-        github.event.inputs.reviewed_sha == github.sha)
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.inputs.reviewed_sha == github.sha
+    environment: production-backup-restore
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       PF_ISOLATED_RESTORE: I_CONFIRM_DISPOSABLE_LOCAL_ONLY
-      BACKUP_ARCHIVE_NAME: ${{ inputs.archive_name || 'backup-2026-11-27T12-08-30Z.tar.gz.enc' }}
-      BACKUP_GDRIVE_CLIENT_ID: ${{ secrets.BACKUP_GDRIVE_CLIENT_ID }}
-      BACKUP_GDRIVE_CLIENT_SECRET: ${{ secrets.BACKUP_GDRIVE_CLIENT_SECRET }}
-      BACKUP_GDRIVE_REFRESH_TOKEN: ${{ secrets.BACKUP_GDRIVE_REFRESH_TOKEN }}
-      BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+      BACKUP_ARCHIVE_NAME: ${{ inputs.archive_name }}
       BACKUP_GDRIVE_FOLDER_ID: ${{ vars.BACKUP_GDRIVE_FOLDER_ID }}
     steps:
       - uses: actions/checkout@v4
@@ -51,6 +39,11 @@ jobs:
           cache: npm
       - run: npm ci --legacy-peer-deps
       - name: Validate syntax and ensure secrets are configured
+        env:
+          BACKUP_GDRIVE_CLIENT_ID: ${{ secrets.PF_RESTORE_BACKUP_GDRIVE_CLIENT_ID }}
+          BACKUP_GDRIVE_CLIENT_SECRET: ${{ secrets.PF_RESTORE_BACKUP_GDRIVE_CLIENT_SECRET }}
+          BACKUP_GDRIVE_REFRESH_TOKEN: ${{ secrets.PF_RESTORE_BACKUP_GDRIVE_REFRESH_TOKEN }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.PF_RESTORE_BACKUP_ENCRYPTION_KEY }}
         shell: bash
         run: |
           set -euo pipefail
@@ -116,6 +109,11 @@ jobs:
           sleep 5
           kill -0 "$(cat "$RUNNER_TEMP/pf-delete-edge.pid")"
       - name: Restore real encrypted backup into disposable local Supabase
+        env:
+          BACKUP_GDRIVE_CLIENT_ID: ${{ secrets.PF_RESTORE_BACKUP_GDRIVE_CLIENT_ID }}
+          BACKUP_GDRIVE_CLIENT_SECRET: ${{ secrets.PF_RESTORE_BACKUP_GDRIVE_CLIENT_SECRET }}
+          BACKUP_GDRIVE_REFRESH_TOKEN: ${{ secrets.PF_RESTORE_BACKUP_GDRIVE_REFRESH_TOKEN }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.PF_RESTORE_BACKUP_ENCRYPTION_KEY }}
         shell: bash
         run: |
           set -euo pipefail
