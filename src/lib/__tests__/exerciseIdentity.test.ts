@@ -4,7 +4,7 @@ import { customExercise, defaultBlockFor, cloneWorkout } from '../workouts';
 import { exerciseKey, libraryId, resolveExercise } from '../exerciseIdentity';
 import { axisOf } from '../patterns';
 
-const exercise = (name: string, ownerId?: string, extra: Partial<Exercise> = {}) => ({
+const exercise = (name: string, ownerId?: string, extra: Partial<Exercise> = {}): Exercise => ({
   ...customExercise(name, { pattern: 'Core', bodyPart: 'Core', equipment: 'Dumbbell' }),
   ...(ownerId ? { ownerId } : {}),
   ...extra
