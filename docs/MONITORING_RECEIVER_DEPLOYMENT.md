@@ -45,3 +45,23 @@ The app posts with `credentials: 'omit'`, `referrerPolicy: 'no-referrer'` and `k
 - Configure `MONITOR_ALLOWED_ORIGINS` with the exact approved frontend origins (for example `https://app.pure-function.com` or the GitHub Pages origin, without a path). Browser JSON POST preflights are supported only on `/events`; admin responses never enable CORS. Origin validation is not authentication; non-browser clients may forge or omit Origin.
 - Reverse proxy must expose only `/events` (POST/OPTIONS) publicly, reject oversized bodies, impose a global and per-client rate limit, and disable request/response-body and access logging for this path. Keep `/admin/events` reachable only via a private or SSH-tunnel path and the separate bearer token. The receiver deliberately trusts only its socket peer (not arbitrary forwarded IP headers); behind a proxy its default budget is shared, so the proxy's independent limits are essential. Do not configure production until approved.
 - Retention age is based on server receipt time, not browser-supplied event timestamps. A periodic sweep removes expired records even while idle. In-memory data can still disappear on restart. Client delivery limits are rolling and survive account transitions; cancelled in-flight batches are classified as unconfirmed/failed (the receiver may already have accepted them), never retried. No guarantee of lossless telemetry.
+
+## Private aggregate reporting (review candidate)
+
+The existing administrator bearer token also protects `GET /admin/summary`
+(JSON, reportVersion 1) and `GET /admin/report` (downloadable static HTML).
+Both are read-only, no-store, have no CORS, and are **not** public proxy routes.
+No browser token is embedded and the report has no script, network requests,
+or external resources. Obtain it only through owner-approved private access;
+do not publish it or send the token to the application. The proxy rehearsal
+checks both report paths return 404 even with valid admin authorization.
+
+The report summarizes retained records by category, role and top 20
+category/code/release/role/build groups, plus rolling 15-minute, 1-hour and
+24-hour receipt windows. Occurrences sum each submitted `count` delta, not
+the cumulative `total`; timestamps for windows come from server receipt, not
+client clocks. Counter totals cover the receiver process lifetime. Expired or
+evicted records are excluded. Reports are best-effort untrusted telemetry,
+not unique users, delivery guarantees, incident counts or proof of health.
+No persistence, alarm delivery, placement on the host, DNS, SQL or signed
+application release change is part of this candidate.

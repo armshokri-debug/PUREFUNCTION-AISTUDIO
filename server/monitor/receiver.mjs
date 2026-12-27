@@ -15,6 +15,7 @@
  */
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
+import { summarizeMonitor, renderMonitorReport } from './report.mjs';
 
 export const MONITOR_VERSION = 3;
 
@@ -308,6 +309,31 @@ export function createMonitorReceiver(options) {
     const path = (request.url ?? '/').split('?')[0];
     if (request.method === 'GET' && path === '/healthz') {
       send(response, 200, { ok: true, version: MONITOR_VERSION });
+      return;
+    }
+    if (request.method === 'GET' && ['/admin/summary', '/admin/report'].includes(path)) {
+      if (!sameSecret(bearer(request), adminToken)) {
+        send(response, 401, { error: 'unauthorized' });
+        return;
+      }
+      // Never enable CORS on reporting routes. The public TLS proxy denies both.
+      prune();
+      const summary = summarizeMonitor(events, counters, limits, now());
+      if (path === '/admin/summary') {
+        send(response, 200, summary);
+      } else {
+        const html = renderMonitorReport(summary);
+        response.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'content-length': Buffer.byteLength(html),
+          'cache-control': 'no-store',
+          'content-disposition': 'attachment; filename="pure-function-monitor-report.html"',
+          'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+          'referrer-policy': 'no-referrer',
+          'x-content-type-options': 'nosniff'
+        });
+        response.end(html);
+      }
       return;
     }
     if (request.method === 'GET' && path === '/admin/events') {

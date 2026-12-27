@@ -101,6 +101,8 @@ def main():
             def status(code, result, label):
                 require(result[0] == code, label + " status " + str(result[0]))
             status(404, public("GET", "/admin/events", headers={"Authorization": "Bearer " + admin}), "public admin")
+            for path in ("/admin/summary", "/admin/report"):
+                status(404, public("GET", path, headers={"Authorization": "Bearer " + admin}), "public report")
             status(404, public("GET", "/healthz"), "public health")
             status(405, public("GET", "/events"), "public method")
             status(404, public("POST", "/events?x=1", "{}"), "query refused")
@@ -121,6 +123,14 @@ def main():
             data = json.loads(snapshot[2])
             require(data["events"] == [event] and data["counters"]["accepted"] == 1, "exact allowlisted event")
             require(b"synthetic@example.invalid" not in snapshot[2], "private field retained")
+            for path in ("/admin/summary", "/admin/report"):
+                status(401, request(upstream, "GET", path), "private report authentication")
+            summary = request(upstream, "GET", "/admin/summary", headers={"Authorization": "Bearer " + admin})
+            status(200, summary, "private summary")
+            require(json.loads(summary[2])["retained"] == {"records": 1, "occurrences": 1}, "aggregate receipt")
+            report = request(upstream, "GET", "/admin/report", headers={"Authorization": "Bearer " + admin})
+            status(200, report, "private report")
+            require(b"Monitoring report" in report[2] and b"synthetic@example.invalid" not in report[2], "safe static report")
             codes = [public("POST", "/events", payload, hdr)[0] for _ in range(30)]
             require(429 in codes and all(code in (204, 429) for code in codes), "proxy flood bound")
             print("PASS: isolated TLS proxy, exact CORS, closed admin/health, body cap, privacy, accepted event and rate limit")
