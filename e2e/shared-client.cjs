@@ -64,6 +64,7 @@ function workoutRow(clientId, data) {
     const mock = createMock({ coachEmail: 'coach@example.com' });
     mock.db.teamHeadEnabled = true;
     mock.db.privateNoteBoundary = true;
+    mock.db.trainerLibraryEnabled = true;
     const today = localToday();
     const head = { id: 'w03-head', email: 'coach@example.com', role: 'coach', display: 'Head Coach' };
     const sharedCoach = { id: 'w03-shared', email: 'shared.coach@example.test', role: 'coach', display: 'Shared Coach' };

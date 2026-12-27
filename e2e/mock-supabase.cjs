@@ -503,7 +503,7 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       db.trainingContexts[p_client] = { data: p_data, version: current+1 };
       return json(route, 200, current+1);
     }
-    if (path === '/rest/v1/rpc/pf_list_trainer_programs') {
+    if (db.trainerLibraryEnabled && path === '/rest/v1/rpc/pf_list_trainer_programs') {
       const prof = profileOf(uidFrom(req));
       if (!prof || prof.role !== 'coach') return json(route, 403, { code: '42501' });
       const rows = db.program_templates
@@ -519,7 +519,7 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
         .sort((a, b) => b.number - a.number);
       return json(route, 200, rows);
     }
-    if (path === '/rest/v1/rpc/pf_assign_trainer_program') {
+    if (db.trainerLibraryEnabled && path === '/rest/v1/rpc/pf_assign_trainer_program') {
       const prof = profileOf(uidFrom(req));
       const args = JSON.parse(req.postData() || '{}');
       const client = db.clients.find(c => c.id === args.p_client);
