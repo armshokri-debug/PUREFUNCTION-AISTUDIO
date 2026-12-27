@@ -251,8 +251,12 @@ function workoutRow(clientId, data) {
     await contributor.locator('nav[aria-label="Coach mobile navigation"]')
       .getByRole('button', { name: 'Messages', exact: true }).click();
     await contributor.getByRole('heading', { name: 'Messages', exact: true }).waitFor();
-    await contributor.getByRole('button', { name: /Shared Athlete/ }).first().click();
-    await contributor.getByText('Shared thread message', { exact: true }).waitFor();
+    const sharedThreadMessage = contributor.getByText('Shared thread message', { exact: true });
+    if (!(await sharedThreadMessage.isVisible().catch(() => false))) {
+      const openThread = contributor.getByRole('button', { name: /Shared Athlete/ }).first();
+      if (await openThread.isVisible().catch(() => false)) await openThread.click();
+    }
+    await sharedThreadMessage.waitFor();
     ok(await contributor.getByText('Outsider thread message', { exact: true }).count() === 0,
       'contributing coach message thread stays scoped to the shared client');
     const contributorChecks = await contributor.evaluate(async (token) => {
