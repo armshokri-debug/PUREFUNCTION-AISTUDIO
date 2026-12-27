@@ -1,22 +1,27 @@
 import type { SetLog, Workout, WorkoutBlock } from '../types';
-import { addDays, estimated1RM, hasResults, hasSetDuration, parseReps, startOfWeek } from './workouts';
+import { addDays, estimated1RM, hasResults, parseReps, startOfWeek } from './workouts';
 
 export type DateRange = { from?: string; to: string };
 export const positive = (value: number | null | undefined): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0;
 
-/** Legacy timed blocks used the reps field for elapsed seconds. */
+/** Legacy timed blocks stored elapsed seconds in reps when durationSec was absent. */
+function legacyTimedSeconds(block: WorkoutBlock, set: SetLog) {
+  return parseReps(block.reps).kind === 'time' && set.durationSec === undefined &&
+    set.durationLeftSec == null && set.durationRightSec == null;
+}
+
 export function recordedReps(block: WorkoutBlock, set: SetLog): number | null {
-  // Explicit duration and reps can coexist on a rep-based set.
-  return set.completed && parseReps(block.reps).kind !== 'time' &&
-    positive(set.reps) && Number.isSafeInteger(set.reps) ? set.reps : null;
+  if (!set.completed || !positive(set.reps) || !Number.isSafeInteger(set.reps)) return null;
+  // Explicit reps and duration can coexist, including on a time prescription.
+  return legacyTimedSeconds(block, set) ? null : set.reps;
 }
 
 function recordedSeconds(block: WorkoutBlock, set: SetLog) {
   if (!set.completed) return null;
   if (positive(set.durationSec)) return set.durationSec;
-  return !hasSetDuration(set) && parseReps(block.reps).kind === 'time' &&
-    !/side/i.test(block.reps) && positive(set.reps) ? set.reps : null;
+  return legacyTimedSeconds(block, set) && !/side/i.test(block.reps) &&
+    positive(set.reps) ? set.reps : null;
 }
 
 export function workoutsInRange(workouts: readonly Workout[], range: DateRange, exercise?: string) {

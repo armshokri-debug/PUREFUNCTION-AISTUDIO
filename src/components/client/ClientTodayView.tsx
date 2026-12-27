@@ -27,7 +27,6 @@ import {
   effectiveStatus,
   formatDate,
   formatPerformance,
-  hasSetDuration,
   lastPerformance,
   orderLabels,
   parseISODate,
@@ -100,6 +99,45 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
     const currentBlock = currentWorkout?.blocks.find((b) => b.id === block.id) ?? block;
     patchBlock(block.id, {
       loggedSets: currentBlock.loggedSets.map((s) => (s.setNumber === setNumber ? { ...s, ...patch } : s))
+    });
+  };
+
+  const latestSet = (block: WorkoutBlock, setNumber: number) => {
+    const currentWorkout = workoutOn(latestClientRef.current, date);
+    const currentBlock = currentWorkout?.blocks.find((b) => b.id === block.id) ?? block;
+    return { currentBlock, currentSet: currentBlock.loggedSets.find((s) => s.setNumber === setNumber) };
+  };
+
+  const patchReps = (block: WorkoutBlock, s: SetLog, reps: number | null) => {
+    const { currentBlock, currentSet } = latestSet(block, s.setNumber);
+    const legacyTime = parseReps(currentBlock.reps).kind === 'time' && currentSet?.durationSec === undefined;
+    patchSet(currentBlock, s.setNumber, {
+      reps,
+      ...(legacyTime ? { durationSec: currentSet?.reps ?? null } : {})
+    });
+  };
+
+  const patchDuration = (block: WorkoutBlock, s: SetLog, durationSec: number | null) => {
+    const { currentBlock, currentSet } = latestSet(block, s.setNumber);
+    const legacyTime = parseReps(currentBlock.reps).kind === 'time' && currentSet?.durationSec === undefined;
+    patchSet(currentBlock, s.setNumber, {
+      durationSec,
+      ...(legacyTime ? { reps: null } : {})
+    });
+  };
+
+  const patchSideDuration = (
+    block: WorkoutBlock,
+    s: SetLog,
+    field: 'durationLeftSec' | 'durationRightSec',
+    durationSec: number | null
+  ) => {
+    const { currentBlock, currentSet } = latestSet(block, s.setNumber);
+    const legacyTime = parseReps(currentBlock.reps).kind === 'time' && currentSet?.durationSec === undefined;
+    const sidePatch = field === 'durationLeftSec' ? { durationLeftSec: durationSec } : { durationRightSec: durationSec };
+    patchSet(currentBlock, s.setNumber, {
+      ...sidePatch,
+      ...(legacyTime ? { reps: null, durationSec: currentSet?.reps ?? null } : {})
     });
   };
 
@@ -404,18 +442,22 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
                   )}
 
                   {/* Sets */}
-                  <div className="grid grid-cols-[2rem_1fr_1fr_2.75rem] gap-2 items-center text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-1.5 px-0.5">
+                  <div className={`grid ${target.kind === 'time' ? 'grid-cols-[2rem_1fr_1fr_1fr_2.75rem]' : 'grid-cols-[2rem_1fr_1fr_2.75rem]'} gap-2 items-center text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-1.5 px-0.5`}>
                     <span>Set</span>
                     <span className="text-center">Actual load ({WEIGHT_UNIT})</span>
-                    <span className="text-center">{target.kind === 'time' ? (perSide ? 'Time / side' : 'Time / set') : 'Reps'}</span>
+                    <span className="text-center">Reps</span>
+                    {target.kind === 'time' && <span className="text-center">{perSide ? 'Time / side' : 'Time / set'}</span>}
                     <span />
                   </div>
                   <div className="space-y-2">
                     {block.loggedSets.map((s) => {
                       const hasSideDuration = s.durationLeftSec != null || s.durationRightSec != null;
                       const showPerSideDuration = perSide || hasSideDuration;
+                      const legacyTime = target.kind === 'time' && s.durationSec === undefined;
+                      const actualReps = legacyTime ? null : s.reps;
+                      const fullSpan = target.kind === 'time' ? 'col-span-5' : 'col-span-4';
                       return (
-                      <div key={s.setNumber} className="grid grid-cols-[2rem_1fr_1fr_2.75rem] gap-2 items-center">
+                      <div key={s.setNumber} className={`grid ${target.kind === 'time' ? 'grid-cols-[2rem_1fr_1fr_1fr_2.75rem]' : 'grid-cols-[2rem_1fr_1fr_2.75rem]'} gap-2 items-center`}>
                         <span className="text-sm font-semibold text-gray-500 tabular-nums text-center">{s.setNumber}</span>
                         <WeightInput
                           min={0}
@@ -427,27 +469,26 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
                           aria-label={`Set ${s.setNumber} weight`}
                           className={cellInput}
                         />
-                        {target.kind === 'time' && !showPerSideDuration ? (
-                          <DurationInput
-                            label={`Set ${s.setNumber} time`}
-                            value={s.durationSec === undefined ? s.reps : s.durationSec}
-                            onChange={durationSec => patchSet(block, s.setNumber, { durationSec, reps: null })}
-                          />
-                        ) : target.kind === 'time' ? (
-                          <span className="text-center text-xs text-gray-500">Left / right below</span>
-                        ) : (
-                          <input
-                            type="number"
-                            inputMode="numeric"
-                            min={0}
-                            value={s.reps ?? ''}
-                            placeholder={target.kind === 'reps' && target.max ? String(target.max) : '–'}
-                            onChange={(e) => patchSet(block, s.setNumber, {
-                              reps: e.target.value === '' ? null : Math.max(0, Math.round(Number(e.target.value)))
-                            })}
-                            aria-label={`Set ${s.setNumber} reps`}
-                            className={cellInput}
-                          />
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          value={actualReps ?? ''}
+                          placeholder={target.kind === 'reps' && target.max ? String(target.max) : '–'}
+                          onChange={(e) => patchReps(block, s, e.target.value === '' ? null : Math.max(0, Math.round(Number(e.target.value))))}
+                          aria-label={`Set ${s.setNumber} reps`}
+                          className={cellInput}
+                        />
+                        {target.kind === 'time' && (
+                          showPerSideDuration ? (
+                            <span className="text-center text-xs text-gray-500">Left / right below</span>
+                          ) : (
+                            <DurationInput
+                              label={`Set ${s.setNumber} ${coachMode ? 'duration' : 'time'}`}
+                              value={s.durationSec === undefined ? s.reps : s.durationSec}
+                              onChange={durationSec => patchDuration(block, s, durationSec)}
+                            />
+                          )
                         )}
                         <button
                           onClick={() => toggleSet(block, s)}
@@ -460,20 +501,20 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
                           <Check className="w-5 h-5" />
                         </button>
                         {showPerSideDuration ? (
-                          <div className="col-span-4 flex flex-wrap gap-2">
+                          <div className={`${fullSpan} flex flex-wrap gap-2`}>
                             <DurationInput label={`Set ${s.setNumber} left duration`} value={s.durationLeftSec}
-                              onChange={durationLeftSec => patchSet(block, s.setNumber, { durationLeftSec, ...(s.durationSec === undefined && target.kind === 'time' ? { reps: null, durationSec: s.reps } : {}) })} />
+                              onChange={durationLeftSec => patchSideDuration(block, s, 'durationLeftSec', durationLeftSec)} />
                             <DurationInput label={`Set ${s.setNumber} right duration`} value={s.durationRightSec}
-                              onChange={durationRightSec => patchSet(block, s.setNumber, { durationRightSec, ...(s.durationSec === undefined && target.kind === 'time' ? { reps: null, durationSec: s.reps } : {}) })} />
+                              onChange={durationRightSec => patchSideDuration(block, s, 'durationRightSec', durationRightSec)} />
                           </div>
-                        ) : target.kind !== 'time' || hasSetDuration(s) ? (
-                          <div className="col-span-4 flex flex-wrap gap-2">
+                        ) : target.kind !== 'time' ? (
+                          <div className={`${fullSpan} flex flex-wrap gap-2`}>
                             <DurationInput label={`Set ${s.setNumber} duration`} value={s.durationSec}
-                              onChange={durationSec => patchSet(block, s.setNumber, { durationSec })} />
+                              onChange={durationSec => patchDuration(block, s, durationSec)} />
                           </div>
                         ) : null}
                         {s.completed && target.kind !== 'time' && isNewRecord(client, block.exerciseId, block.name, date, s.kg, s.reps) && (
-                          <span className="col-span-4 -mt-1 justify-self-end inline-flex items-center gap-1 text-[11px] font-bold text-[#92400E] bg-[#FEF3C7] px-2 py-0.5 rounded-full" role="status">
+                          <span className={`${fullSpan} -mt-1 justify-self-end inline-flex items-center gap-1 text-[11px] font-bold text-[#92400E] bg-[#FEF3C7] px-2 py-0.5 rounded-full`} role="status">
                             🏆 New PR — set {s.setNumber}
                           </span>
                         )}
