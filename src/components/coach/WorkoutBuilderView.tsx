@@ -808,7 +808,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                           </span>
                           <div className="min-w-0">
                             <div className="text-sm sm:text-base font-semibold text-[#111827] leading-snug">{b.name}</div>
-                            {b.exerciseId.startsWith('manual:') && <div className="text-[11px] text-gray-500 mt-0.5">Custom exercise</div>}
+                            {(getExercise(b.exerciseId)?.isCustom || b.exerciseId.startsWith('manual:')) && <div className="text-[11px] text-gray-500 mt-0.5">Custom exercise</div>}
                             {parseReps(b.reps).kind === 'time' && (
                               <div className="mt-0.5 inline-flex items-center rounded-full bg-[#FFF4CF] px-2 py-0.5 text-[10px] font-bold text-[#92400E]" role="status">
                                 Time-based — the client logs duration per set
