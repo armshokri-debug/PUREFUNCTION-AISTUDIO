@@ -979,7 +979,9 @@ const today = iso(new Date());
   await O.getByLabel('Library movement pattern').selectOption('Core');
   await O.getByRole('textbox', { name: 'Exercise name', exact: true }).fill('Ryan Wall Drill');
   await O.getByRole('button', { name: 'Save', exact: true }).click();
-  await O.getByText('Ryan Wall Drill', { exact: true }).first().waitFor({ timeout: 10000 });
+  const waitSameName = Date.now() + 10000;
+  while (Date.now() < waitSameName && mock.db.exercises.filter(e => e.data.name === 'Ryan Wall Drill').length < 2)
+    await new Promise(resolve => setTimeout(resolve, 50));
   const sameName = mock.db.exercises.filter(e => e.data.name === 'Ryan Wall Drill');
   ok(sameName.length === 2 && new Set(sameName.map(e => e.id)).size === 2 &&
     sameName.some(e => e.owner_id === ownerUid) && sameName.some(e => e.owner_id !== ownerUid),
