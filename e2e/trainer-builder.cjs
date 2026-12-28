@@ -46,13 +46,26 @@ async function run(viewport) {
     await check('one compact category selector is visible', categories.count().then(n=>n===1));
     const options = await categories.locator('option').allTextContents();
     await check('all original muscle categories are preserved', Promise.resolve(options.join('|') === ['All','Chest','Back','Shoulders','Biceps','Triceps','Quads','Hamstrings','Glutes','Calves','Hips & Adductors','Core','Full Body','Mobility & Breathing'].join('|')));
+    const waitForGroups = async (expected) => {
+      try {
+        await p.waitForFunction((want) => {
+          const current = [...document.querySelectorAll('[data-library-group]')]
+            .map((node) => node.getAttribute('data-library-group'));
+          return want === 'mixed'
+            ? new Set(current).size > 1
+            : current.length > 0 && current.every((group) => group === want);
+        }, expected, { timeout: 5000 });
+        return true;
+      } catch {
+        return false;
+      }
+    };
     await categories.selectOption('Chest');
-    const groups = () => p.locator('[data-library-group]').evaluateAll(nodes => nodes.map(n => n.getAttribute('data-library-group')));
-    await check('Chest category filters actual exercise rows', groups().then(a=>a.length>0 && a.every(g=>g==='Chest')));
+    await check('Chest category filters actual exercise rows', waitForGroups('Chest'));
     await categories.selectOption('Back');
-    await check('Back category filters actual exercise rows', groups().then(a=>a.length>0 && a.every(g=>g==='Back')));
+    await check('Back category filters actual exercise rows', waitForGroups('Back'));
     await categories.selectOption('All');
-    await check('All restores the mixed catalog', groups().then(a=>new Set(a).size>1));
+    await check('All restores the mixed catalog', waitForGroups('mixed'));
     const details = p.locator('details').filter({hasText:'Workout details'});
     const focus = p.getByRole('textbox', {name:'Workout focus'});
     const notes = p.getByRole('textbox', {name:'Client notes'});
