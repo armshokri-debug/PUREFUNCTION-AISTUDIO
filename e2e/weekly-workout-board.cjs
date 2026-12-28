@@ -157,8 +157,9 @@ async function run(viewport) {
     // both days keep their own plan.
     await tuesday.getByRole('button',{name:/Move Tue /}).click();
     await thursday.getByRole('button',{name:/Paste move to Thu /}).click();
+    const refusedMove = page.getByText(/already has a workout\. Move to an empty day/);
     await requireTrue('moving onto an occupied day is refused with a clear message',
-      page.getByText(/already has a workout\. Move to an empty day/).isVisible());
+      refusedMove.waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false));
     await requireTrue('a refused move opens no replace dialog',
       confirm.isVisible().then(visible=>!visible));
     await requireTrue('a refused move keeps both days intact',
