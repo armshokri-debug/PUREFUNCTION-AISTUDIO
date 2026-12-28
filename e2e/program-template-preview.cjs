@@ -597,13 +597,14 @@ async function measureOverflow(page) {
   await page.keyboard.press('Enter');
   await preview.waitFor();
 
-  // Select 1-week template and verify chronological order + no source/today dates
+  // Select 1-week template and verify chronological order + no source dates
   const select = page.getByLabel('Saved template');
+  await page.getByLabel('Start date').fill('2027-01-07');
   await select.selectOption('tpl-week');
   const weekText = await preview.innerText();
   ok(weekText.includes('Foundation Week') && weekText.includes('One week') && weekText.includes('2 workouts'), 'shows 1-week template name, scope and count');
-  ok(weekText.indexOf('Lower Hinge') !== -1 && weekText.indexOf('Upper Pull') !== -1 && weekText.indexOf('Lower Hinge') < weekText.indexOf('Upper Pull'), 'days ordered chronologically by offset (Day +0 before Day +2)');
-  ok(weekText.includes('Mon · Day +0') && weekText.includes('Wed · Day +2'), 'shows relative weekday and day offsets');
+  ok(weekText.indexOf('Lower Hinge') !== -1 && weekText.indexOf('Upper Pull') !== -1 && weekText.indexOf('Lower Hinge') < weekText.indexOf('Upper Pull'), 'days ordered chronologically by scheduled date (Thu, Jan 7 before Sat, Jan 9)');
+  ok(weekText.includes('Thu, Jan 7') && weekText.includes('Sat, Jan 9'), 'shows actual scheduled dates for the chosen start date');
   ok(weekText.includes('Romanian Deadlift') && weekText.includes('4 × 6') && weekText.includes('132.3 lb'), 'displays workout and exercise prescriptions');
   ok(!weekText.includes('2025-01-06') && !weekText.includes('2025-01-08'), 'does not expose source calendar dates');
 
@@ -617,7 +618,7 @@ async function measureOverflow(page) {
     twelveText.indexOf('Week 1') < twelveText.indexOf('Week 2') && twelveText.indexOf('Week 2') < twelveText.indexOf('Week 12'),
     'weeks appear in chronological order'
   );
-  ok(twelveText.includes('Mon · Day +77') && twelveText.includes('Sun · Day +83'), 'displays week 12 relative offsets');
+  ok(twelveText.includes('Thu, Mar 25') && twelveText.includes('Wed, Mar 31'), 'displays week 12 scheduled dates for the start date');
   ok(twelveText.includes('0 lb'), 'preserves zero load on bodyweight exercise');
   ok(!twelveText.includes('2025-03-24') && !twelveText.includes('2025-01-13'), '12-week preview avoids source dates');
 
@@ -1689,6 +1690,32 @@ async function measureOverflow(page) {
     );
   }
 
+  // A Thursday start date previews and lands on the actual scheduled dates, not template weekdays.
+  mock.db.clients.push(makeSyntheticClient('client-thu-target', 'Thursday Target', 'thursday.target@example.invalid'));
+  await reloadSettled(page);
+  await page.getByRole('button', { name: 'Programs' }).first().click();
+  await page.getByLabel('Program for client').selectOption('client-thu-target');
+  await page.getByLabel('Start date').fill('2027-01-07');
+  await page.getByLabel('Saved template').selectOption('tpl-week');
+  const thuToggle = page.getByRole('button', { name: /Show preview|Hide preview/ });
+  if ((await thuToggle.getAttribute('aria-expanded')) === 'false') await thuToggle.click();
+  const thuPreview = page.locator('#program-template-preview');
+  await thuPreview.getByText('Thu, Jan 7').waitFor();
+  const thuPreviewText = await thuPreview.innerText();
+  ok(thuPreviewText.includes('Thu, Jan 7') && thuPreviewText.includes('Sat, Jan 9') &&
+    !thuPreviewText.includes('Mon · Day +0'),
+    'template preview: a Thursday start date shows the actual Thursday and Saturday dates');
+  ok(await page.getByRole('checkbox', { name: 'Thursday Target' }).isChecked(),
+    'template preview: the selected client is the apply target for the Thursday start');
+  await page.getByRole('button', { name: 'Apply template' }).click();
+  await page.getByText('Applied 2 workouts to 1 clients. 0 already applied.').waitFor();
+  const thuFirst = mock.db.workouts.find(w => w.client_id === 'client-thu-target' && w.date === '2027-01-07');
+  const thuSecond = mock.db.workouts.find(w => w.client_id === 'client-thu-target' && w.date === '2027-01-09');
+  ok(thuFirst?.data.title === 'Lower Hinge' && thuSecond?.data.title === 'Upper Pull' &&
+    thuFirst?.data.status === 'planned' && thuSecond?.data.status === 'planned' &&
+    mock.db.workouts.filter(w => w.client_id === 'client-thu-target').length === 2,
+    'template apply: workouts land on the exact Thursday and Saturday dates shown in preview');
+
   trainerLibrary = true;
   await reloadSettled(page);
   await page.getByRole('button', {name:'Programs', exact:true}).first().click();
@@ -1735,7 +1762,7 @@ async function measureOverflow(page) {
   await page.getByRole('region', {name:'Program details'}).getByRole('button', {name:'Assign to Client'}).click();
   const assignment = page.getByRole('region', { name: 'Assign to client' });
   await assignment.getByLabel('Client', {exact:true}).selectOption('client-syn-1');
-  await assignment.getByLabel('Start date').fill('2027-01-04');
+  await assignment.getByLabel('Start date').fill(addDaysISO(thisMonday, 84));
   await assignment.getByRole('button', {name:'Preview assignment'}).click();
   const scheduledPreview = assignment.getByRole('list', {name:'Scheduled workouts'}).getByRole('listitem');
   ok(await scheduledPreview.count() === 24 && (await scheduledPreview.last().innerText()).includes('Session 24'), 'trainer library: 24 ordered previews by program number');

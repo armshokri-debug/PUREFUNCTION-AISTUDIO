@@ -25,6 +25,8 @@ interface WeeklyWorkoutBoardProps {
   today: string;
   /** Clients the coach may copy a selection to; defaults to the current client only. */
   copyTargets?: ClientProfile[];
+  /** Loads a target client's complete calendar before previewing a copy. */
+  onLoadCopyTarget?: (clientId: string) => Promise<boolean>;
   onSelectDate: (date: string) => void;
   onTransfer: (
     sourceDate: string,
@@ -56,6 +58,7 @@ interface WorkoutSelectionDialogProps {
   mode: SelectionMode;
   client: ClientProfile;
   copyTargets: ClientProfile[];
+  onLoadCopyTarget?: (clientId: string) => Promise<boolean>;
   sourceDates: string[];
   sourceWeekStart: string;
   onClose: () => void;
@@ -67,7 +70,7 @@ interface WorkoutSelectionDialogProps {
 /** Batch Copy/Move preview and confirm. Copy never offers overwrite here; Move
  * stays in the current client and only confirms when every destination is empty. */
 const WorkoutSelectionDialog: React.FC<WorkoutSelectionDialogProps> = ({
-  mode, client, copyTargets, sourceDates, sourceWeekStart, onClose, onCopy, onMove, onFinished
+  mode, client, copyTargets, onLoadCopyTarget, sourceDates, sourceWeekStart, onClose, onCopy, onMove, onFinished
 }) => {
   const single = sourceDates.length === 1;
   const [targetClientId, setTargetClientId] = useState(client.id);
@@ -75,6 +78,32 @@ const WorkoutSelectionDialog: React.FC<WorkoutSelectionDialogProps> = ({
   const [exactDate, setExactDate] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadedTargetId, setLoadedTargetId] = useState(client.id);
+  const [targetLoadError, setTargetLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+
+  useEffect(() => {
+    if (targetClientId === client.id) {
+      setTargetLoadError(null);
+      if (loadedTargetId !== client.id) setLoadedTargetId(client.id);
+      return;
+    }
+    if (!onLoadCopyTarget || loadedTargetId === targetClientId) {
+      setTargetLoadError(null);
+      return;
+    }
+    let active = true;
+    setTargetLoadError(null);
+    void onLoadCopyTarget(targetClientId).then((loaded) => {
+      if (!active) return;
+      if (loaded) setLoadedTargetId(targetClientId);
+      else setTargetLoadError('Unable to load the selected client. Try again.');
+    }).catch(() => {
+      if (!active) return;
+      setTargetLoadError('Unable to load the selected client. Try again.');
+    });
+    return () => { active = false; };
+  }, [client.id, targetClientId, onLoadCopyTarget, loadedTargetId, loadAttempt]);
 
   const targetWeek = isValidWorkoutDate(weekValue) ? startOfWeek(weekValue) : '';
   const exactInvalid = single && exactDate !== '' && !isValidWorkoutDate(exactDate);
@@ -87,16 +116,20 @@ const WorkoutSelectionDialog: React.FC<WorkoutSelectionDialogProps> = ({
     : [];
 
   const destination = copyTargets.find((c) => c.id === targetClientId) ?? client;
-  // A roster summary carries an empty workouts list, so another client's
-  // occupied days are only known once that client's calendar is loaded.
-  const destinationKnown = targetClientId === client.id || (destination.workouts?.length ?? 0) > 0;
-  const copyPreview = mode === 'copy' && destinationKnown
+  // A roster summary may carry an empty workouts list even when the client has
+  // workouts, so load the destination before claiming the preview is complete.
+  const destinationReady = targetClientId === client.id || !onLoadCopyTarget || loadedTargetId === targetClientId;
+  const destinationLoading = mode === 'copy' && !destinationReady && !targetLoadError;
+  const copyPreview = mode === 'copy' && destinationReady
     ? copyWorkoutSelection(client, destination, pairs)
     : null;
   const movePreview = mode === 'move' ? moveWorkoutSelection(client, pairs) : null;
   const previewBlockers: WorkoutSelectionBlocker[] = copyPreview?.blockers ?? movePreview?.blockers ?? [];
 
   const pairStatus = (pair: WorkoutSelectionPair): string => {
+    if (mode === 'copy' && !destinationReady) {
+      return targetLoadError ? 'Destination not loaded' : 'Loading destination…';
+    }
     const blocker = previewBlockers.find(
       (b) => b.sourceDate === pair.sourceDate && b.targetDate === pair.targetDate
     );
@@ -107,7 +140,7 @@ const WorkoutSelectionDialog: React.FC<WorkoutSelectionDialogProps> = ({
 
   const confirmDisabled = busy || pairs.length === 0 || (
     mode === 'copy'
-      ? Boolean(copyPreview && copyPreview.changed === 0)
+      ? !destinationReady || Boolean(targetLoadError) || Boolean(copyPreview && copyPreview.changed === 0)
       : Boolean(movePreview && movePreview.blockers.length > 0)
   );
 
@@ -115,7 +148,11 @@ const WorkoutSelectionDialog: React.FC<WorkoutSelectionDialogProps> = ({
   const summary = pairs.length === 0
     ? emptyHint
     : mode === 'copy'
-    ? copyPreview
+    ? !destinationReady
+      ? destinationLoading
+        ? 'Loading target client calendar…'
+        : 'Load the destination client before copying.'
+      : copyPreview
       ? copyPreview.changed === 0
         ? 'No selected workout can be copied to an empty day here.'
         : `Will copy ${copyPreview.changed} workout${copyPreview.changed === 1 ? '' : 's'}` +
@@ -179,7 +216,11 @@ const WorkoutSelectionDialog: React.FC<WorkoutSelectionDialogProps> = ({
             <label className="block text-sm font-semibold text-[#111827]">
               Target client
               <select aria-label="Target client" value={targetClientId}
-                onChange={(e) => { setTargetClientId(e.target.value); setError(null); }}
+                onChange={(e) => {
+                  setTargetClientId(e.target.value);
+                  setTargetLoadError(null);
+                  setError(null);
+                }}
                 className="mt-1 block w-full min-h-[44px] rounded-xl border border-gray-200 bg-white px-3 text-base sm:text-sm">
                 {copyTargets.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
@@ -225,6 +266,15 @@ const WorkoutSelectionDialog: React.FC<WorkoutSelectionDialogProps> = ({
             </ul>
           )}
           <p role="status" className="mt-3 text-xs font-semibold text-[#111827] break-words">{summary}</p>
+          {targetLoadError && (
+            <div className="mt-2 rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 text-xs text-[#991B1B] space-y-2">
+              <p role="alert" className="font-semibold break-words">{targetLoadError}</p>
+              <button type="button" onClick={() => { setTargetLoadError(null); setLoadAttempt(n => n + 1); }}
+                className="min-h-[44px] rounded-xl border border-[#FCA5A5] bg-white px-3 font-semibold text-[#991B1B]">
+                Retry loading client
+              </button>
+            </div>
+          )}
           {error && <p role="alert" className="mt-2 text-xs font-semibold text-red-700 break-words">{error}</p>}
         </div>
         <div className="mt-5 flex flex-wrap justify-end gap-2">
@@ -243,7 +293,7 @@ const WorkoutSelectionDialog: React.FC<WorkoutSelectionDialogProps> = ({
 /** Coach-only, seven-day overview. Desktop shows the entire week; touch devices
  * swipe the horizontally scrolling row. Day editing stays in the existing builder. */
 export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
-  client, days, selectedDate, today, copyTargets, onSelectDate, onTransfer, onCopySelection, onMoveSelection
+  client, days, selectedDate, today, copyTargets, onLoadCopyTarget, onSelectDate, onTransfer, onCopySelection, onMoveSelection
 }) => {
   const [clipboard, setClipboard] = useState<Clipboard | null>(null);
   const [replace, setReplace] = useState<PendingReplace | null>(null);
@@ -534,6 +584,7 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
           mode={selectionDialog}
           client={client}
           copyTargets={targetList}
+          onLoadCopyTarget={onLoadCopyTarget}
           sourceDates={chosen}
           sourceWeekStart={weekKey}
           onClose={() => setSelectionDialog(null)}

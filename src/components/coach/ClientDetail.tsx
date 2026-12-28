@@ -56,12 +56,13 @@ export const ClientDetail: React.FC<{
   onAddExercise: (clientId: string, date: string, exercise: Exercise) => void;
   /** Other clients the coach may copy a workout selection to from this builder. */
   copyTargets?: ClientProfile[];
+  onLoadCopyTarget?: (clientId: string) => Promise<boolean>;
   onCopyWorkoutSelection?: (
     sourceClientId: string,
     targetClientId: string,
     pairs: WorkoutSelectionPair[]
   ) => Promise<WorkoutSelectionOutcome>;
-}> = ({ client, section, onSection, onBack, onUpdateClient, syncState, onFlush, onAssigned, copyTargets, onCopyWorkoutSelection }) => {
+}> = ({ client, section, onSection, onBack, onUpdateClient, syncState, onFlush, onAssigned, copyTargets, onLoadCopyTarget, onCopyWorkoutSelection }) => {
   const [exSub, setExSub] = useState<ExSub>('program');
   const [asSub, setAsSub] = useState<AsSub>('overview');
   const [assignOpen, setAssignOpen] = useState(false);
@@ -107,7 +108,7 @@ export const ClientDetail: React.FC<{
               {assignOpen && <TrainerProgramLibrary assignmentOnly clients={one} client={client} onFlush={onFlush} onAssigned={onAssigned}
                 fallback={<p className="text-sm text-gray-600">Use Programs to apply a saved template.</p>} />}
               <WorkoutBuilderView clients={one} client={client} onSelectClientId={noop} onUpdateClient={onUpdateClient} syncState={syncState} onFlush={onFlush}
-                copyTargets={copyTargets} onCopyWorkoutSelection={onCopyWorkoutSelection} />
+                copyTargets={copyTargets} onLoadCopyTarget={onLoadCopyTarget} onCopyWorkoutSelection={onCopyWorkoutSelection} />
             </>}
             {exSub === 'history' && <WorkoutHistory client={client} />}
           </>
