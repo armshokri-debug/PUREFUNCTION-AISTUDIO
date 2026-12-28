@@ -37,12 +37,14 @@ describe('athlete training analytics', () => {
         set(null, null, { durationRightSec: 25 })], { id: 'timed', reps: '30s' })
     ])];
     const r = report(rows);
-    expect(r).toMatchObject({ volumeKg: 550, weightedSets: 2 });
-    expect(r.series).toEqual({ loadKg: [{ date: '2026-03-02', value: 30 }],
-      estimateKg: [{ date: '2026-03-02', value: 25 * (1 + 4 / 30) }], reps: [{ date: '2026-03-02', value: 15 }],
-      volumeKg: [{ date: '2026-03-02', value: 550 }], seconds: [{ date: '2026-03-02', value: 60 }],
+    expect(r).toMatchObject({ volumeKg: 4906, weightedSets: 3 });
+    expect(r.series).toEqual({ loadKg: [{ date: '2026-03-02', value: 44 }],
+      estimateKg: [{ date: '2026-03-02', value: 25 * (1 + 4 / 30) }], reps: [{ date: '2026-03-02', value: 99 }],
+      volumeKg: [{ date: '2026-03-02', value: 4906 }], seconds: [{ date: '2026-03-02', value: 60 }],
       leftSeconds: [{ date: '2026-03-02', value: 20 }], rightSeconds: [{ date: '2026-03-02', value: 25 }] });
     expect(recordedReps(block([], { reps: '2 minutes' }), set(65))).toBeNull();
+    expect(recordedReps(block([], { reps: '30s' }), set(9, 40, { durationSec: 45 }))).toBe(9);
+    expect(recordedReps(block([], { reps: '30s' }), set(9, 40, { durationSec: null }))).toBe(9);
     expect(report([workout('2026-03-04', [block([set(45)], { reps: '30s per side' })])]).series.seconds).toEqual([]);
   });
 
