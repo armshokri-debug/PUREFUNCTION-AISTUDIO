@@ -1715,6 +1715,7 @@ async function measureOverflow(page) {
     thuFirst?.data.status === 'planned' && thuSecond?.data.status === 'planned' &&
     mock.db.workouts.filter(w => w.client_id === 'client-thu-target').length === 2,
     'template apply: workouts land on the exact Thursday and Saturday dates shown in preview');
+  await page.getByLabel('Program for client').selectOption('client-syn-1');
 
   trainerLibrary = true;
   await reloadSettled(page);
