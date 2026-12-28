@@ -1735,7 +1735,7 @@ async function measureOverflow(page) {
   await page.getByRole('region', {name:'Program details'}).getByRole('button', {name:'Assign to Client'}).click();
   const assignment = page.getByRole('region', { name: 'Assign to client' });
   await assignment.getByLabel('Client', {exact:true}).selectOption('client-syn-1');
-  await assignment.getByLabel('Start date').fill('2027-01-04');
+  await assignment.getByLabel('Start date').fill(addDaysISO(thisMonday, 84));
   await assignment.getByRole('button', {name:'Preview assignment'}).click();
   const scheduledPreview = assignment.getByRole('list', {name:'Scheduled workouts'}).getByRole('listitem');
   ok(await scheduledPreview.count() === 24 && (await scheduledPreview.last().innerText()).includes('Session 24'), 'trainer library: 24 ordered previews by program number');
