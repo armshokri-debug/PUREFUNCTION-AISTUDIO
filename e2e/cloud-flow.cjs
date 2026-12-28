@@ -1890,6 +1890,20 @@ const today = iso(new Date());
   const selectionOthersBefore = JSON.stringify(
     mock.db.workouts.filter((row) => row.client_id !== ryanRow.id && row.client_id !== caseyRow.id));
   const selectionOccupiedBefore = JSON.stringify(mock.db.workouts.find((row) => row.id === 'sel-dest-wed'));
+  const selectionEmptyTargetId = 'sel-empty-target';
+  const selectionFailTargetId = 'sel-load-fail';
+  for (const [id, name, email] of [
+    [selectionEmptyTargetId, 'Empty Target', 'empty.target@example.invalid'],
+    [selectionFailTargetId, 'Load Fail Target', 'load.fail.target@example.invalid']
+  ]) {
+    mock.db.clients.push({
+      ...caseyRow,
+      id,
+      email,
+      updated_at: new Date().toISOString(),
+      data: { ...caseyRow.data, id, name, email }
+    });
+  }
 
   const openNamedBuilder = async (page, name) => {
     await page.goto(`http://localhost:${PORT}/`);
@@ -1923,6 +1937,12 @@ const today = iso(new Date());
   await selectionCopyDialog.getByLabel('Target week').fill(selectionTargetWed);
   ok((await selectionCopyDialog.getByLabel('Target week').inputValue()) === selectionTargetWed,
     'selection copy: an arbitrary date picks that week for the copy');
+  const selectionPreview = selectionCopyDialog.getByRole('list', { name: 'Copy preview' });
+  await selectionPreview.getByText('Skip: destination has recorded results', { exact: true }).waitFor();
+  ok(await selectionPreview.getByText('Will copy', { exact: true }).count() === 2 &&
+    await selectionPreview.getByText('Skip: destination has recorded results', { exact: true }).count() === 1 &&
+    await selectionCopyDialog.getByText('Will copy 2 workouts · skip 1.', { exact: true }).isVisible(),
+    'selection copy: cross-client preview loads the destination and shows its real occupied day before copying');
   await selectionCopyDialog.getByRole('button', { name: 'Confirm copy' }).click();
   await SC.getByText('Copied 2; skipped 1.', { exact: true }).waitFor();
   await SC.getByText('All changes saved', { exact: true }).waitFor({ timeout: 10000 });
@@ -1997,6 +2017,45 @@ const today = iso(new Date());
   ok(JSON.stringify(mock.db.workouts.filter((row) => row.client_id === caseyRow.id)) === selectionCaseyAfterCopy &&
     workoutWrites() === selectionWritesAfterCopy,
     'selection copy: a blocked repeat creates no duplicate and sends no extra writes');
+
+  // Copying to a client whose roster summary has no workouts loads that client before the final preview.
+  await selectDays(SC, ['Mon', 'Tue', 'Wed']);
+  await selectionToolbar.getByText('3 selected', { exact: true }).waitFor();
+  await selectionToolbar.getByRole('button', { name: 'Copy selected' }).click();
+  await selectionCopyDialog.waitFor();
+  await selectionCopyDialog.getByLabel('Target client').selectOption({ label: 'Empty Target' });
+  await selectionCopyDialog.getByLabel('Target week').fill(selectionTargetMon);
+  const emptyPreview = selectionCopyDialog.getByRole('list', { name: 'Copy preview' });
+  await emptyPreview.getByText('Will copy', { exact: true }).first().waitFor();
+  ok(await emptyPreview.getByText('Will copy', { exact: true }).count() === 3 &&
+    await selectionCopyDialog.getByText('Will copy 3 workouts.', { exact: true }).isVisible(),
+    'selection copy: an empty destination client is loaded before the final preview');
+  await selectionCopyDialog.getByRole('button', { name: 'Confirm copy' }).click();
+  await SC.getByText('Copied 3; skipped 0.', { exact: true }).waitFor();
+  await SC.getByText('All changes saved', { exact: true }).waitFor({ timeout: 10000 });
+  ok([selectionTargetMon, selectionTargetTue, selectionTargetWed].every((date) =>
+      mock.db.workouts.filter((row) => row.client_id === selectionEmptyTargetId && row.date === date).length === 1) &&
+    JSON.stringify(mock.db.workouts.filter((row) => row.client_id === ryanRow.id)) === selectionRyanBefore &&
+    JSON.stringify(mock.db.workouts.find((row) => row.id === 'sel-dest-wed')) === selectionOccupiedBefore,
+    'selection copy: empty target receives every selected day without touching source or occupied destinations');
+
+  // A destination load failure keeps confirmation disabled and shows a retryable error.
+  mock.db.failClientReadFor = selectionFailTargetId;
+  await selectDays(SC, ['Mon']);
+  await selectionToolbar.getByText('1 selected', { exact: true }).waitFor();
+  await selectionToolbar.getByRole('button', { name: 'Copy selected' }).click();
+  await selectionCopyDialog.waitFor();
+  await selectionCopyDialog.getByLabel('Target client').selectOption({ label: 'Load Fail Target' });
+  await selectionCopyDialog.getByRole('alert').filter({ hasText: 'Unable to load the selected client' }).waitFor();
+  ok(await selectionCopyDialog.getByRole('button', { name: 'Confirm copy' }).isDisabled(),
+    'selection copy: a failed destination load shows an error and keeps confirm disabled');
+  mock.db.failClientReadFor = null;
+  await selectionCopyDialog.getByRole('button', { name: 'Retry loading client' }).click();
+  await selectionCopyDialog.getByRole('list', { name: 'Copy preview' }).getByText('Will copy', { exact: true }).waitFor();
+  ok(await selectionCopyDialog.getByRole('button', { name: 'Confirm copy' }).isEnabled(),
+    'selection copy: retrying the destination load enables the preview and confirm');
+  await selectionCopyDialog.getByRole('button', { name: 'Cancel' }).click();
+  await selectionToolbar.getByRole('button', { name: 'Clear' }).click();
 
   // Move stays inside the current client: no target client selector, no source deletion.
   await selectDays(SC, ['Mon', 'Wed']);

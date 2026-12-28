@@ -1,7 +1,7 @@
 import { trainingContextText } from '../../lib/trainingContextText';
 import React, { useState } from 'react';
 import { Link2, Play, X } from 'lucide-react';
-import { ProgramTemplate } from '../../lib/programTemplates';
+import { ProgramTemplate, templateOffsetLabel } from '../../lib/programTemplates';
 import { durationEnd, emptyTrainingContext, validateTrainingPlan, type TrainerProgram, type TrainingContext } from '../../lib/trainerPrograms';
 import { WEIGHT_UNIT } from '../../lib/units';
 import { addDays, blankWorkout, cloneWorkout, defaultBlockFor, emptySets, newId, orderLabels, todayISO } from '../../lib/workouts';
@@ -10,15 +10,6 @@ import { BODY_PARTS, EQUIPMENT, PATTERNS } from '../../types';
 import { WeightInput } from '../WeightInput';
 import { ExerciseVideoPlayer } from '../ExerciseMedia';
 import { useExerciseLibrary } from '../../state/ExerciseLibrary';
-
-const TEMPLATE_WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
-
-function formatOffsetDay(offset: number): string {
-  const safeOffset = Number.isFinite(offset) ? Math.trunc(offset) : 0;
-  const dayIndex = ((safeOffset % 7) + 7) % 7;
-  const prefix = safeOffset >= 0 ? `+${safeOffset}` : `${safeOffset}`;
-  return `${TEMPLATE_WEEKDAYS[dayIndex]} · Day ${prefix}`;
-}
 
 function cloneTemplate(template: ProgramTemplate): ProgramTemplate {
   return JSON.parse(JSON.stringify(template)) as ProgramTemplate;
@@ -350,7 +341,7 @@ export const ProgramTemplateEditor: React.FC<{
                   <span className="text-sm font-semibold text-[#111827] min-w-0 max-w-full [overflow-wrap:anywhere]">
                     {workoutTitle}
                   </span>
-                  <span className="text-xs text-gray-500 shrink-0">{formatOffsetDay(day.offset)}</span>
+                  <span className="text-xs text-gray-500 shrink-0">{templateOffsetLabel(day.offset)}</span>
                 </div>
                 {library && <div className="grid gap-2 sm:grid-cols-2">
                   <label>Workout name<input className={fieldCls} value={workout.title} onChange={e => replaceDay(dayIdx,d => ({ ...d, workout: { ...d.workout, title: e.target.value } }))} /></label>

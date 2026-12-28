@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Workout } from '../../types';
 import { createClientProfile } from '../clients';
 import { blankWorkout, upsertWorkout, workoutOn } from '../workouts';
-import { applyProgramTemplate, copyTemplateWorkoutToClient, createProgramTemplate, duplicateProgramTemplate, ProgramTemplate } from '../programTemplates';
+import { applyProgramTemplate, copyTemplateWorkoutToClient, createProgramTemplate, duplicateProgramTemplate, templateOffsetLabel, templateScheduledDayLabel, ProgramTemplate } from '../programTemplates';
 
 const client = (name: string) => createClientProfile({ name, email: `${name}@example.invalid`, phaseNumber: 1, phaseName: 'Reposition' });
 
@@ -42,6 +42,17 @@ describe('program templates', () => {
   });
   it('rejects empty source periods', () => {
     expect(() => createProgramTemplate(client('empty'), 'No workouts', 'program', '2026-11-02')).toThrow('No workouts');
+  });
+
+  it('labels previews with the actual scheduled date and editors with neutral offsets', () => {
+    expect(templateOffsetLabel(0)).toBe('Day +0');
+    expect(templateOffsetLabel(2)).toBe('Day +2');
+    expect(templateOffsetLabel(-1)).toBe('Day -1');
+    expect(templateScheduledDayLabel(0, '2027-01-07', 0)).toBe('Thu, Jan 7');
+    expect(templateScheduledDayLabel(2, '2027-01-07', 0)).toBe('Sat, Jan 9');
+    expect(templateScheduledDayLabel(5, '2027-01-07', 2)).toBe('Sun, Jan 10');
+    expect(templateScheduledDayLabel(77, '2027-01-07', 0)).toBe('Thu, Mar 25');
+    expect(templateScheduledDayLabel(0, '', 0)).toBe('Day +0');
   });
 
   describe('copy one template workout to a client', () => {

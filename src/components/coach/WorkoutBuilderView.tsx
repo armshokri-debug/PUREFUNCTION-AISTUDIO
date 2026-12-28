@@ -81,6 +81,8 @@ interface WorkoutBuilderViewProps {
   onFlush?: (options?: { includeHeld?: boolean }) => Promise<boolean>;
   /** Clients the batch Copy dialog may target; defaults to `clients`. */
   copyTargets?: ClientProfile[];
+  /** Loads a target client's complete calendar before previewing a cross-client copy. */
+  onLoadCopyTarget?: (clientId: string) => Promise<boolean>;
   /** Copies a selection into another client's calendar, loading that client first. */
   onCopyWorkoutSelection?: (
     sourceClientId: string,
@@ -230,6 +232,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
   syncState,
   onFlush,
   copyTargets,
+  onLoadCopyTarget,
   onCopyWorkoutSelection
 }) => {
   const today = todayISO();
@@ -645,6 +648,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
         selectedDate={selectedDate}
         today={today}
         copyTargets={selectionCopyTargets}
+        onLoadCopyTarget={onLoadCopyTarget}
         onSelectDate={(d) => {
           selectDate(d);
           setDeleteTarget(null);

@@ -6,21 +6,13 @@ import { ActionDropdown } from './ActionDropdown';
 import {
   createProgramTemplate,
   duplicateProgramTemplate,
+  templateScheduledDayLabel,
   ProgramTemplate
 } from '../../lib/programTemplates';
 import { formatWeight } from '../../lib/units';
 import { addDays, orderLabels, todayISO } from '../../lib/workouts';
 import { StandaloneTemplateBuilder } from './StandaloneTemplateBuilder';
 import { ProgramTemplateEditor } from './ProgramTemplateEditor';
-
-const TEMPLATE_WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
-
-function formatOffsetDay(offset: number): string {
-  const safeOffset = Number.isFinite(offset) ? Math.trunc(offset) : 0;
-  const dayIndex = ((safeOffset % 7) + 7) % 7;
-  const prefix = safeOffset >= 0 ? `+${safeOffset}` : `${safeOffset}`;
-  return `${TEMPLATE_WEEKDAYS[dayIndex]} · Day ${prefix}`;
-}
 
 function formatBlockPrescription(block: Partial<WorkoutBlock> | null | undefined): string {
   const hasSets = typeof block?.sets === 'number' && Number.isFinite(block.sets);
@@ -486,7 +478,7 @@ export const ProgramTemplates: React.FC<{
                                   {title}
                                 </span>
                                 <span className="text-xs text-gray-500 shrink-0">
-                                  {formatOffsetDay(day?.offset ?? 0)}
+                                  {templateScheduledDayLabel(day?.offset ?? 0, startDate, firstTemplateOffset)}
                                 </span>
                               </div>
                               {focus && (

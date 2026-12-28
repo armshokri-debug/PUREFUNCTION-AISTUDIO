@@ -421,6 +421,9 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
         ? { p_client: url.searchParams.get('p_client'), p_before_date: url.searchParams.get('p_before_date'), p_limit: url.searchParams.get('p_limit') }
         : JSON.parse(req.postData() || '{}');
       if (!canSeeClient(profile, args.p_client)) return json(route, 200, []);
+      if (db.failClientReadFor === args.p_client) {
+        return json(route, 503, { code: 'PGRST002', message: 'Simulated client history failure' });
+      }
       if (args.p_before_date && db.failHistoryCursorFor === args.p_client) {
         return json(route, 503, { code: 'PGRST002', message: 'Simulated later page failure' });
       }

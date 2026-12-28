@@ -1,5 +1,5 @@
 import { ClientProfile, Workout } from '../types';
-import { addDays, appendWorkoutSessions, cloneWorkout, newId, startOfWeek } from './workouts';
+import { addDays, appendWorkoutSessions, cloneWorkout, formatDate, newId, startOfWeek } from './workouts';
 
 export interface ProgramTemplate {
   id: string;
@@ -7,6 +7,22 @@ export interface ProgramTemplate {
   scope: 'week' | 'program';
   createdAt: string;
   days: { offset: number; workout: Workout }[];
+}
+
+/** Neutral template-relative day label for editors that have no chosen start date. */
+export function templateOffsetLabel(offset: number): string {
+  const safeOffset = Number.isFinite(offset) ? Math.trunc(offset) : 0;
+  return `Day ${safeOffset >= 0 ? `+${safeOffset}` : safeOffset}`;
+}
+
+/** Actual calendar date a template workout lands on for the selected start date. */
+export function templateScheduledDayLabel(offset: number, startDate: string, firstOffset: number): string {
+  const safeOffset = Number.isFinite(offset) ? Math.trunc(offset) : 0;
+  const safeFirst = Number.isFinite(firstOffset) ? Math.trunc(firstOffset) : 0;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || addDays(startDate, 0) !== startDate) {
+    return templateOffsetLabel(safeOffset);
+  }
+  return formatDate(addDays(startDate, safeOffset - safeFirst), { weekday: true });
 }
 
 export function createProgramTemplate(

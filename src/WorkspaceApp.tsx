@@ -930,6 +930,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 onAssigned={() => void store.refreshRoster(selectedClient.id)}
                 onAddExercise={handleAddExerciseToClientWorkout}
                 copyTargets={clients}
+                onLoadCopyTarget={loadClient}
                 onCopyWorkoutSelection={handleCopyWorkoutSelection}
               />
             ) : (
@@ -985,6 +986,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 onApplyTemplate={handleApplyTemplate}
                 onCopyTemplateWorkout={handleCopyTemplateWorkout}
                 onCopyWorkoutSelection={handleCopyWorkoutSelection}
+                onLoadCopyTarget={loadClient}
                 onAssigned={() => void store.refreshRoster(selectedClient.id)}
               />
             )}
