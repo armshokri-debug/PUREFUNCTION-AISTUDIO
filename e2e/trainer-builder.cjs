@@ -46,6 +46,7 @@ async function run(viewport) {
     await check('one compact category selector is visible', categories.count().then(n=>n===1));
     const options = await categories.locator('option').allTextContents();
     await check('all original muscle categories are preserved', Promise.resolve(options.join('|') === ['All','Chest','Back','Shoulders','Biceps','Triceps','Quads','Hamstrings','Glutes','Calves','Hips & Adductors','Core','Full Body','Mobility & Breathing'].join('|')));
+    await categories.selectOption('Chest');
     const waitForGroups = async (expected) => {
       try {
         await p.waitForFunction((want) => {
@@ -60,7 +61,6 @@ async function run(viewport) {
         return false;
       }
     };
-    await categories.selectOption('Chest');
     await check('Chest category filters actual exercise rows', waitForGroups('Chest'));
     await categories.selectOption('Back');
     await check('Back category filters actual exercise rows', waitForGroups('Back'));
