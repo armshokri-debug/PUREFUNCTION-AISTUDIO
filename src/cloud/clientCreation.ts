@@ -61,7 +61,7 @@ export async function persistNewClient(
 
 export function clientSaveProblem(code: unknown, creating: boolean): string {
   if (code === '23505') return creating
-    ? 'This client could not be added because a record already uses the same identity or email. No existing client was overwritten. Ask your administrator to check the existing record.'
+    ? 'This client could not be added because a record already uses the same identity or email. No existing client was overwritten. If another coach owns this client, ask the Head Coach for Shared access instead of adding a second record.'
     : 'A record already exists for this change. Your unsaved work has not been confirmed.';
   if (code === '42501') return 'The server did not authorize this change. Your unsaved work has not been confirmed. Check your coach access with your administrator.';
   if (code === '23503') return 'A related record is missing or changed. Your unsaved work has not been confirmed.';

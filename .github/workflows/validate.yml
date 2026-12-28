@@ -195,6 +195,7 @@ jobs:
         run: |
           npx vite build --outDir dist-cloud --base=/
           node e2e/cloud-flow.cjs dist-cloud
+          node e2e/shared-client.cjs dist-cloud
       - name: Program templates and workout lifecycle on WebKit
         env:
           PF_BROWSER: webkit
@@ -306,6 +307,7 @@ jobs:
           VITE_SUPABASE_URL: https://mock.supabase.co
           VITE_SUPABASE_ANON_KEY: anon
       - run: node e2e/cloud-flow.cjs dist-cloud
+      - run: node e2e/shared-client.cjs dist-cloud
       - run: node e2e/head-coach-incident.cjs dist-cloud
       - run: node e2e/program-template-preview.cjs dist-cloud
       - name: Verify review-only cloud transition against pinned baseline

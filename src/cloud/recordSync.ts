@@ -449,13 +449,18 @@ async function persistOneWorkout(
           'Missing workout version. Reload before saving.', row.client_id));
         return false;
       }
-      let confirmed = await transport.updateWorkout(row, version);
-      guard();
       const previous = maps.pushedWorkouts.get(row.id);
-      if (!confirmed && previous && workoutPrescription(JSON.parse(previous) as WorkoutRow) === workoutPrescription(row)) {
+      const resultOnly = previous !== undefined &&
+        workoutPrescription(JSON.parse(previous) as WorkoutRow) === workoutPrescription(row);
+      let confirmed: string | null;
+      if (resultOnly) {
+        // Result-only edits use the restricted RPC so a delivering shared coach
+        // can log results without direct UPDATE permission on workouts.
         confirmed = await transport.saveWorkoutResults(row.id, row.client_id, version, workoutResults(row.data));
-        guard();
+      } else {
+        confirmed = await transport.updateWorkout(row, version);
       }
+      guard();
       if (!confirmed) {
         failures.push(heldFailure('workout', row.id, 'update', '40001',
           'This workout changed on another device. Your unsaved work has not been confirmed. Reload the latest data before editing again.',

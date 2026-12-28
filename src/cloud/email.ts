@@ -85,9 +85,9 @@ export async function sendInviteEmailResult(clientId: string): Promise<SendInvit
       return {
         ok: false,
         kind: isOwnership ? 'ownership' : 'delivery',
-        error:
-          msg ||
-          'Email delivery is blocked until a verified sender domain is configured in Resend.'
+        error: isOwnership
+          ? 'Only the client’s primary coach can send this invitation. You can still coach this client from your roster.'
+          : (msg || 'Email delivery is blocked until a verified sender domain is configured in Resend.')
       };
     }
     if (msg) {
