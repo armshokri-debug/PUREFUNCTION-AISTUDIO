@@ -1,11 +1,11 @@
 # W03 shared-client access — investigation, fix and owner gates
 
-Status: repository-level investigation and implementation on `feat/w03-shared-clients`.
-No production write, SQL execution, migration, deployment, merge, secret, email or DNS
-change was performed. Production evidence is still blocked: this environment has no
-approved read-only Contabo connection or credentials, so the live deployment commit,
-live catalog and the real shared-client rows were not observed here. Nothing below
-claims otherwise.
+Status: repository-level investigation and implementation merged to `main` through
+PR #139 (merge commit `87f181d`). No production write, SQL execution, migration,
+deployment, live email or DNS change was performed. Production evidence is still
+blocked: this environment has no approved read-only Contabo connection or
+credentials, so the live deployment commit, live catalog and the real
+shared-client rows were not observed here. Nothing below claims otherwise.
 
 ## 1. Reported case and evidence boundary
 
@@ -130,8 +130,9 @@ Frontend and regression changes:
 These are read-only checks for a future approved window; they were not executed here.
 Record only anonymized identifiers, hashes and booleans in public receipts.
 
-1. Signed host inventory: run `python3 scripts/release/contabo-chain-install.py inventory`
-   and record the live commit and active release pointer; compare with the reviewed SHA.
+1. Signed host inventory: run `python3 scripts/release/contabo-readonly-inventory.py`
+   from the trusted Mac checkout and record the live commit, active release pointer and
+   manifest SHA-256; compare with the reviewed SHA.
 2. Read-only catalog checks on a disposable/approved connection:
    - `to_regclass('public.coach_client_assignments')`, `public.clients.coach_id`,
      `public.org_members`, `coach_notes_secure`, `client_training_context`;
