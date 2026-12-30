@@ -4,6 +4,7 @@ import { supabase } from '../../cloud/supabase';
 import { sendCoachInvite } from '../../cloud/email';
 import { blocksCoachInvite, canCancelInvite, coachInviteState, type CoachInviteRow } from '../../lib/coachAccess';
 import { ClientCoachAccess } from './ClientCoachAccess';
+import { DefaultNewClientSharing } from './DefaultNewClientSharing';
 import { ActionDropdown, type ActionDropdownItem } from './ActionDropdown';
 
 type TeamClient = { id: string; name: string };
@@ -138,6 +139,7 @@ export function CoachAccounts({ onBeforeTransfer, onTransferred, onOpenTemplates
     </form>
     {message && <p role="status" className="text-sm mt-3 break-words">{message}</p>}
     </div>
+    <DefaultNewClientSharing />
     <div className="flex flex-wrap items-center gap-2"><h2 className="text-lg font-bold mr-auto">Team directory</h2>
       <input aria-label="Search coaches" placeholder="Search coaches" value={search} onChange={e => setSearch(e.target.value)} className="flex-1 min-w-[140px] border rounded-lg px-3 py-2 text-sm" />
       <label className="flex items-center gap-2 text-sm min-h-[44px]"><input type="checkbox" checked={showInactive} onChange={e => setShowInactive(e.target.checked)} /> Show inactive</label>

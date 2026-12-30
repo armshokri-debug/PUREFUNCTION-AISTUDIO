@@ -1,4 +1,3 @@
-import { DRAFT_MAX_AGE_MS } from '../../cloud/draftRecovery';
 import { trainingContextText } from '../../lib/trainingContextText';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Plus } from 'lucide-react';
@@ -160,7 +159,6 @@ function pendingPrograms(prefix: string) {
         if (!raw) continue;
         const entry = JSON.parse(raw);
         if (!Number.isFinite(entry?.at) || entry.at > Date.now()) continue;
-        if (Date.now() - entry.at > DRAFT_MAX_AGE_MS) { localStorage.removeItem(key); continue; }
         if (typeof entry.template?.id === 'string' && typeof entry.template.name === 'string' &&
             entry.template.library?.duration && Array.isArray(entry.template.days) &&
             (entry.revision === null || Number.isSafeInteger(entry.revision)))
@@ -188,6 +186,7 @@ function ScopedProgramLibrary({ clients, client, onFlush, onAssigned, fallback, 
   const [trainer, setTrainer] = useState('');
   const [categoryFilter, setCategory] = useState('');
   const [myPrograms, setMyPrograms] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<'all'|'draft'|'ready'>('all');
   const [selected, setSelected] = useState('');
   const [assigning, setAssigning] = useState(false);
   const [copyDay, setCopyDay] = useState<{ program: TrainerProgram; offset: number }>();
@@ -205,14 +204,15 @@ function ScopedProgramLibrary({ clients, client, onFlush, onAssigned, fallback, 
   const draftKey = useRef('');
   const original = useRef<{ key: string; raw: string } | undefined>(undefined);
   const [storageError, setStorageError] = useState(false);
+  const [localSaved, setLocalSaved] = useState(false);
   const revision = editing?.row?.revision ?? null;
   const protectDraft = useCallback((template: TrainerProgram) => {
-    if (!profile?.id) return;
+    if (!profile?.id) return false;
     try {
       if (!draftKey.current.startsWith(scope)) draftKey.current = scope + crypto.randomUUID();
       localStorage.setItem(draftKey.current, JSON.stringify({ template, revision, at: Date.now() }));
-      setStorageError(false);
-    } catch { setStorageError(true); }
+      setStorageError(false); setLocalSaved(true); return true;
+    } catch { setStorageError(true); setLocalSaved(false); return false; }
   }, [scope, revision, profile?.id]);
   const finish = () => {
     try {
@@ -223,7 +223,7 @@ function ScopedProgramLibrary({ clients, client, onFlush, onAssigned, fallback, 
     catch { /* A retained copy is safer than a lost draft. */ }
     draftKey.current = '';
     original.current = undefined;
-    setStorageError(false);
+    setStorageError(false); setLocalSaved(false);
     setEditing(undefined);
   };
   const [saving, setSaving] = useState(false);
@@ -237,7 +237,7 @@ function ScopedProgramLibrary({ clients, client, onFlush, onAssigned, fallback, 
   const trainers = [...new Map(pool.map(row => [ownerKey(row), designer(row)]))];
   const categories = [...new Set([...suggestions, ...pool.map(category)])].sort();
   const query = search.trim().toLowerCase();
-  const visible = pool.filter(row => (!myPrograms || row.editable) && (!trainer || trainer === ownerKey(row) || (trainer === 'unknown' && !ownerKey(row))) &&
+  const visible = pool.filter(row => (assignmentOnly || statusFilter === 'all' || (statusFilter === 'ready' ? isReady(row) : !isReady(row))) && (!myPrograms || row.editable) && (!trainer || trainer === ownerKey(row) || (trainer === 'unknown' && !ownerKey(row))) &&
     (!categoryFilter || categoryFilter === category(row)) && (!query || row.data.name.toLowerCase().includes(query) || programNumber(row.number).toLowerCase() === query));
   const groups = new Map<string,ProgramLibraryRow[]>();
   for (const row of visible) {
@@ -279,7 +279,9 @@ function ScopedProgramLibrary({ clients, client, onFlush, onAssigned, fallback, 
     }}>Start from this client’s calendar</button>}
     {contextError && <p role="alert">{contextError}</p>}
     {storageError && <p role="alert">Local draft unavailable. Keep this page open until saved.</p>}
+    {!storageError && localSaved && <p role="status" className="text-sm text-green-700">All changes saved on this device. Save as draft to sync to your account.</p>}
     <ProgramTemplateEditor onDraft={protectDraft} key={editing.template.id} snapshot={editing.template} saving={saving} error={error} onSave={save}
+      onLeave={template => { if (!protectDraft(template)) return; draftKey.current = ''; original.current = undefined; setLocalSaved(false); setEditing(undefined); }}
       onCancel={() => {
         if (original.current && !draftKey.current && !window.confirm('Discard the recovered draft?')) return;
         finish();
@@ -297,7 +299,8 @@ function ScopedProgramLibrary({ clients, client, onFlush, onAssigned, fallback, 
           {!assignmentOnly && <button type="button" className={primary} disabled={assignmentBusy} onClick={startNew}><Plus size={16}/> New Program</button>}
         </div>
       </header>
-      {!assignmentOnly && profile?.id && pendingPrograms(scope).map(({ key, raw, template, revision: base }) => {
+      {!assignmentOnly && <div className="flex flex-wrap gap-2" aria-label="Program status filters">{(['all','draft','ready'] as const).map(status => <button key={status} type="button" className={action} aria-pressed={statusFilter===status} disabled={assignmentBusy} onClick={() => { setStatusFilter(status); setAssigning(false); }}>{status==='all'?'All':status==='draft'?'Drafts':'Published'}</button>)}</div>}
+      {!assignmentOnly && statusFilter !== 'ready' && profile?.id && pendingPrograms(scope).map(({ key, raw, template, revision: base }) => {
         const row = rows.find(r => r.data.id === template.id && r.editable && r.revision === base);
         const copy = !row && (base !== null || rows.some(r => r.data.id === template.id));
         return <button key={key} type="button" className={action} disabled={assignmentBusy} onClick={() => {
@@ -322,7 +325,7 @@ function ScopedProgramLibrary({ clients, client, onFlush, onAssigned, fallback, 
         {items.map(row => <button type="button" key={row.data.id} aria-pressed={selected === row.data.id} disabled={assignmentBusy}
           className="w-full grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] min-h-[44px] text-left px-3 py-2 gap-2 border-t border-gray-100 break-words hover:bg-gray-50"
           onClick={() => { setSelected(row.data.id); setAssigning(assignmentOnly); clearAssisted(); }}>
-          <span>{category(row)}</span><span><strong>{programNumber(row.number)} · {row.data.name}</strong><span className="block text-xs">{isReady(row) ? 'Ready to Use' : 'Draft'}</span></span>
+          <span>{category(row)}</span><span><strong>{programNumber(row.number)} · {row.data.name}</strong><span className="block text-xs">{isReady(row) ? 'Published' : 'Draft · '+new Set(row.data.days.filter(day => day.workout.blocks.length > 0).map(day => Math.floor(day.offset/7))).size+' of '+(row.data.library?.duration.unit==='weeks' ? row.data.library.duration.value : Math.max(1,...row.data.days.map(day => 1+Math.floor(day.offset/7))))+' weeks built'}</span></span>
         </button>)}
       </details>)}
     </section>
@@ -346,7 +349,7 @@ function ScopedProgramLibrary({ clients, client, onFlush, onAssigned, fallback, 
         </li>)}</ul>
       </li>)}</ol>
       <div className="flex flex-wrap gap-2">
-        {current.editable && <button type="button" className={action} disabled={assignmentBusy} onClick={() => { setEditing({ row: current, template: { ...current.data, library: current.data.library ?? defaultDetails(current.data) } }); setError(null); }}>Edit program</button>}
+        {current.editable && <button type="button" className={action} disabled={assignmentBusy} onClick={() => { setEditing({ row: current, template: { ...current.data, library: current.data.library ?? defaultDetails(current.data) } }); setError(null); }}>{isReady(current) ? 'Edit program' : 'Continue editing'}</button>}
         {isReady(current) && clients.length > 0 && <button type="button" className={primary} disabled={assignmentBusy} onClick={() => { clearAssisted(); setAssigning(true); }}>Assign to Client</button>}
       </div>
     </section>}
