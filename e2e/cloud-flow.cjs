@@ -539,7 +539,7 @@ const today = iso(new Date());
   await R.getByRole('heading', { name: 'QA no-video balance drill', exact: true }).waitFor({ timeout: 8000 }).catch(() => {});
   ok(await R.getByRole('heading', { name: 'QA no-video balance drill', exact: true }).isVisible(), 'client sees the custom movement live');
   ok(await R.getByText('Hold steady and breathe slowly.', { exact: true }).isVisible() &&
-    await R.getByText('2 × 30s', { exact: false }).isVisible(), 'client sees the exact prescription and instructions');
+    await R.getByRole('heading', { name: 'QA no-video balance drill', exact: true }).locator('xpath=..').getByText('2 × 30s', { exact: false }).isVisible(), 'client sees the exact prescription and instructions');
 
   // Duplicate names are refused instead of creating two identical movements.
   await C.getByRole('button', { name: 'Edit or replace QA no-video balance drill in this workout', exact: true }).click();
