@@ -89,6 +89,12 @@ interface WorkoutBuilderViewProps {
     targetClientId: string,
     pairs: WorkoutSelectionPair[]
   ) => Promise<WorkoutSelectionOutcome>;
+  /** Moves a selection into another client's calendar, loading that client first. */
+  onMoveWorkoutSelection?: (
+    sourceClientId: string,
+    targetClientId: string,
+    pairs: WorkoutSelectionPair[]
+  ) => Promise<WorkoutSelectionOutcome>;
 }
 
 const card = 'bg-white rounded-2xl shadow-[0_2px_14px_rgba(0,0,0,0.04)] border border-gray-100';
@@ -233,7 +239,8 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
   onFlush,
   copyTargets,
   onLoadCopyTarget,
-  onCopyWorkoutSelection
+  onCopyWorkoutSelection,
+  onMoveWorkoutSelection
 }) => {
   const today = todayISO();
   const { exercises, getExercise, ensureExercise } = useExerciseLibrary();
@@ -522,8 +529,8 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
     return result.status;
   };
 
-  /** Batch copy of the days selected on the board: same client locally, another
-   * client through the parent handler (which loads that client and flushes). */
+  /** Batch copy/move of the days selected on the board: same client locally,
+   * another client through the parent handler (which loads that client and flushes). */
   const handleBoardCopySelection = async (
     pairs: WorkoutSelectionPair[],
     targetClientId: string
@@ -543,11 +550,24 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
     return result;
   };
 
-  /** All-or-nothing batch move inside this client only; a blocked pair changes nothing. */
-  const handleBoardMoveSelection = (pairs: WorkoutSelectionPair[]): WorkoutSelectionOutcome => {
+  /** All-or-nothing move: same client locally, another client through the parent
+   * handler. A blocked pair leaves both clients untouched. */
+  const handleBoardMoveSelection = async (
+    pairs: WorkoutSelectionPair[],
+    targetClientId: string
+  ): Promise<WorkoutSelectionOutcome> => {
     const latest = latestClientRef.current;
-    const result = moveWorkoutSelection(latest, pairs);
-    if (result.changed > 0) commitClient(result.client);
+    if (targetClientId === latest.id) {
+      const result = moveWorkoutSelection(latest, pairs);
+      if (result.changed > 0) commitClient(result.client);
+      return result;
+    }
+    if (!onMoveWorkoutSelection) return { changed: 0, skipped: pairs.length, blockers: [] };
+    const result = await onMoveWorkoutSelection(latest.id, targetClientId, pairs);
+    if (result.changed > 0 && onFlush) {
+      const saved = await onFlush();
+      if (!saved) throw new Error('Workouts could not be saved to the server yet. Retry save before leaving.');
+    }
     return result;
   };
 

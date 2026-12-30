@@ -5,6 +5,7 @@ import {
   copyWorkoutSelection,
   isValidWorkoutDate,
   moveWorkoutSelection,
+  moveWorkoutSelectionBetweenClients,
   weekSelectionPairs
 } from '../workoutSelection';
 import { INITIAL_CLIENTS } from '../../data/mockData';
@@ -531,5 +532,108 @@ describe('moveWorkoutSelection', () => {
     expect(JSON.stringify(source)).toBe(JSON.stringify(wo(MON, { id: 'src' })));
     expect(copy.id).not.toBe(source.id);
     expect(copy.status).toBe('planned');
+  });
+});
+
+describe('moveWorkoutSelectionBetweenClients', () => {
+  it('moves an independent planned workout to another client keeping its ID, data and every field except date', () => {
+    const moving = wo(MON, { id: 'move-between', title: 'Move between clients' });
+    const source = client('a', [moving, wo(TUE, { id: 'stay-tue' })]);
+    const destination = client('b', [wo(WED, { id: 'keep-wed' })]);
+    const sourceBefore = JSON.stringify(source);
+    const destinationBefore = JSON.stringify(destination);
+
+    const result = moveWorkoutSelectionBetweenClients(source, destination, [{ sourceDate: MON, targetDate: MON }]);
+
+    expect(result.changed).toBe(1);
+    expect(result.skipped).toBe(0);
+    expect(result.blockers).toEqual([]);
+    expect(JSON.stringify(source)).toBe(sourceBefore);
+    expect(JSON.stringify(destination)).toBe(destinationBefore);
+    expect(result.source.workouts?.map((w) => w.id)).toEqual(['stay-tue']);
+    expect(result.destination.workouts?.map((w) => w.date)).toEqual([MON, WED]);
+    expect(result.destination.workouts?.find((w) => w.date === MON)).toEqual(moving);
+    expect(result.source).not.toBe(source);
+    expect(result.destination).not.toBe(destination);
+  });
+
+  it('moves several workouts to another client and sorts the destination calendar', () => {
+    const source = client('a', [
+      wo(MON, { id: 'move-mon', title: 'Mon' }),
+      wo(TUE, { id: 'move-tue', title: 'Tue' }),
+      wo(WED, { id: 'stay-wed', title: 'Stay' })
+    ]);
+    const destination = client('b', []);
+
+    const result = moveWorkoutSelectionBetweenClients(source, destination, [
+      { sourceDate: TUE, targetDate: NEXT_MON },
+      { sourceDate: MON, targetDate: NEXT_TUE }
+    ]);
+
+    expect(result.changed).toBe(2);
+    expect(result.source.workouts?.map((w) => w.id)).toEqual(['stay-wed']);
+    expect(result.destination.workouts?.map((w) => [w.date, w.id])).toEqual([
+      [NEXT_MON, 'move-tue'],
+      [NEXT_TUE, 'move-mon']
+    ]);
+  });
+
+  it('blocks occupied/protected destinations and protected sources without changing either client', () => {
+    const cases = [
+      {
+        name: 'occupied planned destination',
+        source: wo(MON, { id: 's' }),
+        target: wo(MON, { id: 't' }),
+        reason: 'destination-occupied'
+      },
+      {
+        name: 'destination with recorded results',
+        source: wo(MON, { id: 's' }),
+        target: wo(MON, { id: 't', status: 'completed', completedAt: '2026-12-21T18:00:00.000Z' }),
+        reason: 'destination-protected'
+      },
+      {
+        name: 'edited-load source',
+        source: wo(MON, { id: 's', blocks: [block('b', { loadKg: 30, loggedSets: [logged(40, 1), logged(40, 2), logged(40, 3)] })] }),
+        target: undefined,
+        reason: 'source-protected'
+      }
+    ];
+    for (const testCase of cases) {
+      const source = client('a', [testCase.source]);
+      const destination = client('b', testCase.target ? [testCase.target] : []);
+      const sourceBefore = JSON.stringify(source);
+      const destinationBefore = JSON.stringify(destination);
+
+      const result = moveWorkoutSelectionBetweenClients(source, destination, [{ sourceDate: MON, targetDate: MON }]);
+
+      expect({
+        case: testCase.name,
+        changed: result.changed,
+        skipped: result.skipped,
+        reasons: result.blockers.map((b) => b.reason),
+        sameSource: result.source === source,
+        sameDestination: result.destination === destination,
+        sourceUntouched: JSON.stringify(source) === sourceBefore,
+        destinationUntouched: JSON.stringify(destination) === destinationBefore
+      }).toEqual({
+        case: testCase.name,
+        changed: 0,
+        skipped: 1,
+        reasons: [testCase.reason],
+        sameSource: true,
+        sameDestination: true,
+        sourceUntouched: true,
+        destinationUntouched: true
+      });
+    }
+  });
+
+  it('keeps same-client moves on the existing same-day and overlap rules', () => {
+    const source = client('a', [wo(MON, { id: 'mon' }), wo(TUE, { id: 'tue' })]);
+    const same = moveWorkoutSelectionBetweenClients(source, source, [{ sourceDate: MON, targetDate: MON }]);
+    expect(same.blockers.map((b) => b.reason)).toEqual(['same-day']);
+    expect(same.changed).toBe(0);
+    expect(same.source).toBe(source);
   });
 });
