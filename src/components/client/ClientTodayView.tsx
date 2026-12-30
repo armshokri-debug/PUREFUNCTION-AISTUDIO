@@ -35,6 +35,7 @@ import {
   startOfWeek,
   suggestLoad,
   todayISO,
+  templateOriginLabel,
   upsertWorkout,
   weekDates,
   workoutOn
@@ -335,6 +336,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
             </div>
           </div>
 
+          {workout.templateOrigin && <p className="mb-3 text-xs text-gray-600 break-words">{templateOriginLabel(workout.templateOrigin)}</p>}
           {workout.coachNotes && (
             <div className="mb-4 p-3.5 rounded-2xl bg-[#FFFDF5] border border-[#FEF3C7] text-sm text-gray-700">
               <span className="font-semibold text-[#111827]">Coach: </span>
@@ -362,6 +364,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
                 <div key={block.id} className={`${card} ${inSuperset ? 'border-l-4 border-l-[#FFC809]' : ''} ${allDone ? 'opacity-90' : ''}`}>
                   {section && <div className="mb-3 border-b border-gray-100 pb-2 text-sm">
                     <div className="font-semibold">{section.title}{section.durationMin ? ` · ${section.durationMin} min` : ''}</div>
+                    {section.templateOrigin && <p className="text-xs text-gray-600">{templateOriginLabel(section.templateOrigin)}</p>}
                     {section.focus && <div>{section.focus}</div>}
                     {section.coachNotes && <div className="whitespace-pre-wrap">{section.coachNotes}</div>}
                   </div>}

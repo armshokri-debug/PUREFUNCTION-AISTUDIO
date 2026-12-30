@@ -109,13 +109,17 @@ export const ProgramTemplateEditor: React.FC<{
   error: string | null;
   onSave: (draft: ProgramTemplate) => Promise<void> | void;
   onCancel: () => void;
+  onLeave?: (draft: TrainerProgram) => void;
   details?: { designer: string; number?: string; context?: TrainingContext; clientWorkouts?: Workout[]; categories: string[] };
-}> = ({ snapshot, onDraft, saving, error, onSave, onCancel, details }) => {
+}> = ({ snapshot, onDraft, saving, error, onSave, onCancel, onLeave, details }) => {
   const [draft, setDraft] = useState<TrainerProgram>(() => cloneTemplate(snapshot));
   const { getExercise, exercises, ensureExercise } = useExerciseLibrary();
   const [adding, setAdding] = useState(false);
   saving = saving || adding;
   const [week, setWeek] = useState(1);
+  const [dayChoice, setDayChoice] = useState('');
+  const [destinations, setDestinations] = useState<Record<string, string>>({});
+  const dragBlock = React.useRef<{ workoutId: string; blockId: string } | undefined>(undefined);
   const [exerciseQuery, setExerciseQuery] = useState('');
   const [customNames, setCustomNames] = useState<Record<string, string>>({});
   const [customClass, setCustomClass] = useState<Record<string, { pattern: string; bodyPart: string; equipment: string }>>({});
@@ -144,11 +148,56 @@ export const ProgramTemplateEditor: React.FC<{
   const replaceDay = (index: number, transform: (day: TrainerProgram['days'][number]) => TrainerProgram['days'][number]) => {
     setDraft(d => ({ ...d, days: d.days.map((day,i) => i === index ? transform(day) : day) }));
   };
+  const totalWeeks = library ? Math.max(1, Math.min(53, library.duration.unit === 'weeks' ? library.duration.value || 1 : library.duration.value * 5 || 1), ...draft.days.map(d => 1+Math.floor(d.offset/7))) : 1;
+  const availableOffsets = Array.from({ length: Math.min(371, totalWeeks * 7) }, (_, i) => i).filter(offset => {
+    try { return !!library && addDays(todayISO(),offset) < durationEnd(todayISO(), library.duration) && !draft.days.some(d => d.offset === offset); }
+    catch { return false; }
+  });
   const addWorkout = () => {
-    const days = Array.from({ length: 7 }, (_, i) => (week-1)*7+i);
-    const offset = days.find(day => !draft.days.some(slot => slot.offset === day));
+    const days = availableOffsets.filter(offset => Math.floor(offset/7) === week-1);
+    const chosen = Number(dayChoice);
+    const offset = dayChoice !== '' && days.includes(chosen) ? chosen : days[0];
     if (offset === undefined) { setValidationError('This week already has seven workouts.'); return; }
-    setDraft(d => ({ ...d, days: [...d.days, { offset, workout: blankWorkout(addDays(todayISO(), offset)) }] }));
+    setDraft(d => ({ ...d, days: [...d.days, { offset, workout: blankWorkout(addDays(todayISO(), offset)) }] })); setDayChoice('');
+  };
+  const editWeek = (operation: 'add' | 'duplicate' | 'delete') => {
+    if (!library || saving || firstFieldError) return;
+    if (library.duration.unit !== 'weeks') { setValidationError('Choose weeks as the duration unit to add, duplicate or delete a week.'); return; }
+    const count = library.duration.value;
+    if (!Number.isInteger(count) || count < 1 || count > 52 || (operation !== 'delete' && count === 52) || (operation === 'delete' && count <= 1)) return;
+    if (operation === 'delete' && !window.confirm('Delete this program week and move later weeks forward? Client workouts will not change.')) return;
+    setDraft(d => {
+      if (!d.library) return d;
+      const duration = { value: count + (operation === 'delete' ? -1 : 1), unit: 'weeks' as const };
+      const days = operation === 'delete' ? d.days.filter(day => Math.floor(day.offset/7) !== week-1).map(day =>
+        day.offset >= week*7 ? { ...day, offset: day.offset-7, workout: { ...day.workout, date: addDays(day.workout.date,-7) } } : day)
+        : operation === 'duplicate' ? [...d.days, ...d.days.filter(day => Math.floor(day.offset/7) === week-1).map(day => {
+          const offset = count*7 + day.offset%7;
+          return { offset, workout: cloneWorkout(day.workout,addDays(todayISO(),offset)) };
+        })] : d.days;
+      return { ...d, days, library: { ...d.library, duration } };
+    });
+    setWeek(operation === 'delete' ? Math.min(week,count-1) : count+1); setDayChoice(''); setValidationError(null);
+  };
+  const moveOrDuplicate = (day: TrainerProgram['days'][number], duplicate: boolean) => {
+    const raw = destinations[day.workout.id];
+    const target = Number(raw);
+    if (!raw || !availableOffsets.includes(target) || firstFieldError || saving) return;
+    setDraft(d => ({ ...d, days: duplicate ? [...d.days, { offset: target, workout: cloneWorkout(day.workout,addDays(todayISO(),target)) }]
+      : d.days.map(slot => slot.workout.id === day.workout.id ? { offset: target, workout: { ...slot.workout, date: addDays(todayISO(),target) } } : slot) }));
+    setDestinations(prev => ({ ...prev, [day.workout.id]: '' })); setWeek(1+Math.floor(target/7));
+  };
+  const reorder = (dayIdx: number, from: number, to: number) => {
+    if (saving || firstFieldError || from === to) return;
+    replaceDay(dayIdx, day => {
+      const old = day.workout.blocks;
+      if (from < 0 || to < 0 || from >= old.length || to >= old.length) return day;
+      const blocks = [...old];
+      const [moved] = blocks.splice(from,1); blocks.splice(to,0,moved);
+      return { ...day, workout: { ...day.workout, blocks: blocks.map((block,i) => ({
+        ...block, supersetWithPrevious: !!block.supersetWithPrevious && i>0 && old[old.findIndex(item => item.id === block.id)-1]?.id === blocks[i-1].id
+      })) } };
+    });
   };
   const copyPrevious = () => {
     if (week < 2 || draft.days.some(d => Math.floor(d.offset/7) === week-1)) return;
@@ -215,8 +264,9 @@ export const ProgramTemplateEditor: React.FC<{
 
   const firstFieldError = Object.values(fieldErrors)[0] ?? null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent, status?: 'draft' | 'ready') => {
     e.preventDefault();
+    const nextStatus = status ?? library?.status;
     if (saving) return;
     if (firstFieldError) {
       setValidationError(firstFieldError);
@@ -237,9 +287,9 @@ export const ProgramTemplateEditor: React.FC<{
           throw Error('Each workout needs a different day inside the program duration.');
         if (draft.days.some(day => draft.days.filter(slot => Math.floor(slot.offset/7) === Math.floor(day.offset/7)).length > library.sessionsPerWeek))
           throw Error('A week exceeds the declared sessions per week.');
-        if (library.status === 'ready' && (!draft.days.length || draft.days.some(day => !day.workout.blocks.length)))
+        if (nextStatus === 'ready' && (!draft.days.length || draft.days.some(day => !day.workout.blocks.length)))
           throw Error('A ready program needs exercises in every scheduled workout.');
-        if (findings.length && reviewed !== reviewKey) throw Error('Review the unresolved findings before saving.');
+        if (nextStatus === 'ready' && findings.length && reviewed !== reviewKey) throw Error('Review the unresolved findings before saving.');
       } catch (issue) {
         setValidationError(issue instanceof Error ? issue.message : 'Review the program schedule.');
         return;
@@ -247,7 +297,7 @@ export const ProgramTemplateEditor: React.FC<{
     }
     setValidationError(null);
     setHideServerError(false);
-    void onSave({ ...draft, name: draft.name.trim() });
+    void onSave({ ...draft, name: draft.name.trim(), ...(library && nextStatus ? { library: { ...library, status: nextStatus } } : {}) });
   };
 
   const visibleServerError = hideServerError ? null : error;
@@ -261,7 +311,7 @@ export const ProgramTemplateEditor: React.FC<{
       role="region"
       aria-label="Edit program template"
       noValidate
-      onSubmit={handleSubmit}
+      onSubmit={e => handleSubmit(e)}
       className="border-t border-gray-100 pt-4 space-y-4 min-w-0"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2 min-w-0">
@@ -295,7 +345,7 @@ export const ProgramTemplateEditor: React.FC<{
         <div className="grid sm:grid-cols-2 gap-3">
           <label>Category<input className={fieldCls} list="program-categories" value={library.category} maxLength={80} onChange={e => patch({ category: e.target.value })} /></label>
           <datalist id="program-categories">{details.categories.map(category => <option key={category} value={category} />)}</datalist>
-          <label>Status<select className={fieldCls} value={library.status} onChange={e => patch({ status: e.target.value === 'ready' ? 'ready' : 'draft' })}><option value="draft">Draft</option><option value="ready">Ready to Use</option></select></label>
+          <label>Status<select className={fieldCls} value={library.status} onChange={e => patch({ status: e.target.value === 'ready' ? 'ready' : 'draft' })}><option value="draft">Draft</option><option value="ready">Published</option></select></label>
           <label>Duration<input className={fieldCls} type="number" min="1" max={library.duration.unit === 'months' ? 12 : 52} value={library.duration.value || ''} onChange={e => patch({ duration: { ...library.duration, value: Number(e.target.value) } })} /></label>
           <label>Duration unit<select className={fieldCls} value={library.duration.unit} onChange={e => patch({ duration: { ...library.duration, unit: e.target.value === 'months' ? 'months' : 'weeks' } })}><option value="weeks">Weeks</option><option value="months">Calendar months</option></select></label>
           <label>Sessions per week<input className={fieldCls} type="number" min="1" max="7" value={library.sessionsPerWeek || ''} onChange={e => patch({ sessionsPerWeek: Number(e.target.value) })} /></label>
@@ -309,11 +359,15 @@ export const ProgramTemplateEditor: React.FC<{
           <label className="flex min-h-[44px] items-center gap-2"><input type="checkbox" checked={reviewed === reviewKey} onChange={e => setReviewed(e.target.checked ? reviewKey : '')}/> I reviewed these findings</label>
         </div>}
         <div className="flex flex-wrap items-end gap-2">
-          <label>Schedule week<select className={fieldCls} value={week} onChange={e => setWeek(Number(e.target.value))}>
+          <label>Schedule week<select className={fieldCls} value={week} onChange={e => { setWeek(Number(e.target.value)); setDayChoice(''); }}>
             {Array.from({ length: Math.min(53,Math.max(1,library.duration.value*(library.duration.unit === 'months' ? 5 : 1),
               ...draft.days.map(d => 1+Math.floor(d.offset/7)))) },(_, i) => <option key={i} value={i+1}>Week {i+1} · {draft.days.filter(d => Math.floor(d.offset/7) === i).length} workouts</option>)}
           </select></label>
+          <label>Empty day<select className={fieldCls} value={dayChoice} onChange={e => setDayChoice(e.target.value)}><option value="">First available</option>{availableOffsets.filter(offset => Math.floor(offset/7)===week-1).map(offset => <option key={offset} value={offset}>Day {offset%7+1}</option>)}</select></label>
           <button className="pf-program-secondary min-h-[44px]" type="button" onClick={addWorkout}>Add workout</button>
+          <button className="pf-program-secondary min-h-[44px]" type="button" onClick={() => editWeek('add')}>Add week</button>
+          <button className="pf-program-secondary min-h-[44px]" type="button" onClick={() => editWeek('duplicate')}>Duplicate week</button>
+          <button className="pf-program-secondary min-h-[44px]" type="button" onClick={() => editWeek('delete')}>Delete week</button>
           <button className="pf-program-secondary min-h-[44px]" type="button" disabled={week<2 || sortedDays.length>0} onClick={copyPrevious}>Copy previous week</button>
         </div>
         {sortedDays.length > 0 && <label>Find exercises<input className={fieldCls} value={exerciseQuery} onChange={e => setExerciseQuery(e.target.value)} /></label>}
@@ -346,8 +400,8 @@ export const ProgramTemplateEditor: React.FC<{
                 {library && <div className="grid gap-2 sm:grid-cols-2">
                   <label>Workout name<input className={fieldCls} value={workout.title} onChange={e => replaceDay(dayIdx,d => ({ ...d, workout: { ...d.workout, title: e.target.value } }))} /></label>
                   <label>Workout day<select className={fieldCls} value={day.offset%7}
-                    onChange={e => replaceDay(dayIdx,d => ({ ...d, offset: (week-1)*7+Number(e.target.value) }))}>
-                    {Array.from({length:7},(_,i) => <option key={i} value={i}>Day {i+1}</option>)}
+                    onChange={e => { const offset = (week-1)*7+Number(e.target.value); replaceDay(dayIdx,d => ({ ...d, offset, workout: { ...d.workout, date: addDays(todayISO(),offset) } })); }}>
+                    {Array.from({length:7},(_,i) => <option key={i} value={i} disabled={i!==day.offset%7 && !availableOffsets.includes((week-1)*7+i)}>Day {i+1}</option>)}
                   </select></label>
                   <label>Workout coaching notes<textarea className={fieldCls} value={workout.coachNotes ?? ''} onChange={e => replaceDay(dayIdx,d => ({ ...d, workout: { ...d.workout, coachNotes: e.target.value } }))} /></label>
                   <label>Add exercise<select className={fieldCls} value="" onChange={e => {
@@ -355,9 +409,15 @@ export const ProgramTemplateEditor: React.FC<{
                     if (ex) replaceDay(dayIdx,d => ({ ...d, workout: { ...d.workout, blocks: [...d.workout.blocks,
                       ex.isCustom ? defaultBlockFor(ex) : { id: newId('blk'), exerciseId: ex.id, name: ex.name, sets: 3, reps: '10', loadKg: 0, restSec: 60, notes: '', loggedSets: emptySets(3,null) }] } }));
                   }}><option value="">Select exercise</option>{exercises.filter(ex => ex.name.toLowerCase().includes(exerciseQuery.trim().toLowerCase())).slice(0,25).map(ex => <option key={ex.id} value={ex.id}>{ex.name}</option>)}</select></label>
-                  <button className="pf-program-secondary min-h-[44px]" type="button" onClick={() => {
-                    setFieldErrors({}); setDraft(d => ({ ...d, days: d.days.filter((_,i) => i!==dayIdx) }));
-                  }}>Remove workout</button>
+                  <details className="sm:col-span-2"><summary className="cursor-pointer font-semibold">Workout actions</summary>
+                    <button type="button" className="pf-program-secondary min-h-[44px]" onClick={e => e.currentTarget.closest('details')?.parentElement?.querySelector('input')?.focus()}>Edit workout</button>
+                    <label>Move or duplicate to<select className={fieldCls} value={destinations[workout.id] ?? ''} onChange={e => setDestinations(prev => ({ ...prev, [workout.id]: e.target.value }))}><option value="">Choose an empty day</option>{availableOffsets.map(offset => <option key={offset} value={offset}>Week {1+Math.floor(offset/7)}, day {1+offset%7}</option>)}</select></label>
+                    <button type="button" className="pf-program-secondary min-h-[44px]" disabled={!destinations[workout.id]} onClick={() => moveOrDuplicate(day,true)}>Duplicate</button>
+                    <button type="button" className="pf-program-secondary min-h-[44px]" disabled={!destinations[workout.id]} onClick={() => moveOrDuplicate(day,false)}>Move to another day or week</button>
+                    <button className="pf-program-secondary min-h-[44px]" type="button" onClick={() => { if (window.confirm('Delete this workout from the program?')) {
+                      setFieldErrors({}); setDraft(d => ({ ...d, days: d.days.filter((_,i) => i!==dayIdx) }));
+                    } }}>Delete workout</button>
+                  </details>
                 </div>}
 
                 <div className="flex flex-wrap items-end gap-2">
@@ -441,6 +501,8 @@ export const ProgramTemplateEditor: React.FC<{
                       return (
                         <div
                           key={block.id ?? blockIdx}
+                          onDragOver={e => { if (library && dragBlock.current?.workoutId === workout.id) e.preventDefault(); }}
+                          onDrop={e => { if (library && dragBlock.current?.workoutId === workout.id) { e.preventDefault(); reorder(dayIdx,blocks.findIndex(item => item.id === dragBlock.current?.blockId),blockIdx); } dragBlock.current = undefined; }}
                           className="rounded-xl bg-white border border-gray-100 p-3 space-y-2.5 min-w-0"
                         >
                           {startsSuperset && (
@@ -453,6 +515,9 @@ export const ProgramTemplateEditor: React.FC<{
                             {exName}
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
+                            {library && <><button type="button" draggable={!saving} onDragStart={e => { dragBlock.current = { workoutId: workout.id, blockId: block.id }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain','reorder'); }} onDragEnd={() => { dragBlock.current = undefined; }} className="pf-program-secondary cursor-grab" aria-label={'Drag '+exName+' to reorder'}>Drag</button>
+                            <button type="button" disabled={saving || blockIdx===0} onClick={() => reorder(dayIdx,blockIdx,blockIdx-1)} className="pf-program-secondary">Move up</button>
+                            <button type="button" disabled={saving || blockIdx===blocks.length-1} onClick={() => reorder(dayIdx,blockIdx,blockIdx+1)} className="pf-program-secondary">Move down</button></>}
                             {library && <button type="button" className="pf-program-secondary min-h-[44px]" onClick={() => {
                               setFieldErrors({});
                               replaceDay(dayIdx,d => ({ ...d, workout: { ...d.workout, blocks: d.workout.blocks.filter((_,i) => i!==blockIdx) } }));
@@ -563,13 +628,15 @@ export const ProgramTemplateEditor: React.FC<{
       )}
 
       <div className="flex flex-wrap gap-3">
-        <button
+        {library ? <><button type="button" disabled={saving} className="pf-program-secondary min-h-[44px]" onClick={e => handleSubmit(e,'draft')}>Save as draft</button>
+          <button type="button" disabled={saving} className="pf-program-primary min-h-[44px]" onClick={e => handleSubmit(e,'ready')}>Publish program</button>
+          {onLeave && <button type="button" disabled={saving || !!firstFieldError} className="pf-program-secondary min-h-[44px]" onClick={() => onLeave(draft)}>Back to programs</button>}</> : <button
           type="submit"
           disabled={saving}
           className="min-h-[44px] bg-[#111827] text-white px-5 rounded-xl font-semibold text-sm disabled:opacity-50"
         >
           {saving ? 'Saving…' : 'Save changes'}
-        </button>
+        </button>}
         <button
           type="button"
           disabled={saving}

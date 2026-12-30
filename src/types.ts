@@ -244,6 +244,12 @@ export interface WorkoutBlock {
   clientNote?: string;
 }
 
+export interface TemplateWorkoutOrigin {
+  programName: string;
+  week: number;
+  day: number;
+}
+
 export interface Workout {
   id: string;
   /** local calendar date, YYYY-MM-DD */
@@ -258,9 +264,11 @@ export interface Workout {
   /** whole-session effort 1–10 */
   sessionRpe?: number;
   clientFeedback?: string;
+  /** Display provenance for a single workout copied from a program. */
+  templateOrigin?: TemplateWorkoutOrigin;
   /** Additional sessions scheduled in the same calendar slot, with independent block IDs. */
   copiedSessions?: { key: string; id: string; title: string; focus: string; coachNotes?: string;
-    durationMin?: number; blockIds: string[] }[];
+    durationMin?: number; blockIds: string[]; templateOrigin?: TemplateWorkoutOrigin }[];
   programSource?: { programId: string; programNumber: number; revision: number; assignmentId: string;
     createdBy: string | null; assignedBy: string; createdByName: string | null; assignedByName: string | null };
 }

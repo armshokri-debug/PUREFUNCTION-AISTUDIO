@@ -259,6 +259,7 @@ export function cloneWorkout(w: Workout, date: string): Workout {
     coachNotes: w.coachNotes,
     durationMin: w.durationMin,
     status: 'planned',
+    ...(w.templateOrigin ? { templateOrigin: { ...w.templateOrigin } } : {}),
     copiedSessions: w.copiedSessions?.map(session => ({ ...session, key: newId('copied'), id: newId('wo'),
       blockIds: session.blockIds.flatMap(id => ids.has(id) ? [ids.get(id)!] : []) })),
     blocks: w.blocks.map((b) => ({
@@ -557,39 +558,69 @@ export function transferWorkout(
  * is skipped entirely. The coach can explicitly use "replace" when they want to
  * overwrite, and that is still blocked when the destination holds client results.
  */
+/** Only unused planned days can be changed as a whole. Logged results, even
+ * a weight-only entry, or completed/missed status must remain untouched. */
+export function canAddWorkoutSession(workout: Workout): boolean {
+  return workout.status === 'planned' && !workout.completedAt && !hasResults(workout) &&
+    !hasEditedLoads(workout) && !workout.blocks.some(blockHasRecordedResults);
+}
+
+/** Put a fresh independent session into the existing daily row, without
+ * touching the original workout's metadata, block IDs or results. */
+export function addWorkoutSession(existing: Workout, copy: Workout, key: string): Workout {
+  if (existing.date !== copy.date || !canAddWorkoutSession(existing)) throw Error('This day has recorded results. Choose an unused planned day.');
+  const blocks = copy.blocks.map((block, i) => i === 0 && block.supersetWithPrevious
+    ? { ...block, supersetWithPrevious: false } : block);
+  const session = {
+    key, id: copy.id, title: copy.title, focus: copy.focus, coachNotes: copy.coachNotes,
+    durationMin: copy.durationMin, templateOrigin: copy.templateOrigin,
+    blockIds: blocks.filter(block => !copy.copiedSessions?.some(nested => nested.blockIds.includes(block.id))).map(block => block.id)
+  };
+  return { ...existing, blocks: [...existing.blocks, ...blocks],
+    copiedSessions: [...(existing.copiedSessions ?? []), session, ...(copy.copiedSessions ?? [])] };
+}
+
+export function templateOriginLabel(origin: NonNullable<Workout['templateOrigin']>): string {
+  return `From ${origin.programName} · Wk ${origin.week}, Day ${origin.day}`;
+}
+
 export function appendWorkoutSessions(
   client: ClientProfile,
   pairs: { from: Workout; toDate: string; key: string }[],
   replace = false,
+  addOccupied = false,
 ): CopyResult {
   let next = client;
   let copied = 0;
   let skipped = 0;
   for (const { from, toDate, key } of pairs) {
     const existing = workoutOn(next, toDate);
-    // Previously copied from the same source → idempotent skip.
     if (existing?.copiedSessions?.some(session => session.key === key)) {
       skipped++;
       continue;
     }
-    // Replace mode: skip when the destination holds client results or
-    // manually entered loads that differ from the prescription.
     if (replace && existing && (hasResults(existing) || hasEditedLoads(existing))) {
       skipped++;
       continue;
     }
-    // Append mode (safe default): skip ANY existing workout on the destination
-    // day — whether previously copied or manually created — so the coach's
-    // work is never silently modified.
-    if (!replace && existing) {
+    // The original copy mode is always non-destructive. Adding a second
+    // session requires a separate explicit action and an unused planned day.
+    if (!replace && existing && (!addOccupied || !canAddWorkoutSession(existing))) {
       skipped++;
       continue;
     }
     const copy = cloneWorkout(from, toDate);
+    if (existing && addOccupied && !replace) {
+      next = upsertWorkout(next, addWorkoutSession(existing, copy, key));
+      copied++;
+      continue;
+    }
     const blocks = copy.blocks.map((block, i) => i === 0 && block.supersetWithPrevious
       ? { ...block, supersetWithPrevious: false } : block);
     const session = { key, id: copy.id, title: copy.title, focus: copy.focus,
-      coachNotes: copy.coachNotes, durationMin: copy.durationMin, blockIds: blocks.filter(block => !copy.copiedSessions?.some(nested => nested.blockIds.includes(block.id))).map(block => block.id) };
+      coachNotes: copy.coachNotes, durationMin: copy.durationMin,
+      ...(copy.templateOrigin ? { templateOrigin: copy.templateOrigin } : {}),
+      blockIds: blocks.filter(block => !copy.copiedSessions?.some(nested => nested.blockIds.includes(block.id))).map(block => block.id) };
     const workout = existing && replace
       ? { ...copy, id: existing.id, blocks, copiedSessions: [session, ...(copy.copiedSessions ?? [])] }
       : { ...copy, blocks, copiedSessions: [session, ...(copy.copiedSessions ?? [])] };
@@ -599,12 +630,12 @@ export function appendWorkoutSessions(
   return { client: next, copied, skipped };
 }
 
-export function copyWeek(client: ClientProfile, fromWeekStart: string, toWeekStart: string, replace = false): CopyResult {
+export function copyWeek(client: ClientProfile, fromWeekStart: string, toWeekStart: string, replace = false, addOccupied = false): CopyResult {
   const pairs = weekDates(fromWeekStart).flatMap((date, offset) => {
     const from = workoutOn(client, date);
     return from ? [{ from, toDate: addDays(toWeekStart, offset), key: `week:${from.id}:${toWeekStart}:${replace ? 'replace' : 'append'}` }] : [];
   });
-  return appendWorkoutSessions(client, pairs, replace);
+  return appendWorkoutSessions(client, pairs, replace, addOccupied);
 }
 
 /* ===========================================================================

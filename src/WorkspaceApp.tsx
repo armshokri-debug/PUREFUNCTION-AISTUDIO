@@ -41,6 +41,7 @@ import {
   ClientTab,
   CoachTab,
   Exercise,
+  Workout,
   Role
 } from './types';
 import {
@@ -60,7 +61,7 @@ import { ProgramsView } from './components/coach/ProgramsView';
 import { ProgramTemplates } from './components/coach/ProgramTemplates';
 import { TrainerProgramLibrary } from './components/coach/TrainerProgramLibrary';
 import { CoachMessages, ClientMessages, useUnreadCount } from './components/MessagesView';
-import { ProgramTemplate, applyProgramTemplate, copyTemplateWorkoutToClient } from './lib/programTemplates';
+import { ProgramTemplate, applyProgramTemplate, copyTemplateWorkoutToClient, postSingleTemplateWorkout, undoSingleTemplateWorkout, type SingleWorkoutMode, type SingleWorkoutReceipt } from './lib/programTemplates';
 import {
   copyWorkoutSelection,
   type WorkoutSelectionBlocker,
@@ -558,6 +559,49 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
     return copied;
   };
 
+  const handlePreviewSingleCopy = async (clientId: string, date: string): Promise<Workout | null> => {
+    if (loadClient && !(await loadClient(clientId))) throw Error('Unable to load the selected client. Try again.');
+    const target = store.getClientSnapshot?.(clientId) ?? hydratedClients.find(c => c.id === clientId);
+    if (!target || target.archived) throw Error('Client is unavailable.');
+    return workoutOn(target, date) ?? null;
+  };
+
+  const handlePostSingleCopy = async (template: ProgramTemplate, offset: number, clientId: string, date: string,
+    mode: SingleWorkoutMode, expected: Workout | null, edited?: Workout): Promise<SingleWorkoutReceipt> => {
+    if (profile && !(await store.flush())) throw Error('Save pending changes before posting.');
+    if (loadClient && !(await loadClient(clientId))) throw Error('Unable to load the selected client.');
+    const receipt = await new Promise<SingleWorkoutReceipt>((resolve, reject) => {
+      setClients(prev => {
+        const target = prev.find(c => c.id === clientId);
+        try {
+          if (!target) throw Error('Client is unavailable.');
+          const result = postSingleTemplateWorkout(target, template, offset, date, mode, expected, edited);
+          resolve(result.receipt);
+          return prev.map(c => c.id === clientId ? result.client : c);
+        } catch (error) { reject(error); return prev; }
+      });
+    });
+    if (profile && !(await store.flush())) throw Error('Posting was not confirmed. Review the client calendar and retry saving before posting again.');
+    return receipt;
+  };
+
+  const handleUndoSingleCopy = async (receipt: SingleWorkoutReceipt): Promise<void> => {
+    if (profile && !(await store.flush())) throw Error('Save pending changes before undoing.');
+    if (loadClient && !(await loadClient(receipt.clientId))) throw Error('Client is unavailable.');
+    await new Promise<void>((resolve, reject) => {
+      setClients(prev => {
+        try {
+          const target = prev.find(c => c.id === receipt.clientId);
+          if (!target) throw Error('Client is unavailable.');
+          const restored = undoSingleTemplateWorkout(target, receipt);
+          resolve();
+          return prev.map(c => c.id === target.id ? restored : c);
+        } catch (error) { reject(error); return prev; }
+      });
+    });
+    if (profile && !(await store.flush())) throw Error('Undo was not confirmed. Review the client calendar and retry saving.');
+  };
+
   /** Batch copy of selected workouts into another client's calendar. The
    * destination is loaded first, only that client changes in the store, and
    * occupied destination days are skipped by the shared pure rules. The result
@@ -985,6 +1029,9 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 onFlush={profile ? store.flush : undefined}
                 onApplyTemplate={handleApplyTemplate}
                 onCopyTemplateWorkout={handleCopyTemplateWorkout}
+                onPreviewSingleCopy={handlePreviewSingleCopy}
+                onPostSingleCopy={handlePostSingleCopy}
+                onUndoSingleCopy={handleUndoSingleCopy}
                 onCopyWorkoutSelection={handleCopyWorkoutSelection}
                 onLoadCopyTarget={loadClient}
                 onAssigned={() => void store.refreshRoster(selectedClient.id)}
