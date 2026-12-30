@@ -151,7 +151,7 @@ Record only anonymized identifiers, hashes and booleans in public receipts.
 4. Confirm the live DB contract order before applying anything: both
    `supabase/proposals/shared_client_access.sql` (private-note boundary) and
    `supabase/proposals/shared_client_roster_status.sql` (joined shared roster status) are
-   owner-approved production SQL steps; neither is applied by this branch or authorized
+   owner-approved production SQL steps; neither is applied by the merged W03 change or authorized
    by this document. The new roster proposal requires
    `private.pf_can_deliver_for_client(text)` and the existing `pf_joined_client_ids()`.
    Apply SQL only in a separately approved window after fresh encrypted backup and
@@ -172,7 +172,7 @@ Record only anonymized identifiers, hashes and booleans in public receipts.
 ## 6. Rollback
 
 - Frontend: restore the previous Contabo release pointer; existing data and SQL remain
-  compatible. No local storage schema was changed by this branch.
+  compatible. No local storage schema was changed by the W03 work.
 - SQL proposal: `psql -X -v ON_ERROR_STOP=1 -f supabase/proposals/shared_client_roster_status_rollback.sql`
   restores the prior owner-only `pf_joined_client_ids()` body and grants; no rows move.
 - The earlier `shared_client_access_rollback.sql` remains available only with separate
