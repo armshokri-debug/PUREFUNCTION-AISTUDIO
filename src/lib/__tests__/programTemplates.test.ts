@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Workout } from '../../types';
 import { createClientProfile } from '../clients';
 import { blankWorkout, upsertWorkout, workoutOn } from '../workouts';
-import { applyProgramTemplate, copyTemplateWorkoutToClient, createProgramTemplate, duplicateProgramTemplate, templateOffsetLabel, templateScheduledDayLabel, ProgramTemplate } from '../programTemplates';
+import { applyProgramTemplate, copyTemplateWorkoutToClient, postSingleTemplateWorkout, undoSingleTemplateWorkout, createProgramTemplate, duplicateProgramTemplate, templateOffsetLabel, templateScheduledDayLabel, ProgramTemplate } from '../programTemplates';
 
 const client = (name: string) => createClientProfile({ name, email: `${name}@example.invalid`, phaseNumber: 1, phaseName: 'Reposition' });
 
@@ -67,6 +67,37 @@ describe('program templates', () => {
         { offset: 2, workout: { ...blankWorkout('2026-12-09'), id: 'tw-wed', title: 'Lower Pull', blocks: [] } }
       ]
     };
+
+    it('posts and undoes one workout as a second session without changing the source', () => {
+      const date = '2026-12-14';
+      const existing = { ...blankWorkout(date), title: 'Keep this', blocks: [{ ...pushBlock, id: 'original' }] };
+      const recipient = upsertWorkout(client('qa'), existing);
+      const before = JSON.stringify(template);
+      const result = postSingleTemplateWorkout(recipient, template, 0, date, 'add', existing);
+      expect(result.receipt.posted.id).toBe(existing.id);
+      expect(result.receipt.posted.blocks[0]).toEqual(existing.blocks[0]);
+      expect(result.receipt.posted.blocks[1].id).not.toBe(pushBlock.id);
+      expect(result.receipt.posted.copiedSessions?.[0].templateOrigin).toEqual({ programName: 'Basics', week: 1, day: 1 });
+      expect(JSON.stringify(template)).toBe(before);
+      expect(undoSingleTemplateWorkout(result.client, result.receipt)).toEqual(recipient);
+      const edited = upsertWorkout(result.client, { ...result.receipt.posted, title: 'Changed afterwards' });
+      expect(() => undoSingleTemplateWorkout(edited, result.receipt)).toThrow('changed');
+      expect(() => postSingleTemplateWorkout(result.client, template, 0, date, 'replace', existing)).toThrow('calendar changed');
+      const complete = { ...existing, status: 'completed' as const };
+      expect(() => postSingleTemplateWorkout(upsertWorkout(recipient, complete), template, 0, date, 'add', complete)).toThrow('protected');
+    });
+
+    it('can undo an explicit replacement and a newly scheduled workout', () => {
+      const date = '2026-12-14';
+      const base = client('qa2');
+      const existing = { ...blankWorkout(date), title: 'Restore this' };
+      const recipient = upsertWorkout(base, existing);
+      const replaced = postSingleTemplateWorkout(recipient, template, 0, date, 'replace', existing);
+      expect(replaced.receipt.posted.templateOrigin?.programName).toBe('Basics');
+      expect(undoSingleTemplateWorkout(replaced.client, replaced.receipt)).toEqual(recipient);
+      const added = postSingleTemplateWorkout(base, template, 0, date, 'new', null);
+      expect(undoSingleTemplateWorkout(added.client, added.receipt)).toEqual(base);
+    });
 
     it('copies one workout to the chosen client and date with its exact prescription', () => {
       const recipient = client('recipient');

@@ -58,6 +58,7 @@ export interface ClientsStore {
   /** Display projections are deliberately separate from writable client records. */
   rosterSummaries?: readonly RosterSummary[] | null;
   loadClient?: (id: string) => Promise<boolean>;
+  getClientSnapshot?: (id: string) => ClientProfile | undefined;
   setClients: (update: (prev: ClientProfile[]) => ClientProfile[]) => void;
   /** Removes a client already deleted on the server (or locally in demo mode) without issuing a redundant client-side DELETE. */
   forgetClient: (id: string) => void;
@@ -1182,5 +1183,5 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
 
   const reviewDraft = loaded && profile && loadedFor.current === profile.id
     ? readDraftReview(profile.id, draftSession.current?.storage ?? null) : null;
-  return { clients, rosterSummaries, loadClient, setClients, forgetClient, loaded, sync, loadError, flush, refreshRoster, heldRecords, retryHeldRecord, recoverableDraft, reviewDraft, draftStorageWarning, exportPendingDrafts, recoverDuplicateWorkouts, restoreDrafts, discardDrafts };
+  return { clients, rosterSummaries, loadClient, getClientSnapshot: id => current.current.find(c => c.id === id), setClients, forgetClient, loaded, sync, loadError, flush, refreshRoster, heldRecords, retryHeldRecord, recoverableDraft, reviewDraft, draftStorageWarning, exportPendingDrafts, recoverDuplicateWorkouts, restoreDrafts, discardDrafts };
 }

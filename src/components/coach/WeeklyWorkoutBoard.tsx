@@ -3,7 +3,7 @@ import { AlertTriangle, Check, Copy, Grip, MoveRight, Square, X } from 'lucide-r
 import type { ClientProfile } from '../../types';
 import {
   addDays, dayShort, effectiveStatus, formatDate, formatWeekRange, hasEditedLoads, hasResults,
-  parseISODate, startOfWeek, workoutExerciseGroups,
+  parseISODate, startOfWeek, workoutExerciseGroups, templateOriginLabel,
   type WorkoutTransferMode, type WorkoutTransferStatus, workoutOn
 } from '../../lib/workouts';
 import {
@@ -492,14 +492,17 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
                 {workout ? (
                   <>
                     <div className="text-xs font-bold text-[#111827] leading-snug break-words mb-1">{workout.title || 'Workout'}</div>
+                    {workout.templateOrigin && <p className="text-[10px] text-gray-600 break-words">{templateOriginLabel(workout.templateOrigin)}</p>}
                     
                     <div className="space-y-1.5 flex-1">
                       {workout.blocks.map((block, i) => {
                         const group = groups[i];
+                        const section = workout.copiedSessions?.find(session => workout.blocks.find(candidate => session.blockIds.includes(candidate.id))?.id === block.id);
                         return (
                         <div key={block.id} data-weekly-exercise={group.label}
                           data-superset-member={group.inSuperset ? group.groupLabel : undefined}
                           className={`rounded-lg bg-[#F7F8FA] px-2 py-2 min-w-0 ${group.inSuperset ? 'border-l-2 border-[#FFC809]' : ''}`}>
+                          {section && (section.title !== workout.title || section.blockIds.length < workout.blocks.length) && <div className="mb-1 bg-white rounded px-1.5 py-1 text-[10px] break-words"><strong>{section.title}</strong>{section.templateOrigin && <p>{templateOriginLabel(section.templateOrigin)}</p>}{section.coachNotes && <p className="whitespace-pre-wrap">{section.coachNotes}</p>}</div>}
                           {group.startsSuperset && <div className="mb-1 rounded bg-[#FFF4CF] px-1.5 py-1 text-[10px] font-semibold text-[#92400E]">
                             Superset {group.groupLabel} · {group.groupSize} exercises
                           </div>}

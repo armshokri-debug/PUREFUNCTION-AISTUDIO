@@ -58,6 +58,7 @@ import {
   startOfWeek,
   todayISO,
   transferWorkout,
+  templateOriginLabel,
   type WorkoutTransferMode,
   type WorkoutTransferStatus,
   upsertWorkout,
@@ -438,10 +439,11 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
     saveWorkout({ ...currentWorkout, blocks });
   };
 
-  const handleCopyWeek = (replace = false) => {
+  const handleCopyWeek = (replace = false, addOccupied = false) => {
+    if (addOccupied && !window.confirm('Add this week to next week? Unused planned days keep their existing workouts and receive a second session. Days with results stay protected.')) return;
     if (replace && !window.confirm('Replace next week’s planned workouts? Days with results will be kept.')) return;
     const target = addDays(weekStart, 7);
-    const r = copyWeek(latestClientRef.current, weekStart, target, replace);
+    const r = copyWeek(latestClientRef.current, weekStart, target, replace, addOccupied);
     if (r.copied === 0 && r.skipped === 0) {
       flash('Nothing to copy — this week has no workouts.', true);
       return;
@@ -629,6 +631,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
       <div className="pf-workout-actions">
           <ActionDropdown label="Workout actions" items={[
             { label: 'Copy week to next week', onSelect: () => handleCopyWeek() },
+            { label: 'Add week to next week (keep existing)', onSelect: () => handleCopyWeek(false, true) },
             { label: 'Replace next week with a copy', onSelect: () => handleCopyWeek(true) },
             ...(workout ? [
               { label: 'Copy workout to date', onSelect: () => setCopyTo(addDays(selectedDate, 7)) },
@@ -742,6 +745,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                 aria-label="Workout title"
                 className="w-full text-xl sm:text-2xl font-bold text-[#111827] bg-transparent focus:outline-none border-b border-transparent focus:border-gray-200 pb-1 mb-1"
               />
+              {workout.templateOrigin && <p className="mb-2 text-xs text-gray-600 break-words">{templateOriginLabel(workout.templateOrigin)}</p>}
               {workout.programSource && <p className="mb-2 text-xs text-gray-600 break-words">
                 PF-{String(workout.programSource.programNumber).padStart(3,'0')} · Revision {workout.programSource.revision}
                 {' · Created by '}{safeCoachDisplayName(workout.programSource.createdByName) || 'Name unavailable'}
@@ -790,6 +794,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                   const last = lastPerformance(client, b.exerciseId, selectedDate);
                   const done = b.loggedSets.filter((s) => s.completed);
                   const { label, groupLabel, groupSize, isPaired, startsSuperset, inSuperset } = groups[i];
+                  const section = workout.copiedSessions?.find(session => workout.blocks.find(candidate => session.blockIds.includes(candidate.id))?.id === b.id);
                   return (
                     <div
                       key={b.id}
@@ -800,6 +805,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                         inSuperset ? 'border-l-4 border-l-[#FFC809] bg-[#FFFDF5]/40' : ''
                       }`}
                     >
+                      {section && (section.title !== workout.title || section.blockIds.length < workout.blocks.length) && <div className="mb-3 border-b border-gray-100 pb-2 text-sm"><strong>{section.title}</strong>{section.templateOrigin && <p className="text-xs text-gray-600">{templateOriginLabel(section.templateOrigin)}</p>}{section.coachNotes && <p className="whitespace-pre-wrap">{section.coachNotes}</p>}</div>}
                       {startsSuperset && (
                         <div className="mb-3 rounded-lg bg-[#FFF4CF] px-3 py-2 text-xs font-semibold text-[#92400E]" role="note">
                           Superset {groupLabel} · {groupSize} exercises

@@ -12,6 +12,7 @@ import { newId, todayISO } from '../../lib/workouts';
 import { formatWeight } from '../../lib/units';
 import type { ClientProfile } from '../../types';
 import { ProgramTemplateEditor } from './ProgramTemplateEditor';
+import { CopyWorkoutSheet, type SingleCopyActions } from './CopyWorkoutSheet';
 import { AssignmentAssistantPanel } from './AssignmentAssistantPanel';
 import { assignmentWeekdays as weekdays } from '../../lib/assignmentIntent';
 
@@ -175,10 +176,11 @@ export function TrainerProgramLibrary(props: Parameters<typeof ScopedProgramLibr
   return <ScopedProgramLibrary key={JSON.stringify([profile?.id, props.client?.id])} {...props} />;
 }
 
-function ScopedProgramLibrary({ clients, client, onFlush, onAssigned, fallback, footer, assignmentOnly = false }: {
+function ScopedProgramLibrary({ clients, client, onFlush, onAssigned, fallback, footer, assignmentOnly = false,
+  onPreviewSingleCopy, onPostSingleCopy, onUndoSingleCopy }: {
   clients: ClientProfile[]; client?: ClientProfile; onFlush?: () => Promise<boolean>;
   onAssigned?: () => void; fallback?: ReactNode; footer?: ReactNode; assignmentOnly?: boolean;
-}) {
+} & Partial<SingleCopyActions>) {
   const { rows, state, refresh } = useTrainerPrograms();
   const { profile } = useSession();
   const { data: context, error: contextError, available: contextAvailable } = useTrainingContext(client?.id ?? '');
@@ -188,6 +190,7 @@ function ScopedProgramLibrary({ clients, client, onFlush, onAssigned, fallback, 
   const [myPrograms, setMyPrograms] = useState(false);
   const [selected, setSelected] = useState('');
   const [assigning, setAssigning] = useState(false);
+  const [copyDay, setCopyDay] = useState<{ program: TrainerProgram; offset: number }>();
   const [assignmentBusy, setAssignmentBusy] = useState(false);
   const assignmentLock = useRef(false);
   const updateAssignmentLock = (locked: boolean) => {
@@ -331,6 +334,7 @@ function ScopedProgramLibrary({ clients, client, onFlush, onAssigned, fallback, 
       {!current.editable && <p className="text-sm text-gray-600">Read-only program review{isReady(current) ? '' : ' · Saved draft'}</p>}
       <ol className="space-y-2 text-sm">{[...current.data.days].sort((a,b) => a.offset-b.offset).map(day => <li key={day.offset} className="rounded-xl border border-gray-100 p-3 break-words">
         <p className="font-semibold">Week {1+Math.floor(day.offset/7)} · Day {1+day.offset%7} · {day.workout.title || 'Workout'}</p>
+        {onPreviewSingleCopy && onPostSingleCopy && onUndoSingleCopy && (isReady(current) || current.editable) && activeClients.length > 0 && <button type="button" className={action} disabled={assignmentBusy} onClick={() => setCopyDay({ program: current.data, offset: day.offset })}>Copy</button>}
         {day.workout.focus && <p>{day.workout.focus}</p>}
         {day.workout.coachNotes && <p className="whitespace-pre-wrap">{day.workout.coachNotes}</p>}
         <ul className="space-y-1 mt-2">{(Array.isArray(day.workout.blocks) ? day.workout.blocks : []).map((block, index) => <li key={block.id || index}>
@@ -357,6 +361,10 @@ function ScopedProgramLibrary({ clients, client, onFlush, onAssigned, fallback, 
       onClose={clearAssisted} onBusyChange={updateAssignmentLock} onAssigned={onAssigned} onFlush={onFlush} />}
     {current && isReady(current) && assigning && !assisted && <ClientAssignment key={current.data.id} row={current} clients={clients} initialClient={client?.id}
       onClose={() => setAssigning(false)} onBusyChange={updateAssignmentLock} onAssigned={onAssigned} onFlush={onFlush} />}
+    {copyDay && onPreviewSingleCopy && onPostSingleCopy && onUndoSingleCopy && <CopyWorkoutSheet
+      program={copyDay.program} offset={copyDay.offset} clients={activeClients} initialClient={client?.id}
+      onPreviewSingleCopy={onPreviewSingleCopy} onPostSingleCopy={onPostSingleCopy} onUndoSingleCopy={onUndoSingleCopy}
+      onClose={() => setCopyDay(undefined)} />}
     {footer}
   </div>;
 }

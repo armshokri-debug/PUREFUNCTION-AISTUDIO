@@ -6,11 +6,12 @@ import { WorkoutBuilderView } from './WorkoutBuilderView';
 import { ProgramTemplates } from './ProgramTemplates';
 import { ProgramTemplate } from '../../lib/programTemplates';
 import { TrainerProgramLibrary } from './TrainerProgramLibrary';
+import type { SingleCopyActions } from './CopyWorkoutSheet';
 import { scrollToWorkspaceControl } from '../../lib/useNavigationEntrance';
 import type { WorkoutSelectionOutcome, WorkoutSelectionPair } from '../../lib/workoutSelection';
 
 /** 12-week programs: pick a client, build week by week with the library beside the calendar. */
-interface ProgramsViewProps {
+interface ProgramsViewProps extends Partial<SingleCopyActions> {
   clients: ClientProfile[];
   client: ClientProfile;
   onSelectClientId: (id: string) => void;
@@ -61,6 +62,7 @@ export function ProgramsView(props: ProgramsViewProps) {
   const [calendarVisited, setCalendarVisited] = useState(false);
   return <div className="max-w-[1500px] mx-auto space-y-3">
     <TrainerProgramLibrary clients={props.clients} client={props.client} onFlush={props.onFlush}
+      onPreviewSingleCopy={props.onPreviewSingleCopy} onPostSingleCopy={props.onPostSingleCopy} onUndoSingleCopy={props.onUndoSingleCopy}
       onAssigned={props.onAssigned} fallback={<LegacyProgramsView {...props} />} footer={<section className="space-y-2" aria-label="Client program review">
       <label className="block text-sm font-semibold">Review client program
         <select aria-label="Review client program" className="block w-full min-h-[44px] rounded-xl border border-gray-200 bg-white px-3" value={props.client.id}

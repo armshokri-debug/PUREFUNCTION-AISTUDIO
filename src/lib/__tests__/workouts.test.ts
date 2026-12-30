@@ -272,6 +272,26 @@ describe('history & copying', () => {
     expect(mon.blocks).toEqual(wo('2026-10-26', { status: 'planned' }).blocks);
   });
 
+  it('explicitly adds a copied week as separate sessions without overwriting planned days', () => {
+    const source = wo('2026-10-19', { title: 'Source session' });
+    const old = wo('2026-10-26', { title: 'Keep existing', coachNotes: 'Original notes' });
+    const target = upsertWorkout(upsertWorkout(baseClient, source), old);
+    const added = copyWeek(target, '2026-10-19', '2026-10-26', false, true);
+    const day = workoutOn(added.client, old.date)!;
+    expect(added.copied).toBe(1);
+    expect(day.id).toBe(old.id);
+    expect(day.title).toBe(old.title);
+    expect(day.coachNotes).toBe(old.coachNotes);
+    expect(day.blocks[0]).toEqual(old.blocks[0]);
+    expect(day.blocks[1].id).not.toBe(source.blocks[0].id);
+    expect(day.copiedSessions?.[0].title).toBe(source.title);
+    expect(day.copiedSessions?.[0].blockIds).toEqual([day.blocks[1].id]);
+    expect(copyWeek(added.client, '2026-10-19', '2026-10-26', false, true).copied).toBe(0);
+    const logged = { ...old, status: 'completed' as const };
+    const protectedClient = upsertWorkout(target, logged);
+    expect(copyWeek(protectedClient, '2026-10-19', '2026-10-26', false, true).client).toBe(protectedClient);
+  });
+
   it('leaves an occupied destination workout byte-identical in the default copy mode', () => {
     const occupied: Workout = {
       ...wo('2026-10-26', { status: 'planned' }),

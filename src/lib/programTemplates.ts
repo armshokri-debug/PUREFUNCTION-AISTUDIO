@@ -1,5 +1,5 @@
 import { ClientProfile, Workout } from '../types';
-import { addDays, appendWorkoutSessions, cloneWorkout, formatDate, newId, startOfWeek } from './workouts';
+import { addDays, addWorkoutSession, appendWorkoutSessions, canAddWorkoutSession, cloneWorkout, formatDate, newId, removeWorkout, startOfWeek, upsertWorkout, workoutOn } from './workouts';
 
 export interface ProgramTemplate {
   id: string;
@@ -107,4 +107,43 @@ export function copyTemplateWorkoutToClient(
     return result.client;
   });
   return { clients: next, copied, skipped };
+}
+
+const sameWorkout = (a: Workout | null, b: Workout | null): boolean => {
+  const canonical = (value: Workout | null) => JSON.stringify(value, (_, child: unknown) =>
+    child && typeof child === 'object' && !Array.isArray(child)
+      ? Object.fromEntries(Object.entries(child).sort(([a], [b]) => a.localeCompare(b))) : child);
+  return canonical(a) === canonical(b);
+};
+
+export type SingleWorkoutMode = 'new' | 'replace' | 'add';
+export type SingleWorkoutReceipt = { clientId: string; date: string; before: Workout | null; posted: Workout };
+
+export function postSingleTemplateWorkout(client: ClientProfile, template: ProgramTemplate, dayOffset: number,
+  date: string, mode: SingleWorkoutMode, expected: Workout | null, edited?: Workout):
+  { client: ClientProfile; receipt: SingleWorkoutReceipt } {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || addDays(date, 0) !== date) throw Error('Choose a valid date.');
+  const day = template.days.find(d => d.offset === dayOffset);
+  if (!day || client.archived) throw Error('Choose an available client and workout.');
+  const existing = workoutOn(client, date) ?? null;
+  if (!sameWorkout(existing, expected)) throw Error('The calendar changed. Review the date again before posting.');
+  if ((existing && mode === 'new') || (!existing && mode !== 'new')) throw Error('Choose how to handle the existing workout.');
+  if (existing && !canAddWorkoutSession(existing)) throw Error('Recorded or completed workouts are protected. Choose a different date.');
+  const source = edited ?? day.workout;
+  if (!source.blocks.length || source.blocks.some(block => !Number.isSafeInteger(block.sets) || block.sets < 0 || block.sets > 100 ||
+    !Number.isFinite(block.loadKg) || block.loadKg < 0 || !Number.isSafeInteger(block.restSec) || block.restSec < 0))
+    throw Error('Review the workout prescriptions before posting.');
+  const copy: Workout = { ...cloneWorkout(source, date), templateOrigin: {
+    programName: template.name, week: 1 + Math.floor(dayOffset / 7), day: 1 + dayOffset % 7
+  } };
+  const posted = existing && mode === 'add' ? addWorkoutSession(existing, copy, newId('copy')) :
+    existing ? { ...copy, id: existing.id, ...(existing.programSource ? { programSource: existing.programSource } : {}) } : copy;
+  return { client: upsertWorkout(client, posted), receipt: { clientId: client.id, date, before: existing, posted } };
+}
+
+/** Undo is conditional: never clobber a later edit or workout result. */
+export function undoSingleTemplateWorkout(client: ClientProfile, receipt: SingleWorkoutReceipt): ClientProfile {
+  if (client.id !== receipt.clientId || !sameWorkout(workoutOn(client, receipt.date) ?? null, receipt.posted))
+    throw Error('The posted workout changed. Undo would erase later work, so nothing was changed.');
+  return receipt.before ? upsertWorkout(client, receipt.before) : removeWorkout(client, receipt.posted.id);
 }
