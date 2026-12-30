@@ -1747,7 +1747,8 @@ async function measureOverflow(page) {
   ok(await mock.db.exercises.some(e => e.data?.name === 'QA library custom movement' && e.data?.pattern === 'Core'),
     'program library: the custom exercise is saved with its classification');
   await page.getByRole('button', { name: 'Add workout' }).click();
-  const addExerciseSelects = page.locator('#program-template-editor select').filter({ hasText: 'Select exercise' });
+  const addExerciseSelects = page.locator('#program-template-editor select')
+    .filter({ has: page.locator('option', { hasText: 'Select exercise' }) });
   ok(await addExerciseSelects.last().locator('option', { hasText: 'QA library custom movement' }).count() === 1,
     'program library: the new custom exercise is reusable in another workout of the program');
   page.once('dialog', dialog => dialog.accept());
