@@ -365,7 +365,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
                   {section && <div className="mb-3 border-b border-gray-100 pb-2 text-sm">
                     <div className="font-semibold">{section.title}{section.durationMin ? ` · ${section.durationMin} min` : ''}</div>
                     {section.templateOrigin && <p className="text-xs text-gray-600">{templateOriginLabel(section.templateOrigin)}</p>}
-                    {section.focus && <div>{section.focus}</div>
+                    {section.focus && <div>{section.focus}</div>}
                     {section.coachNotes && <div className="whitespace-pre-wrap">{section.coachNotes}</div>}
                   </div>}
                   {startsSuperset && (
