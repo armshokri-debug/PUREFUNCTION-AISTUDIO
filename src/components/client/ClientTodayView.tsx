@@ -342,6 +342,13 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
             </div>
           )}
 
+          {workout.warmUp?.trim() && (
+            <section aria-label="Warm-up" data-workout-warm-up className="mb-4 min-w-0 rounded-2xl border border-[#FEF3C7] bg-[#FFFDF5] p-3.5 text-sm text-gray-700">
+              <h3 className="mb-1 font-semibold text-[#111827]">Warm-up</h3>
+              <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{workout.warmUp}</p>
+            </section>
+          )}
+
           {/* Exercises */}
           <div className="space-y-3">
             {workout.blocks.map((block, i) => {

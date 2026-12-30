@@ -257,6 +257,7 @@ export function cloneWorkout(w: Workout, date: string): Workout {
     title: w.title,
     focus: w.focus,
     coachNotes: w.coachNotes,
+    ...(w.warmUp !== undefined ? { warmUp: w.warmUp } : {}),
     durationMin: w.durationMin,
     status: 'planned',
     copiedSessions: w.copiedSessions?.map(session => ({ ...session, key: newId('copied'), id: newId('wo'),
