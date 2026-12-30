@@ -349,7 +349,7 @@ export function applyBlockPatch(workout: Workout, blockId: string, patch: Partia
       const next = { ...block, ...patch };
       if (patch.sets === undefined && patch.loadKg === undefined) return next;
       const lastLogged = next.loggedSets.reduce(
-        (max, s, index) => (setHasLoggedData(s) ? index + 1 : max),
+        (max, s, index) => (setHasLoggedData(s) || (s.kg != null && s.kg !== block.loadKg) ? index + 1 : max),
         0
       );
       const resized = resizeSets(next.loggedSets, Math.max(next.sets, lastLogged), next.loadKg || null);
