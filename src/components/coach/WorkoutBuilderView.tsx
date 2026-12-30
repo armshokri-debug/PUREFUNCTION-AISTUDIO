@@ -256,6 +256,7 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
   const [bodyPart, setBodyPart] = useState('All');
   const [isDragOver, setIsDragOver] = useState(false);
   const [toast, setToast] = useState<{ text: string; warn?: boolean } | null>(null);
+  const toastTimer = useRef<number | null>(null);
   const [copyTo, setCopyTo] = useState<string | null>(null);
   /** The exact session the coach confirmed deleting. A changed client, date or
    * session makes the old confirmation stale, so it can never delete another day. */
@@ -303,8 +304,16 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
 
   const flash = (text: string, warn = false) => {
     setToast({ text, warn });
-    window.setTimeout(() => setToast(null), 3500);
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => {
+      toastTimer.current = null;
+      setToast(null);
+    }, 3500);
   };
+
+  useEffect(() => () => {
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+  }, []);
 
   const goWeek = (delta: number) => {
     const ws = addDays(weekStart, delta * 7);
