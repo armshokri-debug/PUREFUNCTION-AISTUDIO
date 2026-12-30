@@ -1732,6 +1732,28 @@ async function measureOverflow(page) {
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await library.waitFor();
   ok(await library.getByRole('button', {name:/Recover draft/}).count() === 0, 'confirmed discard removes the recovered journal');
+
+  // A coach-created custom exercise is available inside the Program Library editor,
+  // is classified for planning, is saved to the shared library and can be reused.
+  await library.getByRole('button', { name: 'New Program' }).click();
+  await page.getByLabel('Edit template name').fill('Library custom exercise check');
+  await page.getByRole('button', { name: 'Add workout' }).click();
+  await page.getByLabel('Custom exercise for Workout').fill('QA library custom movement');
+  await page.getByLabel('Movement pattern for Workout custom exercise').selectOption('Core');
+  await page.getByRole('button', { name: 'Add custom exercise', exact: true }).click();
+  const customBlock = page.getByLabel('Workout · QA library custom movement sets', { exact: true });
+  await customBlock.waitFor();
+  ok(await customBlock.isVisible(), 'program library: a custom exercise can be added to a library program workout');
+  ok(await mock.db.exercises.some(e => e.data?.name === 'QA library custom movement' && e.data?.pattern === 'Core'),
+    'program library: the custom exercise is saved with its classification');
+  await page.getByRole('button', { name: 'Add workout' }).click();
+  const addExerciseSelects = page.locator('#program-template-editor select')
+    .filter({ has: page.locator('option', { hasText: 'Select exercise' }) });
+  ok(await addExerciseSelects.last().locator('option', { hasText: 'QA library custom movement' }).count() === 1,
+    'program library: the new custom exercise is reusable in another workout of the program');
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await library.waitFor();
   const calendarSummary = page.locator('summary').filter({ hasText: 'Client calendar ·' });
   await calendarSummary.waitFor();
   const calendarDetails = calendarSummary.locator('..');

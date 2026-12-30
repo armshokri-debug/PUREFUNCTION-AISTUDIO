@@ -1,4 +1,4 @@
-import { saveAssessment } from '../../lib/assessments';
+import { parseVisceralFatLevel, saveAssessment } from '../../lib/assessments';
 import { AssessmentClips } from './AssessmentClips';
 import React, { useEffect, useState } from 'react';
 import {
@@ -584,15 +584,7 @@ export const NewAssessmentView: React.FC<NewAssessmentViewProps> = ({
                       max="25"
                       aria-label="Visceral Fat Level"
                       value={client.inBody.visceralFatLevel ?? ''}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        if (raw === '') {
-                          updateInBodyField('visceralFatLevel', null);
-                        } else {
-                          const n = Number(raw);
-                          updateInBodyField('visceralFatLevel', Number.isFinite(n) && n > 0 ? n : null);
-                        }
-                      }}
+                      onChange={(e) => updateInBodyField('visceralFatLevel', parseVisceralFatLevel(e.target.value))}
                       className="w-full border border-gray-200 rounded-xl px-3.5 py-2.5 text-[15px] font-medium text-[#111827] tabular-nums focus:outline-none focus:border-[#111827]"
                     />
                   </div>

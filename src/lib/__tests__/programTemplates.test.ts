@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Workout } from '../../types';
 import { createClientProfile } from '../clients';
-import { blankWorkout, upsertWorkout, workoutOn } from '../workouts';
+import { blankWorkout, customExercise, defaultBlockFor, upsertWorkout, workoutOn } from '../workouts';
 import { applyProgramTemplate, copyTemplateWorkoutToClient, createProgramTemplate, duplicateProgramTemplate, templateOffsetLabel, templateScheduledDayLabel, ProgramTemplate } from '../programTemplates';
 
 const client = (name: string) => createClientProfile({ name, email: `${name}@example.invalid`, phaseNumber: 1, phaseName: 'Reposition' });
@@ -305,6 +305,27 @@ describe('program templates', () => {
       expect(result.clients[0].workouts?.[0].date).toBe(expectedDate);
       expect(result.clients[0].workouts?.[0].title).toBe('Mon plan');
     }
+  });
+
+  it('keeps a classified custom exercise attached to the program workout it is applied to', () => {
+    const custom = customExercise('Pallof Press With Rotation', {
+      pattern: 'Core', bodyPart: 'Core', equipment: 'Cable / Band'
+    });
+    const block = defaultBlockFor(custom);
+    const template: ProgramTemplate = {
+      id: 'custom-program', name: 'Custom Program', scope: 'week', createdAt: '2026-12-01',
+      days: [{ offset: 0, workout: { ...blankWorkout('2026-12-07'), id: 'tw-custom', title: 'Core Day', blocks: [block] } }]
+    };
+    const recipient = client('recipient');
+    const applied = applyProgramTemplate([recipient], template, [recipient.id], '2027-01-07');
+    const copiedBlock = applied.clients[0].workouts?.[0].blocks[0];
+    expect(copiedBlock?.exerciseId).toBe(custom.id);
+    expect(copiedBlock?.name).toBe('Pallof Press With Rotation');
+    expect(copiedBlock?.classification?.pattern).toBe('Core');
+    expect(copiedBlock?.classification?.equipment).toBe('Cable / Band');
+    expect(copiedBlock?.loggedSets.every(set => !set.completed)).toBe(true);
+    // The template keeps its own block untouched.
+    expect(template.days[0].workout.blocks[0]).toEqual(block);
   });
 
   it('confirms copied workouts contain no source client results', () => {

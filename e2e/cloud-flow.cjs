@@ -769,6 +769,7 @@ const today = iso(new Date());
   await C.getByRole('button', { name: /^(Start assessment|New assessment)$/ }).click();
   const visceral = C.getByLabel('Visceral Fat Level', { exact: true });
   await visceral.fill('8');
+  ok(await visceral.inputValue() === '8', 'visceral fat shows the entered value');
   await visceral.fill('');
   ok(await visceral.inputValue() === '', 'visceral fat can be cleared');
   await C.getByRole('button', { name: 'Confirm & next' }).click();
