@@ -19,6 +19,16 @@ describe('trainer program planning', () => {
     expect(source.days[0].workout.title).toBe('Session 1');
   });
 
+  it('places the chosen weekdays on real dates when the program starts on a Thursday', () => {
+    const rows = previewProgramAssignment(source, { start: '2027-01-07', weekdays: [0, 2, 4], duration: { value: 8, unit: 'weeks' } }, new Set());
+    // 2027-01-07 is a Thursday: Mon/Wed/Fri slots fall on 8, 11 and 13 January, then weekly.
+    expect(rows[0].date).toBe('2027-01-08');
+    expect(rows[1].date).toBe('2027-01-11');
+    expect(rows[2].date).toBe('2027-01-13');
+    expect(rows[3].date).toBe('2027-01-15');
+    expect(rows.every(row => row.date >= '2027-01-07')).toBe(true);
+  });
+
   it('uses calendar months with end-of-month clamping and rejects a truncated schedule', () => {
     expect(durationEnd('2028-01-31',{value:1,unit:'months'})).toBe('2028-02-29');
     expect(durationEnd('2028-01-31',{value:4,unit:'weeks'})).toBe('2028-02-28');
