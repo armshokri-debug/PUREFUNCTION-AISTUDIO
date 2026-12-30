@@ -49,6 +49,14 @@ export interface ComparisonRow {
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
 
+/** Parses the InBody visceral fat level field. Blank, zero, negative or
+ * non-numeric input clears the value instead of clamping to a minimum. */
+export function parseVisceralFatLevel(raw: string): number | null {
+  if (raw.trim() === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
 /** Side-by-side numbers for two assessments (missing values stay empty instead of 0). */
 export function compareAssessments(a: AssessmentSnapshot, b: AssessmentSnapshot): ComparisonRow[] {
   const rows: ComparisonRow[] = [];
