@@ -136,14 +136,19 @@ review copy after successful recovery) are noted there for the next cycle.
 The repository command is a freezer only. Use the frozen artifact and independent
 stage approvals described at the top of docs/CONTABO_RELEASE_PROCEDURE.md.
 
-## Status — shared-client W03 candidate, 2026-12-27
+## Status — shared-client W03 merged, 2026-12-28
 
-Repository-level root-cause analysis, frontend fixes and review-only SQL proposal for
-shared-client roster visibility are recorded in
-[docs/W03_SHARED_CLIENT_ACCESS.md](docs/W03_SHARED_CLIENT_ACCESS.md). Automated coverage
-now exercises shared roster visibility, creating and assigning workouts, and role-scoped
-private-note/assessment/message boundaries in Chromium, WebKit and the portable PGlite
-acceptance chain. Both `shared_client_access.sql` and `shared_client_roster_status.sql`
-remain separate owner-approved production SQL steps. Production Contabo commit, catalog
-and live assignment evidence remain blocked without approved read-only access; no
-production write, SQL execution, deployment or merge was performed.
+Track A (PR #140) and W03 (PR #139) are merged on `main` at `87f181d`. CI on
+that commit passed every completed job; the `darwin/arm64` build job was
+cancelled by GitHub runner capacity and is being rerun. Repository-level
+root-cause analysis, frontend fixes and the review-only SQL proposals are
+recorded in [docs/W03_SHARED_CLIENT_ACCESS.md](docs/W03_SHARED_CLIENT_ACCESS.md).
+Automated coverage exercises shared roster visibility, creating and assigning
+workouts, and role-scoped private-note/assessment/message boundaries in
+Chromium, WebKit and the portable PGlite acceptance chain. Both
+`shared_client_access.sql` and `shared_client_roster_status.sql` remain
+separate owner-approved production SQL steps. Production Contabo commit,
+catalog and live assignment evidence remain unverified without approved
+read-only access; no production write, SQL execution, deployment or live coach
+acceptance was performed, and the shared-client roadmap milestone stays pending
+until that live acceptance passes.

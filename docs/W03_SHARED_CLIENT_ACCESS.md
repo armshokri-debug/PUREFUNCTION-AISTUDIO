@@ -1,11 +1,11 @@
 # W03 shared-client access — investigation, fix and owner gates
 
-Status: repository-level investigation and implementation on `feat/w03-shared-clients`.
-No production write, SQL execution, migration, deployment, merge, secret, email or DNS
-change was performed. Production evidence is still blocked: this environment has no
-approved read-only Contabo connection or credentials, so the live deployment commit,
-live catalog and the real shared-client rows were not observed here. Nothing below
-claims otherwise.
+Status: repository-level investigation and implementation merged to `main` through
+PR #139 (merge commit `87f181d`). No production write, SQL execution, migration,
+deployment, live email or DNS change was performed. Production evidence is still
+blocked: this environment has no approved read-only Contabo connection or
+credentials, so the live deployment commit, live catalog and the real
+shared-client rows were not observed here. Nothing below claims otherwise.
 
 ## 1. Reported case and evidence boundary
 
@@ -130,8 +130,9 @@ Frontend and regression changes:
 These are read-only checks for a future approved window; they were not executed here.
 Record only anonymized identifiers, hashes and booleans in public receipts.
 
-1. Signed host inventory: run `python3 scripts/release/contabo-chain-install.py inventory`
-   and record the live commit and active release pointer; compare with the reviewed SHA.
+1. Signed host inventory: run `python3 scripts/release/contabo-readonly-inventory.py`
+   from the trusted Mac checkout and record the live commit, active release pointer and
+   manifest SHA-256; compare with the reviewed SHA.
 2. Read-only catalog checks on a disposable/approved connection:
    - `to_regclass('public.coach_client_assignments')`, `public.clients.coach_id`,
      `public.org_members`, `coach_notes_secure`, `client_training_context`;
@@ -150,7 +151,7 @@ Record only anonymized identifiers, hashes and booleans in public receipts.
 4. Confirm the live DB contract order before applying anything: both
    `supabase/proposals/shared_client_access.sql` (private-note boundary) and
    `supabase/proposals/shared_client_roster_status.sql` (joined shared roster status) are
-   owner-approved production SQL steps; neither is applied by this branch or authorized
+   owner-approved production SQL steps; neither is applied by the merged W03 change or authorized
    by this document. The new roster proposal requires
    `private.pf_can_deliver_for_client(text)` and the existing `pf_joined_client_ids()`.
    Apply SQL only in a separately approved window after fresh encrypted backup and
@@ -171,7 +172,7 @@ Record only anonymized identifiers, hashes and booleans in public receipts.
 ## 6. Rollback
 
 - Frontend: restore the previous Contabo release pointer; existing data and SQL remain
-  compatible. No local storage schema was changed by this branch.
+  compatible. No local storage schema was changed by the W03 work.
 - SQL proposal: `psql -X -v ON_ERROR_STOP=1 -f supabase/proposals/shared_client_roster_status_rollback.sql`
   restores the prior owner-only `pf_joined_client_ids()` body and grants; no rows move.
 - The earlier `shared_client_access_rollback.sql` remains available only with separate
