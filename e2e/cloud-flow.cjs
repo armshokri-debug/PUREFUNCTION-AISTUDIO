@@ -2064,7 +2064,7 @@ const today = iso(new Date());
   await selectionToolbar.getByRole('button', { name: 'Move selected' }).click();
   const selectionMoveDialog = SC.getByRole('dialog', { name: 'Move selected workouts' });
   await selectionMoveDialog.waitFor();
-  ok(await selectionMoveDialog.getByText('Move removes the selected workout(s) from their current day only when every destination is empty. Cross-client moves keep the workout ID and never overwrite an occupied day.', { exact: true }).isVisible(),
+  ok(await selectionMoveDialog.getByText('Move removes the selected workout(s) from their current day only when every destination is empty. A cross-client move handles one workout at a time, keeps the workout ID and never overwrites an occupied day.', { exact: true }).isVisible(),
     'selection move: the dialog states the all-or-nothing and cross-client rules');
   ok(await selectionMoveDialog.getByLabel('Target client').count() === 1,
     'selection move: a target client selector is offered for cross-client moves');
@@ -2146,6 +2146,158 @@ const today = iso(new Date());
   await SM.close();
   await settle(MT.context());
   await MT.close();
+
+  // Atomic cross-client move: limited to one workout, server-confirmed, with a
+  // tested failure for concurrent fill, revoked permission and a lost response.
+  const atomicSecureNotes = JSON.stringify(mock.db.coach_notes_secure);
+  const atomicMessages = JSON.stringify(mock.db.coach_messages);
+  const atomicSourceId = 'atom-source';
+  const atomicTargetId = 'atom-target';
+  for (const [id, name, email] of [
+    [atomicSourceId, 'Atomic Source', 'atomic.source@example.invalid'],
+    [atomicTargetId, 'Atomic Target', 'atomic.target@example.invalid']
+  ]) {
+    mock.db.clients.push({
+      ...caseyRow, id, email, updated_at: new Date().toISOString(),
+      data: { ...caseyRow.data, id, name, email }
+    });
+  }
+  const atomicBlock = {
+    id: 'atom-b1', exerciseId: 'ex-goblet-squat', name: 'Goblet Squat', sets: 2, reps: '10',
+    loadKg: 20, restSec: 60, notes: 'Atomic note', loggedSets: []
+  };
+  for (const [id, date, title] of [
+    ['atom-mon', selectionSourceMon, 'Atomic Mon Plan'],
+    ['atom-tue', selectionSourceTue, 'Atomic Tue Plan'],
+    ['atom-wed', selectionSourceWed, 'Atomic Wed Plan']
+  ]) {
+    mock.db.workouts.push({
+      id, client_id: atomicSourceId, date, updated_at: new Date().toISOString(),
+      data: { id, date, title, focus: 'Strength', coachNotes: 'Atomic move', durationMin: 30, status: 'planned', blocks: [atomicBlock] }
+    });
+  }
+  const AS = await newRecoveryPage();
+  await openNamedBuilder(AS, 'Atomic Source');
+  await showWeek(AS, selectionSourceMon);
+  await selectDays(AS, ['Mon', 'Tue']);
+  const atomicToolbar = AS.getByRole('toolbar', { name: 'Workout selection actions' });
+  await atomicToolbar.getByText('2 selected', { exact: true }).waitFor();
+  await atomicToolbar.getByRole('button', { name: 'Move selected' }).click();
+  let atomicDialog = AS.getByRole('dialog', { name: 'Move selected workouts' });
+  await atomicDialog.waitFor();
+  await atomicDialog.getByLabel('Target client').selectOption({ label: 'Atomic Target' });
+  await atomicDialog.getByRole('list', { name: 'Move preview' })
+    .getByText('Blocked: move one workout at a time between clients', { exact: true }).first().waitFor();
+  ok(await atomicDialog.getByText('Move between clients handles one workout at a time. Select one workout, or use Copy for several.', { exact: true }).isVisible() &&
+    await atomicDialog.getByRole('list', { name: 'Move preview' }).getByText('Blocked: move one workout at a time between clients', { exact: true }).count() === 2 &&
+    await atomicDialog.getByRole('button', { name: 'Confirm move' }).isDisabled(),
+    'atomic move: cross-client selection is restricted to one workout before any write');
+  ok(mock.db.workouts.filter((row) => row.client_id === atomicSourceId).length === 3 &&
+    !mock.db.workouts.some((row) => row.client_id === atomicTargetId),
+    'atomic move: a blocked multi cross-client move writes nothing');
+  await atomicDialog.getByRole('button', { name: 'Cancel' }).click();
+  await atomicToolbar.getByRole('button', { name: 'Clear' }).click();
+
+  // Concurrent destination fill between preview and confirm: the unique
+  // constraint rejects the single update and nothing is reported as moved.
+  await AS.getByRole('button', { name: /^Select Mon / }).click();
+  await atomicToolbar.getByText('1 selected', { exact: true }).waitFor();
+  await atomicToolbar.getByRole('button', { name: 'Move selected' }).click();
+  atomicDialog = AS.getByRole('dialog', { name: 'Move selected workouts' });
+  await atomicDialog.waitFor();
+  await atomicDialog.getByLabel('Target client').selectOption({ label: 'Atomic Target' });
+  await atomicDialog.getByLabel('Exact target date').fill(selectionSourceMon);
+  await atomicDialog.getByRole('list', { name: 'Move preview' }).getByText('Will move', { exact: true }).waitFor();
+  ok(await atomicDialog.getByText('Will move 1 workout to Atomic Target.', { exact: true }).isVisible(),
+    'atomic move: single cross-client preview is enabled');
+  mock.db.workoutMoveHook = 'fill-destination';
+  await atomicDialog.getByRole('button', { name: 'Confirm move' }).click();
+  await atomicDialog.getByText('The destination day already has a workout. Nothing moved.', { exact: true })
+    .waitFor({ timeout: 5000 });
+  mock.db.workoutMoveHook = null;
+  await atomicDialog.getByRole('button', { name: 'Cancel' }).click();
+  await atomicToolbar.getByRole('button', { name: 'Clear' }).click();
+  const filledCompetitor = mock.db.workouts.find((row) =>
+    row.client_id === atomicTargetId && row.date === selectionSourceMon);
+  ok(mock.db.workouts.find((row) => row.id === 'atom-mon')?.client_id === atomicSourceId &&
+    Boolean(filledCompetitor) && String(filledCompetitor.id).startsWith('concurrent-') &&
+    mock.db.workouts.filter((row) => row.client_id === atomicTargetId && row.date === selectionSourceMon).length === 1,
+    'atomic move: unique conflict leaves the source row untouched and the concurrent destination row single');
+  ok(await AS.locator(`[data-day-date="${selectionSourceMon}"]`).getByText('Atomic Mon Plan', { exact: true }).isVisible(),
+    'atomic move: a failed move shows no false success in the source calendar');
+
+  // Permission revoked between preview and confirm: refusal, no local change.
+  await AS.getByRole('button', { name: /^Select Tue / }).click();
+  await atomicToolbar.getByText('1 selected', { exact: true }).waitFor();
+  await atomicToolbar.getByRole('button', { name: 'Move selected' }).click();
+  atomicDialog = AS.getByRole('dialog', { name: 'Move selected workouts' });
+  await atomicDialog.waitFor();
+  await atomicDialog.getByLabel('Target client').selectOption({ label: 'Atomic Target' });
+  await atomicDialog.getByLabel('Exact target date').fill(selectionSourceTue);
+  await atomicDialog.getByRole('list', { name: 'Move preview' }).getByText('Will move', { exact: true }).waitFor();
+  mock.db.workoutMoveHook = 'deny';
+  await atomicDialog.getByRole('button', { name: 'Confirm move' }).click();
+  await atomicDialog.getByText('You do not have permission to move this workout or add it to that client. Nothing moved.', { exact: true })
+    .waitFor({ timeout: 5000 });
+  mock.db.workoutMoveHook = null;
+  await atomicDialog.getByRole('button', { name: 'Cancel' }).click();
+  await atomicToolbar.getByRole('button', { name: 'Clear' }).click();
+  ok(mock.db.workouts.find((row) => row.id === 'atom-tue')?.client_id === atomicSourceId &&
+    !mock.db.workouts.some((row) => row.client_id === atomicTargetId && row.date === selectionSourceTue),
+    'atomic move: revoked destination permission moves nothing and creates no duplicate');
+
+  // Response lost after commit: exact readback confirms the move once, with
+  // the same ID, prescription and a new server version; no delete or insert.
+  await AS.getByRole('button', { name: /^Select Wed / }).click();
+  await atomicToolbar.getByText('1 selected', { exact: true }).waitFor();
+  await atomicToolbar.getByRole('button', { name: 'Move selected' }).click();
+  atomicDialog = AS.getByRole('dialog', { name: 'Move selected workouts' });
+  await atomicDialog.waitFor();
+  await atomicDialog.getByLabel('Target client').selectOption({ label: 'Atomic Target' });
+  await atomicDialog.getByLabel('Exact target date').fill(selectionSourceWed);
+  await atomicDialog.getByRole('list', { name: 'Move preview' }).getByText('Will move', { exact: true }).waitFor();
+  const wedBefore = JSON.parse(JSON.stringify(mock.db.workouts.find((row) => row.id === 'atom-wed')));
+  const droppedLogStart = mock.log.length;
+  mock.db.workoutMoveHook = 'drop-after-commit';
+  await atomicDialog.getByRole('button', { name: 'Confirm move' }).click();
+  await AS.getByText('Moved 1 to Atomic Target.', { exact: true }).waitFor({ timeout: 10000 });
+  mock.db.workoutMoveHook = null;
+  await AS.getByText('All changes saved', { exact: true }).waitFor({ timeout: 10000 });
+  const wedAfter = mock.db.workouts.find((row) => row.id === 'atom-wed');
+  ok(wedAfter?.client_id === atomicTargetId && wedAfter?.date === selectionSourceWed &&
+    wedAfter?.id === wedBefore.id &&
+    JSON.stringify(wedAfter?.data?.blocks) === JSON.stringify(wedBefore.data.blocks) &&
+    wedAfter?.updated_at !== wedBefore.updated_at &&
+    !mock.db.workouts.some((row) => row.client_id === atomicSourceId && row.date === selectionSourceWed),
+    'atomic move: a lost response after commit is confirmed by readback with ID and prescription preserved');
+  ok(mock.log.slice(droppedLogStart).some((entry) => entry.startsWith('PATCH /rest/v1/workouts')) &&
+    mock.log.slice(droppedLogStart).some((entry) => entry.startsWith('GET /rest/v1/workouts')) &&
+    !mock.log.slice(droppedLogStart).some((entry) => entry.startsWith('DELETE ') || entry.startsWith('POST /rest/v1/workouts')),
+    'atomic move: one PATCH plus exact readback, no delete or insert');
+  ok(JSON.stringify(mock.db.coach_notes_secure) === atomicSecureNotes &&
+    JSON.stringify(mock.db.coach_messages) === atomicMessages,
+    'atomic move: private notes and messages stay untouched');
+
+  const AT = await newRecoveryPage();
+  await openNamedBuilder(AT, 'Atomic Target');
+  await showWeek(AT, selectionSourceMon);
+  ok(await AT.locator(`[data-day-date="${selectionSourceWed}"]`).getByText('Atomic Wed Plan', { exact: true }).isVisible() &&
+    await AT.locator(`[data-day-date="${selectionSourceMon}"]`).getByText('Concurrent session', { exact: true }).isVisible(),
+    'atomic move: a fresh session reads the confirmed move and the concurrent row from the target');
+  const AF = await newRecoveryPage();
+  await openNamedBuilder(AF, 'Atomic Source');
+  await showWeek(AF, selectionSourceMon);
+  ok(await AF.locator(`[data-day-date="${selectionSourceMon}"]`).getByText('Atomic Mon Plan', { exact: true }).isVisible() &&
+    await AF.locator(`[data-day-date="${selectionSourceTue}"]`).getByText('Atomic Tue Plan', { exact: true }).isVisible() &&
+    await AF.locator(`[data-day-date="${selectionSourceWed}"]`).getByText('No workout planned', { exact: true }).isVisible(),
+    'atomic move: a fresh source session keeps failed moves and no moved-away workout');
+  AS.errors.forEach((error) => C.errors.push(error));
+  AT.errors.forEach((error) => C.errors.push(error));
+  AF.errors.forEach((error) => C.errors.push(error));
+  await settle(AS.context());
+  await AS.close();
+  await AT.close();
+  await AF.close();
 
   SC.errors.forEach((error) => C.errors.push(error));
   await settle(SC.context());

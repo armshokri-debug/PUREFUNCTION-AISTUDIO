@@ -563,12 +563,10 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
       return result;
     }
     if (!onMoveWorkoutSelection) return { changed: 0, skipped: pairs.length, blockers: [] };
-    const result = await onMoveWorkoutSelection(latest.id, targetClientId, pairs);
-    if (result.changed > 0 && onFlush) {
-      const saved = await onFlush();
-      if (!saved) throw new Error('Workouts could not be saved to the server yet. Retry save before leaving.');
-    }
-    return result;
+    // Cross-client move resolves only after the store confirmed the atomic
+    // server update (cloud) or applied the local demo change; nothing remains
+    // pending to flush here.
+    return onMoveWorkoutSelection(latest.id, targetClientId, pairs);
   };
 
   const groups = workout ? workoutExerciseGroups(workout.blocks) : [];

@@ -47,7 +47,8 @@ const BLOCKER_TEXT: Record<WorkoutSelectionBlockReason, string> = {
   'destination-protected': 'Skip: destination has recorded results',
   'target-overlaps-source': 'Blocked: target is another selected day',
   'duplicate-target': 'Blocked: two workouts share this target day',
-  'duplicate-source': 'Blocked: the same workout is selected twice'
+  'duplicate-source': 'Blocked: the same workout is selected twice',
+  'cross-client-single-only': 'Blocked: move one workout at a time between clients'
 };
 
 function selectionBlockerText(reason: WorkoutSelectionBlockReason): string {
@@ -162,7 +163,9 @@ const WorkoutSelectionDialog: React.FC<WorkoutSelectionDialogProps> = ({
           (copyPreview.skipped ? ` · skip ${copyPreview.skipped}.` : '.')
       : 'Occupied destination days are skipped when the client is loaded; nothing is overwritten.'
     : movePreview && movePreview.blockers.length > 0
-    ? `Move needs every destination day empty (${movePreview.blockers.length} blocked). Nothing moves until all days are clear.`
+    ? movePreview.blockers.some((b) => b.reason === 'cross-client-single-only')
+      ? 'Move between clients handles one workout at a time. Select one workout, or use Copy for several.'
+      : `Move needs every destination day empty (${movePreview.blockers.length} blocked). Nothing moves until all days are clear.`
     : `Will move ${pairs.length} workout${pairs.length === 1 ? '' : 's'}` +
       (targetClientId !== client.id ? ` to ${destination.name}.` : '.');
 
@@ -208,7 +211,7 @@ const WorkoutSelectionDialog: React.FC<WorkoutSelectionDialogProps> = ({
         <p className="text-sm text-gray-700 mb-3 break-words">
           {mode === 'copy'
             ? 'Copied workouts become planned sessions with no client results. Occupied days are skipped, never overwritten.'
-            : 'Move removes the selected workout(s) from their current day only when every destination is empty. Cross-client moves keep the workout ID and never overwrite an occupied day.'}
+            : 'Move removes the selected workout(s) from their current day only when every destination is empty. A cross-client move handles one workout at a time, keeps the workout ID and never overwrites an occupied day.'}
         </p>
         <div className="space-y-3">
           <label className="block text-sm font-semibold text-[#111827]">
