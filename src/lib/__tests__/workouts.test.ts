@@ -708,6 +708,43 @@ describe('workout destination integrity', () => {
     expect(added.blocks[0].loggedSets[3]).toEqual({ setNumber: 4, kg: 30, reps: null, completed: false });
   });
 
+  it('keeps weight-only logged sets when changing one exercise during a session', () => {
+    const initial = wo('2026-11-24');
+    const initialBlock = initial.blocks[0];
+    const otherBlock = { ...initialBlock, id: 'other', name: 'Other exercise' };
+    const workout: Workout = {
+      ...initial,
+      blocks: [
+        {
+          ...initialBlock,
+          loggedSets: [
+            { setNumber: 1, kg: 30, reps: 8, completed: true },
+            { setNumber: 2, kg: 30, reps: null, completed: false },
+            { setNumber: 3, kg: 25, reps: null, completed: false }
+          ]
+        },
+        otherBlock
+      ]
+    };
+
+    const edited = applyBlockPatch(workout, initialBlock.id, {
+      sets: 1, reps: '10', loadKg: 35, restSec: 60, notes: 'Adjusted during session'
+    });
+
+    expect(edited.blocks[0]).toMatchObject({
+      id: initialBlock.id, sets: 1, reps: '10', loadKg: 35, restSec: 60, notes: 'Adjusted during session'
+    });
+    expect(edited.blocks[0].loggedSets).toEqual([
+      { setNumber: 1, kg: 30, reps: 8, completed: true },
+      { setNumber: 2, kg: 35, reps: null, completed: false },
+      { setNumber: 3, kg: 25, reps: null, completed: false }
+    ]);
+    expect(edited.blocks[1]).toBe(otherBlock);
+    expect(workout.blocks[0].loggedSets[1].kg).toBe(30);
+    expect(applyBlockPatch(workout, initialBlock.id, { sets: 1 }).blocks[0].loggedSets)
+      .toEqual(workout.blocks[0].loggedSets);
+  });
+
   it('keeps a bodyweight block replaceable after its prescribed load changes', () => {
     const bodyweight: Workout = wo('2026-11-24', {
       blocks: [
