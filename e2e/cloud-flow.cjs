@@ -2058,22 +2058,94 @@ const today = iso(new Date());
   await selectionCopyDialog.getByRole('button', { name: 'Cancel' }).click();
   await selectionToolbar.getByRole('button', { name: 'Clear' }).click();
 
-  // Move stays inside the current client: no target client selector, no source deletion.
+  // Move selected supports both an in-client schedule change and a cross-client transfer.
   await selectDays(SC, ['Mon', 'Wed']);
   await selectionToolbar.getByText('2 selected', { exact: true }).waitFor();
   await selectionToolbar.getByRole('button', { name: 'Move selected' }).click();
   const selectionMoveDialog = SC.getByRole('dialog', { name: 'Move selected workouts' });
   await selectionMoveDialog.waitFor();
-  ok(await selectionMoveDialog.getByText('Move removes the selected workout(s) from their current day only when every destination is empty.', { exact: true }).isVisible() &&
-    await selectionMoveDialog.getByText(/Move stays in this client.s program\. A cross-client Move is not offered\./).isVisible(),
-    'selection move: the dialog states the all-or-nothing rule and stays inside the current client');
-  ok(await selectionMoveDialog.getByLabel('Target client').count() === 0,
-    'selection move: no target client selector is offered (no cross-client move)');
+  ok(await selectionMoveDialog.getByText('Move removes the selected workout(s) from their current day only when every destination is empty. Cross-client moves keep the workout ID and never overwrite an occupied day.', { exact: true }).isVisible(),
+    'selection move: the dialog states the all-or-nothing and cross-client rules');
+  ok(await selectionMoveDialog.getByLabel('Target client').count() === 1,
+    'selection move: a target client selector is offered for cross-client moves');
   await selectionMoveDialog.getByRole('button', { name: 'Cancel' }).click();
   await selectionToolbar.getByRole('button', { name: 'Clear' }).click();
   ok(JSON.stringify(mock.db.workouts.filter((row) => row.client_id === ryanRow.id)) === selectionRyanBefore &&
     !mock.log.slice(selectionLogStart).some((entry) => entry.startsWith('DELETE ')),
     'selection move: opening the move dialog deletes nothing and leaves the source byte-for-byte');
+
+  // Cross-client move: an independent planned workout moves to another client's empty day,
+  // keeping its stable ID and prescriptions; the row is updated in place (no delete/insert).
+  const moveSourceId = 'sel-move-source';
+  const moveTargetId = 'sel-move-target';
+  for (const [id, name, email] of [
+    [moveSourceId, 'Move Source', 'move.source@example.invalid'],
+    [moveTargetId, 'Move Target', 'move.target@example.invalid']
+  ]) {
+    mock.db.clients.push({
+      ...caseyRow,
+      id,
+      email,
+      updated_at: new Date().toISOString(),
+      data: { ...caseyRow.data, id, name, email }
+    });
+  }
+  const crossMoveBlock = {
+    id: 'sel-move-b1', exerciseId: 'ex-goblet-squat', name: 'Goblet Squat', sets: 3, reps: '8-10',
+    loadKg: 24, restSec: 90, notes: 'Move note', loggedSets: [
+      { setNumber: 1, kg: 24, reps: null, completed: false },
+      { setNumber: 2, kg: 24, reps: null, completed: false },
+      { setNumber: 3, kg: 24, reps: null, completed: false }
+    ]
+  };
+  mock.db.workouts.push({
+    id: 'sel-move-src-mon', client_id: moveSourceId, date: selectionSourceMon, updated_at: new Date().toISOString(),
+    data: {
+      id: 'sel-move-src-mon', date: selectionSourceMon, title: 'Cross-client Move Plan', focus: 'Strength',
+      coachNotes: 'Keep the tempo', durationMin: 40, status: 'planned',
+      blocks: [crossMoveBlock]
+    }
+  });
+  const SM = await newRecoveryPage();
+  await openNamedBuilder(SM, 'Move Source');
+  await showWeek(SM, selectionSourceMon);
+  await SM.getByRole('button', { name: /^Select Mon / }).click();
+  const moveToolbar = SM.getByRole('toolbar', { name: 'Workout selection actions' });
+  await moveToolbar.getByText('1 selected', { exact: true }).waitFor();
+  await moveToolbar.getByRole('button', { name: 'Move selected' }).click();
+  const crossMoveDialog = SM.getByRole('dialog', { name: 'Move selected workouts' });
+  await crossMoveDialog.waitFor();
+  await crossMoveDialog.getByLabel('Target client').selectOption({ label: 'Move Target' });
+  await crossMoveDialog.getByLabel('Exact target date').fill(selectionSourceMon);
+  await crossMoveDialog.getByRole('list', { name: 'Move preview' }).getByText('Will move', { exact: true }).waitFor();
+  ok(await crossMoveDialog.getByText('Will move 1 workout to Move Target.', { exact: true }).isVisible(),
+    'selection move: cross-client preview names the destination and allows same-day transfer');
+  const crossMoveLogStart = mock.log.length;
+  await crossMoveDialog.getByRole('button', { name: 'Confirm move' }).click();
+  await SM.getByText('Moved 1 to Move Target.', { exact: true }).waitFor();
+  await SM.getByText('All changes saved', { exact: true }).waitFor({ timeout: 10000 });
+  const movedRow = mock.db.workouts.find((row) => row.id === 'sel-move-src-mon');
+  ok(movedRow?.client_id === moveTargetId && movedRow?.date === selectionSourceMon &&
+    movedRow?.data?.title === 'Cross-client Move Plan' &&
+    JSON.stringify(movedRow?.data?.blocks) === JSON.stringify([crossMoveBlock]) &&
+    !mock.db.workouts.some((row) => row.client_id === moveSourceId),
+    'selection move: the workout moves to the target client with its stable ID and prescription intact');
+  ok(mock.log.slice(crossMoveLogStart).some((entry) => entry.startsWith('PATCH /rest/v1/workouts')) &&
+    !mock.log.slice(crossMoveLogStart).some((entry) => entry.startsWith('DELETE ')),
+    'selection move: cross-client move updates the row in place without deleting it');
+  const MT = await newRecoveryPage();
+  await openNamedBuilder(MT, 'Move Target');
+  await showWeek(MT, selectionSourceMon);
+  const movedTargetCard = MT.locator(`[data-day-date="${selectionSourceMon}"]`).getByText('Cross-client Move Plan', { exact: true });
+  await movedTargetCard.waitFor();
+  ok(await movedTargetCard.isVisible(),
+    'selection move: a fresh session reads the moved workout from the target client');
+  SM.errors.forEach((error) => C.errors.push(error));
+  MT.errors.forEach((error) => C.errors.push(error));
+  await settle(SM.context());
+  await SM.close();
+  await settle(MT.context());
+  await MT.close();
 
   SC.errors.forEach((error) => C.errors.push(error));
   await settle(SC.context());

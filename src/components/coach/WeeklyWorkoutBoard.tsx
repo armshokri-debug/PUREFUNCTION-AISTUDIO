@@ -7,7 +7,7 @@ import {
   type WorkoutTransferMode, type WorkoutTransferStatus, workoutOn
 } from '../../lib/workouts';
 import {
-  copyWorkoutSelection, isValidWorkoutDate, moveWorkoutSelection, weekSelectionPairs,
+  copyWorkoutSelection, isValidWorkoutDate, moveWorkoutSelectionBetweenClients, weekSelectionPairs,
   type WorkoutSelectionBlockReason, type WorkoutSelectionBlocker, type WorkoutSelectionOutcome,
   type WorkoutSelectionPair
 } from '../../lib/workoutSelection';
@@ -23,9 +23,9 @@ interface WeeklyWorkoutBoardProps {
   days: string[];
   selectedDate: string;
   today: string;
-  /** Clients the coach may copy a selection to; defaults to the current client only. */
+  /** Clients the coach may copy or move a selection to; defaults to the current client only. */
   copyTargets?: ClientProfile[];
-  /** Loads a target client's complete calendar before previewing a copy. */
+  /** Loads a target client's complete calendar before previewing a cross-client copy or move. */
   onLoadCopyTarget?: (clientId: string) => Promise<boolean>;
   onSelectDate: (date: string) => void;
   onTransfer: (
@@ -35,7 +35,7 @@ interface WeeklyWorkoutBoardProps {
     replaceExisting?: boolean
   ) => WorkoutTransferStatus;
   onCopySelection: (pairs: WorkoutSelectionPair[], targetClientId: string) => Promise<WorkoutSelectionOutcome>;
-  onMoveSelection: (pairs: WorkoutSelectionPair[]) => WorkoutSelectionOutcome;
+  onMoveSelection: (pairs: WorkoutSelectionPair[], targetClientId: string) => Promise<WorkoutSelectionOutcome>;
 }
 
 const BLOCKER_TEXT: Record<WorkoutSelectionBlockReason, string> = {
@@ -63,12 +63,13 @@ interface WorkoutSelectionDialogProps {
   sourceWeekStart: string;
   onClose: () => void;
   onCopy: (pairs: WorkoutSelectionPair[], targetClientId: string) => Promise<WorkoutSelectionOutcome>;
-  onMove: (pairs: WorkoutSelectionPair[]) => WorkoutSelectionOutcome;
+  onMove: (pairs: WorkoutSelectionPair[], targetClientId: string) => Promise<WorkoutSelectionOutcome>;
   onFinished: (message: string, clearSelection: boolean) => void;
 }
 
 /** Batch Copy/Move preview and confirm. Copy never offers overwrite here; Move
- * stays in the current client and only confirms when every destination is empty. */
+ * keeps every destination day empty and supports moving an independent workout
+ * to another client's calendar without changing its stable ID. */
 const WorkoutSelectionDialog: React.FC<WorkoutSelectionDialogProps> = ({
   mode, client, copyTargets, onLoadCopyTarget, sourceDates, sourceWeekStart, onClose, onCopy, onMove, onFinished
 }) => {
@@ -119,15 +120,17 @@ const WorkoutSelectionDialog: React.FC<WorkoutSelectionDialogProps> = ({
   // A roster summary may carry an empty workouts list even when the client has
   // workouts, so load the destination before claiming the preview is complete.
   const destinationReady = targetClientId === client.id || !onLoadCopyTarget || loadedTargetId === targetClientId;
-  const destinationLoading = mode === 'copy' && !destinationReady && !targetLoadError;
+  const destinationLoading = !destinationReady && !targetLoadError;
   const copyPreview = mode === 'copy' && destinationReady
     ? copyWorkoutSelection(client, destination, pairs)
     : null;
-  const movePreview = mode === 'move' ? moveWorkoutSelection(client, pairs) : null;
+  const movePreview = mode === 'move' && destinationReady
+    ? moveWorkoutSelectionBetweenClients(client, destination, pairs)
+    : null;
   const previewBlockers: WorkoutSelectionBlocker[] = copyPreview?.blockers ?? movePreview?.blockers ?? [];
 
   const pairStatus = (pair: WorkoutSelectionPair): string => {
-    if (mode === 'copy' && !destinationReady) {
+    if (!destinationReady) {
       return targetLoadError ? 'Destination not loaded' : 'Loading destination…';
     }
     const blocker = previewBlockers.find(
@@ -138,21 +141,21 @@ const WorkoutSelectionDialog: React.FC<WorkoutSelectionDialogProps> = ({
     return copyPreview ? 'Will copy' : 'Will copy to empty days (occupied days are skipped)';
   };
 
-  const confirmDisabled = busy || pairs.length === 0 || (
+  const confirmDisabled = busy || pairs.length === 0 || !destinationReady || Boolean(targetLoadError) || (
     mode === 'copy'
-      ? !destinationReady || Boolean(targetLoadError) || Boolean(copyPreview && copyPreview.changed === 0)
+      ? Boolean(copyPreview && copyPreview.changed === 0)
       : Boolean(movePreview && movePreview.blockers.length > 0)
   );
 
   const emptyHint = exactInvalid ? 'Choose a valid exact target date.' : 'Choose a valid target week.';
   const summary = pairs.length === 0
     ? emptyHint
+    : !destinationReady
+    ? destinationLoading
+      ? 'Loading target client calendar…'
+      : 'Load the destination client before moving or copying.'
     : mode === 'copy'
-    ? !destinationReady
-      ? destinationLoading
-        ? 'Loading target client calendar…'
-        : 'Load the destination client before copying.'
-      : copyPreview
+    ? copyPreview
       ? copyPreview.changed === 0
         ? 'No selected workout can be copied to an empty day here.'
         : `Will copy ${copyPreview.changed} workout${copyPreview.changed === 1 ? '' : 's'}` +
@@ -160,7 +163,8 @@ const WorkoutSelectionDialog: React.FC<WorkoutSelectionDialogProps> = ({
       : 'Occupied destination days are skipped when the client is loaded; nothing is overwritten.'
     : movePreview && movePreview.blockers.length > 0
     ? `Move needs every destination day empty (${movePreview.blockers.length} blocked). Nothing moves until all days are clear.`
-    : `Will move ${pairs.length} workout${pairs.length === 1 ? '' : 's'}.`;
+    : `Will move ${pairs.length} workout${pairs.length === 1 ? '' : 's'}` +
+      (targetClientId !== client.id ? ` to ${destination.name}.` : '.');
 
   const confirm = async () => {
     if (confirmDisabled) return;
@@ -171,16 +175,16 @@ const WorkoutSelectionDialog: React.FC<WorkoutSelectionDialogProps> = ({
         const result = await onCopy(pairs, targetClientId);
         onFinished(`Copied ${result.changed}; skipped ${result.skipped}.`, result.changed > 0);
       } else {
-        const result = onMove(pairs);
+        const result = await onMove(pairs, targetClientId);
         if (result.changed === 0) {
           setError('Nothing moved — a destination day changed. Review the preview and try again.');
           setBusy(false);
           return;
         }
-        onFinished(`Moved ${result.changed}.`, true);
+        onFinished(`Moved ${result.changed}${targetClientId !== client.id ? ` to ${destination.name}` : ''}.`, true);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not copy the selected workouts.');
+      setError(e instanceof Error ? e.message : `Could not ${mode === 'copy' ? 'copy' : 'move'} the selected workouts.`);
       setBusy(false);
     }
   };
@@ -204,28 +208,21 @@ const WorkoutSelectionDialog: React.FC<WorkoutSelectionDialogProps> = ({
         <p className="text-sm text-gray-700 mb-3 break-words">
           {mode === 'copy'
             ? 'Copied workouts become planned sessions with no client results. Occupied days are skipped, never overwritten.'
-            : 'Move removes the selected workout(s) from their current day only when every destination is empty.'}
+            : 'Move removes the selected workout(s) from their current day only when every destination is empty. Cross-client moves keep the workout ID and never overwrite an occupied day.'}
         </p>
-        {mode === 'move' && (
-          <p className="rounded-xl bg-[#F7F8FA] px-3 py-2 text-xs font-semibold text-[#111827] mb-3 break-words">
-            Move stays in this client’s program. A cross-client Move is not offered.
-          </p>
-        )}
         <div className="space-y-3">
-          {mode === 'copy' && (
-            <label className="block text-sm font-semibold text-[#111827]">
-              Target client
-              <select aria-label="Target client" value={targetClientId}
-                onChange={(e) => {
-                  setTargetClientId(e.target.value);
-                  setTargetLoadError(null);
-                  setError(null);
-                }}
-                className="mt-1 block w-full min-h-[44px] rounded-xl border border-gray-200 bg-white px-3 text-base sm:text-sm">
-                {copyTargets.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </label>
-          )}
+          <label className="block text-sm font-semibold text-[#111827]">
+            Target client
+            <select aria-label="Target client" value={targetClientId}
+              onChange={(e) => {
+                setTargetClientId(e.target.value);
+                setTargetLoadError(null);
+                setError(null);
+              }}
+              className="mt-1 block w-full min-h-[44px] rounded-xl border border-gray-200 bg-white px-3 text-base sm:text-sm">
+              {copyTargets.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </label>
           <label className="block text-sm font-semibold text-[#111827]">
             Target week
             <input type="date" aria-label="Target week" value={weekValue}

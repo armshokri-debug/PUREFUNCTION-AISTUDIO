@@ -343,7 +343,12 @@ export async function syncRecords(input: RecordSyncInput): Promise<RecordSyncRes
       // edits must instead retain the existing per-record secure result path,
       // including when a delivering coach logs multiple sessions offline.
       // Never split or replay an already submitted plan batch.
-      if (version && baseline && workoutPrescription(JSON.parse(baseline) as WorkoutRow) === workoutPrescription(row)) continue;
+      // A cross-client Move changes the row's client_id in place, so the batch RPC
+      // (which looks up rows by id and client_id) cannot apply it; send it as the
+      // existing single-row version-checked update instead.
+      const baselineRow = baseline ? JSON.parse(baseline) as WorkoutRow : null;
+      if (version && baselineRow && (baselineRow.client_id !== row.client_id ||
+          workoutPrescription(baselineRow) === workoutPrescription(row))) continue;
       batchable.push({ ...row, expected_version: version ?? null });
     }
     if (batchable.length > 1) {

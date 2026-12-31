@@ -414,11 +414,10 @@ async function run(viewport) {
     await selectionToolbar.getByRole('button', { name: 'Move selected' }).click();
     const moveDialog = page.getByRole('dialog', { name: 'Move selected workouts' });
     await moveDialog.waitFor();
-    await requireTrue('move dialog explains the batch rule and stays inside the client',
-      await moveDialog.getByText('Move removes the selected workout(s) from their current day only when every destination is empty.', { exact: true }).isVisible() &&
-      await moveDialog.getByText(/Move stays in this client.s program\. A cross-client Move is not offered\./).isVisible());
-    await requireTrue('move dialog offers no other client',
-      await moveDialog.getByLabel('Target client').count() === 0);
+    await requireTrue('move dialog explains the batch rule and offers cross-client targets',
+      await moveDialog.getByText('Move removes the selected workout(s) from their current day only when every destination is empty. Cross-client moves keep the workout ID and never overwrite an occupied day.', { exact: true }).isVisible());
+    await requireTrue('move dialog offers a target client selector',
+      await moveDialog.getByLabel('Target client').count() === 1);
     await requireTrue('a move onto occupied destinations is blocked as one batch',
       await moveDialog.getByText('Move needs every destination day empty (2 blocked). Nothing moves until all days are clear.', { exact: true }).isVisible() &&
       await moveDialog.getByRole('button', { name: 'Confirm move' }).isDisabled());

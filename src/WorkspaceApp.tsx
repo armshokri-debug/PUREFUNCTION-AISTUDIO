@@ -63,6 +63,7 @@ import { CoachMessages, ClientMessages, useUnreadCount } from './components/Mess
 import { ProgramTemplate, applyProgramTemplate, copyTemplateWorkoutToClient } from './lib/programTemplates';
 import {
   copyWorkoutSelection,
+  moveWorkoutSelectionBetweenClients,
   type WorkoutSelectionBlocker,
   type WorkoutSelectionOutcome,
   type WorkoutSelectionPair
@@ -596,6 +597,46 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
     });
   };
 
+  /** Moves selected workouts to another client's calendar. The destination is
+   * loaded first, only the source and destination change in the store, and a
+   * blocked destination leaves both clients untouched. The source workout keeps
+   * its stable ID; the version-checked row update moves its client_id in place. */
+  const handleMoveWorkoutSelection = async (
+    sourceClientId: string,
+    targetClientId: string,
+    pairs: WorkoutSelectionPair[]
+  ): Promise<WorkoutSelectionOutcome> => {
+    if (targetClientId !== sourceClientId && loadClient && !(await loadClient(targetClientId))) {
+      throw Error('Unable to load the selected client. Try again.');
+    }
+    return new Promise<WorkoutSelectionOutcome>((resolve) => {
+      let settled = false;
+      const finish = (outcome: WorkoutSelectionOutcome) => {
+        if (settled) return;
+        settled = true;
+        resolve(outcome);
+      };
+      setClients((prev) => {
+        const source = prev.find((c) => c.id === sourceClientId);
+        const destination = prev.find((c) => c.id === targetClientId);
+        if (!source || !destination) {
+          const blockers: WorkoutSelectionBlocker[] = pairs.map((pair) => ({
+            sourceDate: pair.sourceDate, targetDate: pair.targetDate, reason: 'source-missing' as const
+          }));
+          finish({ changed: 0, skipped: pairs.length, blockers });
+          return prev;
+        }
+        const result = moveWorkoutSelectionBetweenClients(source, destination, pairs);
+        finish({ changed: result.changed, skipped: result.skipped, blockers: result.blockers });
+        if (result.changed === 0) return prev;
+        return prev.map((c) => (
+          c.id === sourceClientId ? result.source :
+          c.id === targetClientId ? result.destination : c
+        ));
+      });
+    });
+  };
+
   const handleAddExerciseToClientWorkout = async (
     clientId: string,
     date: string,
@@ -932,6 +973,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 copyTargets={clients}
                 onLoadCopyTarget={loadClient}
                 onCopyWorkoutSelection={handleCopyWorkoutSelection}
+                onMoveWorkoutSelection={handleMoveWorkoutSelection}
               />
             ) : (
               coachTab === 'clients' && (
@@ -986,6 +1028,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 onApplyTemplate={handleApplyTemplate}
                 onCopyTemplateWorkout={handleCopyTemplateWorkout}
                 onCopyWorkoutSelection={handleCopyWorkoutSelection}
+                onMoveWorkoutSelection={handleMoveWorkoutSelection}
                 onLoadCopyTarget={loadClient}
                 onAssigned={() => void store.refreshRoster(selectedClient.id)}
               />

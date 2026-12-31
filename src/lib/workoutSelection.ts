@@ -43,6 +43,11 @@ export interface WorkoutSelectionResult extends WorkoutSelectionOutcome {
   client: ClientProfile;
 }
 
+export interface WorkoutSelectionMoveResult extends WorkoutSelectionOutcome {
+  source: ClientProfile;
+  destination: ClientProfile;
+}
+
 /** Real calendar day in YYYY-MM-DD form (same rule the date inputs use). */
 export function isValidWorkoutDate(date: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(date) && addDays(date, 0) === date;
@@ -220,4 +225,71 @@ export function moveWorkoutSelection(
   );
   const workouts = [...remaining, ...moved].sort((a, b) => a.date.localeCompare(b.date));
   return { client: { ...client, workouts }, changed: pairs.length, skipped: 0, blockers: [] };
+}
+
+/**
+ * Moves selected planned workouts from one client to another as one all-or-nothing batch.
+ * A cross-client move keeps the workout's stable ID and every field except its date; the
+ * destination day must be empty, and the source must be an unprotected planned workout.
+ * Same-day moves between different clients are allowed because the calendars are separate.
+ */
+export function moveWorkoutSelectionBetweenClients(
+  source: ClientProfile,
+  destination: ClientProfile,
+  pairs: WorkoutSelectionPair[]
+): WorkoutSelectionMoveResult {
+  if (pairs.length === 0) return { source, destination, changed: 0, skipped: 0, blockers: [] };
+  if (source.id === destination.id) {
+    const result = moveWorkoutSelection(source, pairs);
+    return {
+      source: result.client, destination: result.client,
+      changed: result.changed, skipped: result.skipped, blockers: result.blockers
+    };
+  }
+  const blockers: WorkoutSelectionBlocker[] = [];
+  const sourceCounts = countBy(pairs.map((pair) => pair.sourceDate));
+  const targetCounts = countBy(pairs.map((pair) => pair.targetDate));
+  for (const pair of pairs) {
+    const { sourceDate, targetDate } = pair;
+    if (!isValidWorkoutDate(sourceDate) || !isValidWorkoutDate(targetDate)) {
+      blockers.push({ sourceDate, targetDate, reason: 'invalid-date' });
+      continue;
+    }
+    if ((sourceCounts.get(sourceDate) ?? 0) > 1) {
+      blockers.push({ sourceDate, targetDate, reason: 'duplicate-source' });
+      continue;
+    }
+    if ((targetCounts.get(targetDate) ?? 0) > 1) {
+      blockers.push({ sourceDate, targetDate, reason: 'duplicate-target' });
+      continue;
+    }
+    const from = workoutOn(source, sourceDate);
+    if (!from) {
+      blockers.push({ sourceDate, targetDate, reason: 'source-missing' });
+      continue;
+    }
+    if (from.status !== 'planned' || hasResults(from) || hasEditedLoads(from)) {
+      blockers.push({ sourceDate, targetDate, reason: 'source-protected' });
+      continue;
+    }
+    const occupied = workoutOn(destination, targetDate);
+    if (occupied) {
+      blockers.push({ sourceDate, targetDate, reason: occupancyReason(occupied) });
+      continue;
+    }
+  }
+  if (blockers.length > 0) return { source, destination, changed: 0, skipped: pairs.length, blockers };
+
+  const movedDates = new Set(pairs.map((pair) => pair.sourceDate));
+  let nextDestination = destination;
+  for (const pair of pairs) {
+    const from = workoutOn(source, pair.sourceDate) as Workout;
+    nextDestination = upsertWorkout(nextDestination, { ...from, date: pair.targetDate });
+  }
+  const remaining = (source.workouts ?? []).filter((workout) => !movedDates.has(workout.date));
+  return {
+    source: { ...source, workouts: remaining },
+    destination: nextDestination,
+    changed: pairs.length, skipped: 0, blockers: []
+  };
 }

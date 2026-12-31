@@ -889,6 +889,14 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
           if (table === 'clients' && prof.role !== 'coach' && 'email' in patch && (patch.email || '') !== (r.email || '')) {
             return json(route, 400, { message: "Only the coach can change a client's email" });
           }
+          if (table === 'workouts' && patch.client_id && patch.client_id !== r.client_id) {
+            const next = { ...r, ...patch };
+            if (!db.clients.some((c) => c.id === next.client_id)) return json(route, 409, { code: '23503', message: 'foreign key' });
+            if (!canWrite(prof, table, next)) return json(route, 403, { code: '42501', message: 'new row violates row-level security policy for table "workouts"' });
+            if (rows.some((x) => x.id !== r.id && x.client_id === next.client_id && x.date === next.date)) {
+              return json(route, 409, { code: '23505', message: 'duplicate key value violates unique constraint "workouts_client_id_date_key"' });
+            }
+          }
           Object.assign(r, patch, { updated_at: new Date().toISOString() });
           broadcast(table, 'UPDATE', r);
         }

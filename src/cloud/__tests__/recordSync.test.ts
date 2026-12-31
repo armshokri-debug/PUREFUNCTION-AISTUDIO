@@ -561,4 +561,31 @@ describe('shared session coach persistence', () => {
       expect(state.workoutVersions.get('existing')).toBe('wv1');
     }
   });
+
+  it('updates moved workouts individually when a cross-client move changes client_id', async () => {
+    const source = profile('MoveSource');
+    const target = profile('MoveTarget');
+    const first = workout('moved-1', '2026-12-01', 'First');
+    const second = workout('moved-2', '2026-12-02', 'Second');
+    const state = maps();
+    seedClient(state, source);
+    seedClient(state, target);
+    seedWorkout(state, source, first);
+    seedWorkout(state, source, second);
+    source.workouts = [];
+    target.workouts = [first, second];
+    const io = transport({ updateWorkout: vi.fn(async () => 'wv2') });
+    const result = await syncRecords({
+      getList: () => [source, target], maps: state, isCoach: true,
+      actor: { id: 'primary-coach', clientId: null }, transport: io, requireActive: active,
+    });
+    expect(result.failures).toEqual([]);
+    expect(io.saveWorkoutBatch).not.toHaveBeenCalled();
+    expect(io.deleteWorkout).not.toHaveBeenCalled();
+    expect(io.updateWorkout).toHaveBeenCalledTimes(2);
+    expect(io.updateWorkout).toHaveBeenCalledWith(workoutRow(target.id, first), 'wv1');
+    expect(io.updateWorkout).toHaveBeenCalledWith(workoutRow(target.id, second), 'wv1');
+    expect(state.workoutVersions.get('moved-1')).toBe('wv2');
+    expect(state.pushedWorkouts.get('moved-1')).toBe(stableStringify(workoutRow(target.id, first)));
+  });
 });
