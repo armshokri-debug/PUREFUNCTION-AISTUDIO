@@ -597,10 +597,9 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
     });
   };
 
-  /** Moves selected workouts to another client's calendar. The destination is
-   * loaded first, only the source and destination change in the store, and a
-   * blocked destination leaves both clients untouched. The source workout keeps
-   * its stable ID; the version-checked row update moves its client_id in place. */
+  /** Moves selected workouts. Same-client moves stay local and use the batch
+   * flush; a cross-client move is one atomic server row update (limited to one
+   * workout) and local state changes only after the server confirmed it. */
   const handleMoveWorkoutSelection = async (
     sourceClientId: string,
     targetClientId: string,
@@ -608,6 +607,18 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
   ): Promise<WorkoutSelectionOutcome> => {
     if (targetClientId !== sourceClientId && loadClient && !(await loadClient(targetClientId))) {
       throw Error('Unable to load the selected client. Try again.');
+    }
+    const moveAtomically = store.moveWorkoutBetweenClients;
+    if (targetClientId !== sourceClientId && moveAtomically) {
+      const outcome = await moveAtomically(sourceClientId, targetClientId, pairs);
+      if (outcome.status === 'moved') return { changed: 1, skipped: 0, blockers: [] };
+      if (outcome.status === 'blocked') {
+        const reason = outcome.blockers[0]?.reason;
+        throw Error(reason === 'cross-client-single-only'
+          ? 'Move one workout at a time between clients. Nothing moved.'
+          : 'The source or destination changed. Nothing moved. Review the preview and try again.');
+      }
+      throw Error(outcome.message);
     }
     return new Promise<WorkoutSelectionOutcome>((resolve) => {
       let settled = false;

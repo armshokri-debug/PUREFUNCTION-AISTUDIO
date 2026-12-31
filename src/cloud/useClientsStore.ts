@@ -9,12 +9,21 @@ import { readCloudRows } from './readCloudRows';
 import { fetchRosterSummaries, readClientSnapshot, type RosterSummary } from './rosterReadModel';
 import { monitorSessionGeneration, reportError } from '../lib/monitoring';
 import {
+  isSessionChangeError,
   syncRecords,
   type BatchAcknowledgement,
   type RecordFailure,
   type RecordIntent,
   type RecordSyncTransport
 } from './recordSync';
+import {
+  applyWorkoutMove,
+  moveWorkoutAtomically,
+  WORKOUT_MOVE_MESSAGES,
+  type WorkoutMoveOutcome,
+  type WorkoutMoveTransport
+} from './workoutMove';
+import type { WorkoutSelectionBlocker, WorkoutSelectionPair } from '../lib/workoutSelection';
 import {
   clientRow,
   hasPendingChanges,
@@ -71,6 +80,12 @@ export interface ClientsStore {
   heldRecords: HeldRecord[];
   /** Drops one held record from the review set and retries its save. */
   retryHeldRecord: (kind: 'client' | 'workout', id: string) => void;
+  /** Atomically moves one planned workout to another client; in cloud mode it resolves only after server confirmation. */
+  moveWorkoutBetweenClients?: (
+    sourceClientId: string,
+    destinationClientId: string,
+    pairs: WorkoutSelectionPair[]
+  ) => Promise<WorkoutMoveOutcome>;
   /** Unsaved changes from an earlier session, kept on this device for this account. */
   recoverableDraft: { savedAt: number; notice?: string } | null;
   reviewDraft: PendingDrafts | null;
@@ -671,6 +686,115 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
     timer.current = window.setTimeout(() => void flushRef.current(), 0);
   }, [clearHeld]);
 
+  /**
+   * Atomically moves one planned workout to another client. The row keeps its
+   * stable ID and is changed by one conditional UPDATE (source client + row
+   * version) that RLS also checks against the destination client. Local state
+   * is changed only after the server acknowledged the row, or after an exact
+   * readback proved an ambiguous network response committed it.
+   */
+  const moveWorkoutBetweenClients = useCallback(async (
+    sourceClientId: string,
+    destinationClientId: string,
+    pairs: WorkoutSelectionPair[]
+  ): Promise<WorkoutMoveOutcome> => {
+    const sb = supabase;
+    const actorId = profile?.id;
+    if (!sb || !actorId || !isCoach || !mounted.current || loadedFor.current !== actorId) {
+      return { status: 'failed', code: 'session', message: WORKOUT_MOVE_MESSAGES.session };
+    }
+    const generation = monitorSessionGeneration();
+    const active = () => {
+      if (!mounted.current || loadedFor.current !== actorId || generation !== monitorSessionGeneration()) {
+        throw new Error('Save session changed');
+      }
+    };
+    try {
+      // Persist any earlier local edits first so the move uses the latest
+      // acknowledged baseline and version, and no timer races this write.
+      await flushRef.current();
+      active();
+      const source = current.current.find(c => c.id === sourceClientId);
+      const destination = current.current.find(c => c.id === destinationClientId);
+      if (!source || !destination) {
+        const blockers: WorkoutSelectionBlocker[] = pairs.map(pair => ({
+          sourceDate: pair.sourceDate, targetDate: pair.targetDate, reason: 'source-missing' as const
+        }));
+        return { status: 'blocked', blockers };
+      }
+      if (pairs.length === 1) {
+        const candidate = (source.workouts ?? []).find(w => w.date === pairs[0].sourceDate);
+        if (candidate) {
+          if (heldWorkouts.current.has(candidate.id)) {
+            return {
+              status: 'failed', code: 'unsaved',
+              message: 'This workout has a save that needs review. Resolve it before moving. Nothing moved.'
+            };
+          }
+          const baseline = pushedWorkouts.current.get(candidate.id);
+          if (!baseline || baseline !== stableStringify(workoutRow(source.id, candidate))) {
+            return { status: 'failed', code: 'unsaved', message: WORKOUT_MOVE_MESSAGES.unsaved };
+          }
+        }
+      }
+      const transport: WorkoutMoveTransport = {
+        update: async (row, expected, expectedClientId) => {
+          const { data, error } = await sb.from('workouts')
+            .update(row)
+            .eq('id', row.id)
+            .eq('client_id', expectedClientId)
+            .eq('updated_at', expected)
+            .select('id,client_id,date,data,updated_at');
+          if (error) throw error;
+          return data?.length === 1 && data[0]?.id === row.id ? data[0] as WorkoutRow : null;
+        },
+        read: async (id) => {
+          const { data, error } = await sb.from('workouts')
+            .select('id,client_id,date,data,updated_at')
+            .eq('id', id).limit(1);
+          if (error) throw error;
+          return (data?.[0] as WorkoutRow | undefined) ?? null;
+        }
+      };
+      const outcome = await moveWorkoutAtomically({
+        source,
+        destination,
+        pairs,
+        getVersion: (id) => workoutVersions.current.get(id),
+        transport,
+        requireActive: active
+      });
+      if (outcome.status !== 'moved') return outcome;
+      active();
+      const moved = outcome.workout;
+      const nextList = applyWorkoutMove(current.current, sourceClientId, destinationClientId, moved);
+      pushedWorkouts.current.set(moved.id, stableStringify(workoutRow(destinationClientId, moved)));
+      workoutVersions.current.set(moved.id, outcome.version);
+      if (heldWorkouts.current.has(moved.id)) clearHeld('workout', moved.id);
+      current.current = nextList;
+      setState(nextList);
+      writeDraftSnapshot();
+      const pending = pendingRecords();
+      if (pending) {
+        setSync(navigator.onLine === false ? 'offline' : 'saving');
+        if (navigator.onLine !== false && !timer.current) {
+          timer.current = window.setTimeout(() => void flushRef.current(), 600);
+        }
+      } else if (heldClients.current.size + heldWorkouts.current.size === 0) {
+        setSync('saved');
+      } else {
+        setSync('error');
+      }
+      return outcome;
+    } catch (error) {
+      if (isSessionChangeError(error)) {
+        return { status: 'failed', code: 'session', message: WORKOUT_MOVE_MESSAGES.session };
+      }
+      if (generation === monitorSessionGeneration()) reportError(error, 'sync');
+      return { status: 'failed', code: 'network', message: WORKOUT_MOVE_MESSAGES.network };
+    }
+  }, [isCoach, profile, clearHeld, pendingRecords, writeDraftSnapshot]);
+
   /* ---------------- explicit draft recovery ----------------
    * A stored draft is never replayed automatically. Restore runs only on the
    * user's action, excludes each record with another pending edit, and only
@@ -1020,17 +1144,23 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
         if (pushedWorkouts.current.get(r.id) === json) return; // our own write coming back
         pushedWorkouts.current.set(r.id, json);
         apply((list) =>
-          list.map((c) =>
-            c.id !== r.client_id
-              ? c
-              : {
-                  ...c,
-                  workouts: sortWorkouts([
-                    ...(c.workouts ?? []).filter((w) => w.id !== wo.id && w.date !== wo.date),
-                    wo
-                  ])
-                }
-          )
+          list.map((c) => {
+            const workouts = c.workouts ?? [];
+            if (c.id === r.client_id) {
+              return {
+                ...c,
+                workouts: sortWorkouts([
+                  ...workouts.filter((w) => w.id !== wo.id && w.date !== wo.date),
+                  wo
+                ])
+              };
+            }
+            // A cross-client move changes client_id in place: drop the stable
+            // ID from its previous client instead of showing it twice.
+            return workouts.some((w) => w.id === wo.id)
+              ? { ...c, workouts: workouts.filter((w) => w.id !== wo.id) }
+              : c;
+          })
         );
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'clients' }, (payload) => {
@@ -1182,5 +1312,5 @@ export function useCloudClientsStore(profile: Profile | null): ClientsStore {
 
   const reviewDraft = loaded && profile && loadedFor.current === profile.id
     ? readDraftReview(profile.id, draftSession.current?.storage ?? null) : null;
-  return { clients, rosterSummaries, loadClient, setClients, forgetClient, loaded, sync, loadError, flush, refreshRoster, heldRecords, retryHeldRecord, recoverableDraft, reviewDraft, draftStorageWarning, exportPendingDrafts, recoverDuplicateWorkouts, restoreDrafts, discardDrafts };
+  return { clients, rosterSummaries, loadClient, setClients, forgetClient, loaded, sync, loadError, flush, refreshRoster, heldRecords, retryHeldRecord, moveWorkoutBetweenClients, recoverableDraft, reviewDraft, draftStorageWarning, exportPendingDrafts, recoverDuplicateWorkouts, restoreDrafts, discardDrafts };
 }

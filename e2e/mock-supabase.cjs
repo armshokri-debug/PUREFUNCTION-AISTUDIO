@@ -9,7 +9,7 @@ require('tsx/cjs');
 const { projectCoachDashboard } = require('../src/lib/coachDashboard.ts');
 
 module.exports = function createMock({ coachEmail = 'coach@example.com', otherCoachEmail = 'othercoach@example.com' } = {}) {
-  const db = { users: [], profiles: [], clients: [], workouts: [], exercises: [], files: {}, clientFiles: {}, emails: [], resetTokens: {}, verificationTokens: {}, inviteTokens: {}, coach_messages: [], coach_notes_secure: [], food_entries: [], food_items: [], posture_public_reports: [], program_templates: [], deletionJobs: {}, assignments: [], trainerAssignments: [] };
+  const db = { users: [], profiles: [], clients: [], workouts: [], exercises: [], files: {}, clientFiles: {}, emails: [], resetTokens: {}, verificationTokens: {}, inviteTokens: {}, coach_messages: [], coach_notes_secure: [], food_entries: [], food_items: [], posture_public_reports: [], program_templates: [], deletionJobs: {}, assignments: [], trainerAssignments: [], workoutMoveHook: null };
   const log = [];
   const realtimeLog = [];
   // A complete CORS shape for both the preflight and the actual response.
@@ -881,6 +881,22 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
         const hit = rows.filter((r) => matches(r, url.searchParams) && canRead(prof, table, r) && (table === 'coach_messages' ? r.from_coach !== (prof.role === 'coach') : canWrite(prof, table, r)));
         if (table === 'exercises' && patch.owner_id && patch.owner_id !== prof?.id)
           return json(route, 403, { code: '42501', message: 'Exercise ownership cannot be changed' });
+        const crossClientMove = table === 'workouts' && hit.length === 1 &&
+          patch.client_id && patch.client_id !== hit[0].client_id && String(hit[0].id).startsWith('atom-');
+        if (crossClientMove && db.workoutMoveHook === 'fill-destination') {
+          const competitorId = 'concurrent-' + crypto.randomUUID();
+          const competitor = {
+            id: competitorId, client_id: patch.client_id, date: patch.date,
+            data: { id: competitorId, date: patch.date, title: 'Concurrent session', focus: '', blocks: [], status: 'planned' },
+            updated_at: new Date().toISOString()
+          };
+          rows.push(competitor);
+          broadcast('workouts', 'INSERT', competitor);
+          return json(route, 409, { code: '23505', message: 'duplicate key value violates unique constraint "workouts_client_id_date_key"' });
+        }
+        if (crossClientMove && db.workoutMoveHook === 'deny') {
+          return json(route, 403, { code: '42501', message: 'new row violates row-level security policy for table "workouts"' });
+        }
         for (const r of hit) {
           if (table === 'clients' && prof.role === 'client' && patch.data) {
             const allowed = ['photoUrl','nutrition','manualRecords'];
@@ -899,6 +915,9 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
           }
           Object.assign(r, patch, { updated_at: new Date().toISOString() });
           broadcast(table, 'UPDATE', r);
+        }
+        if (crossClientMove && db.workoutMoveHook === 'drop-after-commit') {
+          return route.abort('failed');
         }
         if ((req.headers()['prefer'] || '').includes('return=representation')) return json(route, 200, hit);
         return route.fulfill({ status: 204, headers: cors });

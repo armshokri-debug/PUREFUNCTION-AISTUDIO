@@ -415,7 +415,7 @@ async function run(viewport) {
     const moveDialog = page.getByRole('dialog', { name: 'Move selected workouts' });
     await moveDialog.waitFor();
     await requireTrue('move dialog explains the batch rule and offers cross-client targets',
-      await moveDialog.getByText('Move removes the selected workout(s) from their current day only when every destination is empty. Cross-client moves keep the workout ID and never overwrite an occupied day.', { exact: true }).isVisible());
+      await moveDialog.getByText('Move removes the selected workout(s) from their current day only when every destination is empty. A cross-client move handles one workout at a time, keeps the workout ID and never overwrites an occupied day.', { exact: true }).isVisible());
     await requireTrue('move dialog offers a target client selector',
       await moveDialog.getByLabel('Target client').count() === 1);
     await requireTrue('a move onto occupied destinations is blocked as one batch',

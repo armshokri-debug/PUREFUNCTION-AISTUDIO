@@ -557,25 +557,31 @@ describe('moveWorkoutSelectionBetweenClients', () => {
     expect(result.destination).not.toBe(destination);
   });
 
-  it('moves several workouts to another client and sorts the destination calendar', () => {
+  it('blocks moving several workouts to another client, leaving both calendars untouched', () => {
     const source = client('a', [
       wo(MON, { id: 'move-mon', title: 'Mon' }),
       wo(TUE, { id: 'move-tue', title: 'Tue' }),
       wo(WED, { id: 'stay-wed', title: 'Stay' })
     ]);
-    const destination = client('b', []);
+    const destination = client('b', [wo(NEXT_MON, { id: 'keep-next-mon' })]);
+    const sourceBefore = JSON.stringify(source);
+    const destinationBefore = JSON.stringify(destination);
 
     const result = moveWorkoutSelectionBetweenClients(source, destination, [
       { sourceDate: TUE, targetDate: NEXT_MON },
       { sourceDate: MON, targetDate: NEXT_TUE }
     ]);
 
-    expect(result.changed).toBe(2);
-    expect(result.source.workouts?.map((w) => w.id)).toEqual(['stay-wed']);
-    expect(result.destination.workouts?.map((w) => [w.date, w.id])).toEqual([
-      [NEXT_MON, 'move-tue'],
-      [NEXT_TUE, 'move-mon']
+    expect(result.changed).toBe(0);
+    expect(result.skipped).toBe(2);
+    expect(result.blockers).toEqual([
+      { sourceDate: TUE, targetDate: NEXT_MON, reason: 'cross-client-single-only' },
+      { sourceDate: MON, targetDate: NEXT_TUE, reason: 'cross-client-single-only' }
     ]);
+    expect(result.source).toBe(source);
+    expect(result.destination).toBe(destination);
+    expect(JSON.stringify(source)).toBe(sourceBefore);
+    expect(JSON.stringify(destination)).toBe(destinationBefore);
   });
 
   it('blocks occupied/protected destinations and protected sources without changing either client', () => {

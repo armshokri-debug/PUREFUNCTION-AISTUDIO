@@ -24,7 +24,8 @@ export type WorkoutSelectionBlockReason =
   | 'destination-protected'
   | 'target-overlaps-source'
   | 'duplicate-target'
-  | 'duplicate-source';
+  | 'duplicate-source'
+  | 'cross-client-single-only';
 
 export interface WorkoutSelectionBlocker {
   sourceDate: string;
@@ -228,10 +229,15 @@ export function moveWorkoutSelection(
 }
 
 /**
- * Moves selected planned workouts from one client to another as one all-or-nothing batch.
- * A cross-client move keeps the workout's stable ID and every field except its date; the
- * destination day must be empty, and the source must be an unprotected planned workout.
- * Same-day moves between different clients are allowed because the calendars are separate.
+ * Moves one selected planned workout from one client to another as one
+ * atomic server row update. The move keeps the workout's stable ID and every
+ * field except its date; the destination day must be empty, and the source
+ * must be an unprotected planned workout. Same-day moves between different
+ * clients are allowed because the calendars are separate.
+ *
+ * Moving several workouts between two clients is blocked here because each row
+ * is a separate server statement; a multi-row cross-client move needs its own
+ * transactional server operation. Same-client multi-day moves are unchanged.
  */
 export function moveWorkoutSelectionBetweenClients(
   source: ClientProfile,
@@ -244,6 +250,17 @@ export function moveWorkoutSelectionBetweenClients(
     return {
       source: result.client, destination: result.client,
       changed: result.changed, skipped: result.skipped, blockers: result.blockers
+    };
+  }
+  if (pairs.length > 1) {
+    return {
+      source,
+      destination,
+      changed: 0,
+      skipped: pairs.length,
+      blockers: pairs.map((pair) => ({
+        sourceDate: pair.sourceDate, targetDate: pair.targetDate, reason: 'cross-client-single-only'
+      }))
     };
   }
   const blockers: WorkoutSelectionBlocker[] = [];
