@@ -244,7 +244,7 @@ describe('CLI dry-run, live-execution lock, and disabled-by-default workflow inv
     expect(/^\s*schedule\s*:/m.test(yaml)).toBe(true);
     const liveJob = yaml.slice(yaml.indexOf('  run-encrypted-backup:'));
     expect(liveJob).toMatch(/if:\s*>-\s*\n\s*vars\.ENABLE_SUPABASE_BACKUP == 'true' &&/);
-    expect(liveJob).toContain("github.repository == 'armshokri-debug/PUREFUNCTION-AISTUDIO'");
+    expect(liveJob).toContain("github.repository == 'purefunctionfitness-lab/PUREFUNCTION-AISTUDIO'");
     expect(liveJob).toContain("github.event_name == 'schedule' ||");
     expect(liveJob).toContain("inputs.confirm_live_backup == 'RUN_BACKUP'");
     expect(liveJob).toContain('ENABLE_SUPABASE_BACKUP: ${{ vars.ENABLE_SUPABASE_BACKUP }}');
@@ -536,6 +536,6 @@ describe('Google Drive backup destination (config, OAuth, resumable upload, rete
     expect(yaml).toContain('BACKUP_GDRIVE_REFRESH_TOKEN');
     expect(yaml).toContain('BACKUP_S3_BUCKET');
     expect(/^\s*schedule\s*:/m.test(yaml)).toBe(true);
-    expect(yaml).toContain("github.repository == 'armshokri-debug/PUREFUNCTION-AISTUDIO'");
+    expect(yaml).toContain("github.repository == 'purefunctionfitness-lab/PUREFUNCTION-AISTUDIO'");
   });
 });

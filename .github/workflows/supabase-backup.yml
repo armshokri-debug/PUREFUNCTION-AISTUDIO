@@ -112,7 +112,7 @@ jobs:
     # Fail closed on every trigger: a schedule must never override the owner's kill-switch.
     if: >-
       vars.ENABLE_SUPABASE_BACKUP == 'true' &&
-      github.repository == 'armshokri-debug/PUREFUNCTION-AISTUDIO' &&
+      github.repository == 'purefunctionfitness-lab/PUREFUNCTION-AISTUDIO' &&
       (
         github.event_name == 'schedule' ||
         (
