@@ -2116,6 +2116,7 @@ const today = iso(new Date());
   const crossMoveDialog = SM.getByRole('dialog', { name: 'Move selected workouts' });
   await crossMoveDialog.waitFor();
   await crossMoveDialog.getByLabel('Target client').selectOption({ label: 'Move Target' });
+  await crossMoveDialog.getByLabel('Exact target date').fill(selectionSourceMon);
   await crossMoveDialog.getByRole('list', { name: 'Move preview' }).getByText('Will move', { exact: true }).waitFor();
   ok(await crossMoveDialog.getByText('Will move 1 workout to Move Target.', { exact: true }).isVisible(),
     'selection move: cross-client preview names the destination and allows same-day transfer');
@@ -2135,7 +2136,9 @@ const today = iso(new Date());
   const MT = await newRecoveryPage();
   await openNamedBuilder(MT, 'Move Target');
   await showWeek(MT, selectionSourceMon);
-  ok(await MT.locator(`[data-day-date="${selectionSourceMon}"]`).getByText('Cross-client Move Plan', { exact: true }).isVisible(),
+  const movedTargetCard = MT.locator(`[data-day-date="${selectionSourceMon}"]`).getByText('Cross-client Move Plan', { exact: true });
+  await movedTargetCard.waitFor();
+  ok(await movedTargetCard.isVisible(),
     'selection move: a fresh session reads the moved workout from the target client');
   SM.errors.forEach((error) => C.errors.push(error));
   MT.errors.forEach((error) => C.errors.push(error));
