@@ -6,11 +6,16 @@
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
+    "build:ios:demo": "vite build --mode ios-demo --base=/ --outDir dist-ios-demo",
+    "build:ios:cloud": "vite build --mode ios-cloud --base=/ --outDir dist-ios-cloud",
+    "test:ios-policy": "node --test scripts/ios/native-build-policy.node-check.mjs",
+    "test:ios-stage": "node --test scripts/ios/stage-ios.node-check.mjs",
+    "test:ios-build": "node scripts/ios/check-ios-bundle.mjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "check:strict": "node scripts/check-strict.cjs",
-    "test": "vitest run"
+    "test": "vitest run && npm run test:ios-policy && npm run test:ios-stage && npm run test:ios-build"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.118.0",

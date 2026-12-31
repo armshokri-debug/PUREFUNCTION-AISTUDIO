@@ -11,3 +11,10 @@ coverage/
 .aistudio/
 
 dist-cloud/
+
+# Local iOS prototype outputs and signing material
+dist-ios-demo/
+dist-ios-cloud/
+*.p12
+*.mobileprovision
+*.xcuserstate

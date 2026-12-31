@@ -24,8 +24,9 @@ createRoot(document.getElementById('root')!).render(
   </SessionProvider>
 );
 
-// Offline shell + installability. Production only, so development never serves stale files.
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
+// Native iOS ships a bundled shell; only the web PWA needs a service worker.
+const nativeIOS = import.meta.env.MODE === 'ios-demo' || import.meta.env.MODE === 'ios-cloud';
+if ('serviceWorker' in navigator && import.meta.env.PROD && !nativeIOS) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {
       /* not available (private mode, http): the app works without it */
