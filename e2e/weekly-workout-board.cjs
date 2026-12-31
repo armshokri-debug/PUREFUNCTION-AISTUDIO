@@ -76,6 +76,18 @@ async function run(viewport) {
     const create=page.getByRole('button',{name:'Create workout'});
     if (await create.isVisible()) await create.click();
 
+    const warmUpText = 'Bike 5 min\nHip mobility — 2 × 8 each side\nActivation — 2 × 30s';
+    const warmUpField = page.getByLabel('Warm-up instructions', {exact:true});
+    const weeklyWarmUp = day => day.locator('[data-weekly-warm-up] p');
+    await requireTrue('warm-up is editable before adding any exercises', warmUpField.isVisible());
+    await warmUpField.fill(warmUpText);
+    await requireTrue('multiline warm-up appears directly in the weekly card',
+      weeklyWarmUp(tuesday).textContent().then(text => text === warmUpText));
+    const details = page.locator('summary').filter({hasText:'Workout details'});
+    await details.click();
+    await page.getByLabel('Client notes', {exact:true}).fill('Separate general coaching note');
+    await details.click();
+    await requireTrue('general workout notes do not replace warm-up', warmUpField.inputValue().then(text => text === warmUpText));
     const search=page.getByRole('textbox',{name:'Search exercises or enter a custom exercise name'});
     await search.fill('Stability Ball Body Saw');
     await page.getByLabel('Quick pattern').selectOption('Core');
@@ -99,6 +111,10 @@ async function run(viewport) {
     const editorLabels = () => page.locator('[data-editor-exercise][data-superset-member]').evaluateAll(nodes =>
       nodes.map(n=>n.getAttribute('data-editor-exercise')));
     await assertGroup(tuesday, ['A1','A2','A3'],3);
+    await requireTrue('warm-up stays above the first exercise in the editor', page.locator('[data-editor-warm-up]').evaluate(el =>
+      Boolean(el.compareDocumentPosition(document.querySelector('[data-editor-exercise]')) & Node.DOCUMENT_POSITION_FOLLOWING)));
+    await requireTrue('warm-up stays above the first exercise in the weekly calendar', tuesday.locator('[data-weekly-warm-up]').evaluate(el =>
+      Boolean(el.compareDocumentPosition(el.closest('article').querySelector('[data-weekly-exercise]')) & Node.DOCUMENT_POSITION_FOLLOWING)));
     await requireTrue('editor and weekly board show the same three highlighted members',
       editorLabels().then(labels=>JSON.stringify(labels)===JSON.stringify(['A1','A2','A3'])));
     await page.getByRole('button',{name:'Superset with previous'}).last().click();
@@ -121,6 +137,7 @@ async function run(viewport) {
     await requireTrue('copy preserves all Friday exercise prescriptions',
       friday.getByText('Stability Ball Body Saw').isVisible());
     await assertGroup(friday, ['A1','A2','A3'],3);
+    await requireTrue('copy preserves the warm-up instructions', weeklyWarmUp(friday).textContent().then(text => text === warmUpText));
     await activate(tuesday.locator('[data-weekly-exercise="A1"]'));
     await requireTrue('tapping an exercise inside a card selects its day',
       tuesday.getAttribute('data-day-selected').then(v=>v==='true'));
@@ -140,6 +157,7 @@ async function run(viewport) {
     await requireTrue('move places all exercises on Thursday',
       thursday.getByText('Stability Ball Body Saw').isVisible());
     await assertGroup(thursday, ['A1','A2','A3'],3);
+    await requireTrue('move preserves the warm-up instructions', weeklyWarmUp(thursday).textContent().then(text => text === warmUpText));
     await requireTrue('move clears Friday only', friday.getByText('No workout planned').isVisible());
 
     // Copying onto an occupied planned day asks for confirmation.
@@ -194,6 +212,9 @@ async function run(viewport) {
       after.getByRole('article',{name:/^Tue, .* workout$/}).getByText('Stability Ball Body Saw').isVisible());
     await assertGroup(after.getByRole('article',{name:/^Tue, .* workout$/}), ['A1','A2','A3'],3);
     await assertGroup(after.getByRole('article',{name:/^Thu, .* workout$/}), ['A1','A2','A3'],3);
+    await requireTrue('warm-up persists in both day cards after Refresh',
+      Promise.all([weeklyWarmUp(after.getByRole('article',{name:/^Tue, .* workout$/})).textContent(), weeklyWarmUp(after.getByRole('article',{name:/^Thu, .* workout$/})).textContent()]).then(values => values.every(text => text === warmUpText)));
+    await requireTrue('saved warm-up remains editable after Refresh', warmUpField.inputValue().then(text => text === warmUpText));
     await requireTrue('rest day remains unplanned after Refresh',
       after.getByRole('article',{name:/^Fri, .* workout$/}).getByText('No workout planned').isVisible());
 

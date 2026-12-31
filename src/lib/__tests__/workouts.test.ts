@@ -212,6 +212,19 @@ describe('load suggestions (double progression)', () => {
 });
 
 describe('history & copying', () => {
+  it('copies multiline warm-up instructions independently of general workout notes', () => {
+    const warmUp = 'Bike 5 min\nHip mobility: 2 × 8 each side\nActivation: 2 × 30s';
+    const original = wo('2026-12-01', { warmUp, coachNotes: 'Keep good alignment' });
+    const result = cloneWorkout(original, '2026-12-02');
+    expect(result.warmUp).toBe(warmUp);
+    expect(result.coachNotes).toBe('Keep good alignment');
+    expect(result.blocks).toHaveLength(original.blocks.length);
+    expect(cloneWorkout(wo('2026-12-01'), '2026-12-02').warmUp).toBeUndefined();
+    const moved = transferWorkout({ ...baseClient, workouts: [original] }, original.date, '2026-12-03', 'move');
+    expect(moved.status).toBe('done');
+    expect(workoutOn(moved.client, '2026-12-03')?.warmUp).toBe(warmUp);
+  });
+
   it('finds the last logged performance before a date', () => {
     const done = wo('2026-10-12', {
       status: 'completed',

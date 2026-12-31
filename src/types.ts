@@ -251,6 +251,8 @@ export interface Workout {
   title: string;
   focus: string;
   coachNotes?: string;
+  /** Free-text warm-up prescription, separate from general coaching notes. */
+  warmUp?: string;
   durationMin?: number;
   blocks: WorkoutBlock[];
   status: WorkoutStatus;

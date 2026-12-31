@@ -813,6 +813,19 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
                 </div>
               )}
 
+              {/* Warm-up is part of the workout prescription, saved with the plan. */}
+              <label data-editor-warm-up className="mb-3 block min-w-0 rounded-xl border border-[#FEF3C7] bg-[#FFFDF5] p-3.5">
+                <span className="block text-sm font-semibold text-[#111827] mb-2">Warm-up</span>
+                <textarea
+                  aria-label="Warm-up instructions"
+                  value={workout.warmUp ?? ''}
+                  onChange={(e) => patchWorkout({ warmUp: e.target.value })}
+                  placeholder="e.g. Bike 5 min; hip mobility 2 × 8 each side; core activation 2 × 30s"
+                  rows={3}
+                  className="block w-full min-w-0 min-h-[88px] resize-y rounded-lg border border-gray-200 bg-white px-3 py-2 text-base sm:text-sm text-[#111827] focus:outline-none focus:border-[#B45309]"
+                />
+              </label>
+
               {/* Blocks */}
               <div className="space-y-3">
                 {workout.blocks.map((b, i) => {

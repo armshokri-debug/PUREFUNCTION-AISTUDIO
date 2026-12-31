@@ -241,6 +241,8 @@ const today = iso(new Date());
   await C.getByRole('heading', { name: 'Workout Builder' }).waitFor({ timeout: 5000 }).catch(() => {});
   ok(await C.getByRole('heading', { name: 'Workout Builder' }).isVisible(), 'clicking a client opens their workouts');
   await C.getByRole('button', { name: 'Create workout' }).click();
+  const warmUpText = 'Bike 5 min\nHip mobility 2 × 8\nCore activation 2 × 30s';
+  await C.getByLabel('Warm-up instructions', {exact:true}).fill(warmUpText);
   await C.getByPlaceholder(/Search name or muscle/).fill('goblet squat');
   await C.waitForTimeout(300);
   await C.getByRole('button', { name: 'Add Goblet Squat' }).first().click();
@@ -249,6 +251,7 @@ const today = iso(new Date());
   await C.waitForTimeout(1500);
   const w = mock.db.workouts.find((x) => x.client_id === ryanRow.id && x.date === today);
   ok(!!w && w.data.blocks.length === 1 && Math.abs(w.data.blocks[0].loadKg - 18.1437) < 0.05, '40 lb displayed and kg persisted to the cloud (one row per workout)');
+  ok(w.data.warmUp === warmUpText, 'multiline warm-up persists in the workout JSON through the cloud mock');
   ok(await C.getByText('Saved', { exact: true }).first().isVisible(), 'sync badge shows Saved');
   // The explicit save control must use the existing cloud store and remain usable.
   const saveNow = C.getByRole('button', { name: 'Save now', exact: true });
@@ -437,6 +440,8 @@ const today = iso(new Date());
   await R.getByLabel('Confirm password').fill('ryanpass1');
   await R.getByRole('button', { name: 'Create password & continue' }).click();
   await R.getByRole('heading', { name: /Goblet Squat/ }).first().waitFor({ timeout: 10000 });
+  ok(await R.locator('[data-workout-warm-up] p').textContent() === warmUpText, 'client can reference the saved warm-up before the first exercise');
+  ok(await R.getByLabel('Warm-up instructions', {exact:true}).count() === 0, 'client cannot edit the coach warm-up prescription');
   ok(true, 'client accepts invite, creates password and enters workouts without another email');
   const Replay = await open({ width: 375, height: 812 });
   await Replay.goto(`http://localhost:${PORT}/?invite=${encodeURIComponent(invitation.token)}`);
@@ -534,7 +539,7 @@ const today = iso(new Date());
   await R.getByRole('heading', { name: 'QA no-video balance drill', exact: true }).waitFor({ timeout: 8000 }).catch(() => {});
   ok(await R.getByRole('heading', { name: 'QA no-video balance drill', exact: true }).isVisible(), 'client sees the custom movement live');
   ok(await R.getByText('Hold steady and breathe slowly.', { exact: true }).isVisible() &&
-    await R.getByText('2 × 30s', { exact: false }).isVisible(), 'client sees the exact prescription and instructions');
+    await R.getByRole('heading', { name: 'QA no-video balance drill', exact: true }).locator('xpath=..').getByText('2 × 30s', { exact: false }).isVisible(), 'client sees the exact prescription and instructions');
 
   // Duplicate names are refused instead of creating two identical movements.
   await C.getByRole('button', { name: 'Edit or replace QA no-video balance drill in this workout', exact: true }).click();
@@ -616,6 +621,7 @@ const today = iso(new Date());
   ok(wAfter.data.blocks[0].loggedSets[0].reps === 10, 'actual repetitions persist alongside the timed result');
   ok(Math.abs(wAfter.data.blocks[0].loggedSets[0].kg - 20.4117) < 0.05, 'client alternate actual load is stored per set independently of the prescription');
   ok(wAfter.data.status === 'completed' && wAfter.data.sessionRpe === 7, 'client results saved to the cloud');
+  ok(wAfter.data.warmUp === warmUpText, 'logging client results preserves the warm-up prescription');
   ok(mock.log.filter((l) => l.startsWith('POST /rest/v1/workouts')).length - postsBefore <= 6, 'client sends only small, changed-row writes');
 
   // coach sees it live

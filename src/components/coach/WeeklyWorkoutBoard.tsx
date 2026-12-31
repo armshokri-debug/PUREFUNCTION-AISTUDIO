@@ -491,6 +491,12 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
                     <div className="text-xs font-bold text-[#111827] leading-snug break-words mb-1">{workout.title || 'Workout'}</div>
                     
                     <div className="space-y-1.5 flex-1">
+                      <div data-weekly-warm-up className="min-w-0 rounded-lg border border-[#FEF3C7] bg-[#FFFDF5] px-2 py-2">
+                        <div className="text-[11px] font-semibold text-[#92400E]">Warm-up</div>
+                        {workout.warmUp?.trim() ? (
+                          <p className="mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere] text-[11px] leading-snug text-[#111827]">{workout.warmUp}</p>
+                        ) : <p className="mt-0.5 text-[11px] text-gray-500">Not added</p>}
+                      </div>
                       {workout.blocks.map((block, i) => {
                         const group = groups[i];
                         return (
