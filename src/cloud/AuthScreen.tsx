@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { PureFunctionLogo } from '../components/VisualAssets';
 import { useSession } from './Session';
+import { DeleteAccountButton } from '../components/DeleteAccountButton';
 import { COACH_SIGNUP_QUERY } from '../../supabase/functions/_shared/app-url';
 
 const input =
@@ -437,6 +438,9 @@ export const NoAccessScreen: React.FC = () => {
       <button onClick={() => void signOut()} className="w-full text-sm font-medium text-gray-500 py-2 cursor-pointer">
         Sign out
       </button>
+      <div className="text-center">
+        <DeleteAccountButton onDeleted={signOut} />
+      </div>
     </Shell>
   );
 };

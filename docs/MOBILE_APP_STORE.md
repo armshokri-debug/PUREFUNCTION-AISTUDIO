@@ -174,11 +174,14 @@ environment cannot compile or sign iOS.
    identifiers (user ID, push token when registered). Data is linked to the
    user and used for app functionality; no tracking/ads. Match the labels to
    the privacy policy exactly.
-8. **Account deletion (Guideline 5.1.1(v)):** apps with account creation must
-   offer in-app account deletion. Accounts here are invite-created; verify
-   the in-app flow lets a user delete their account/data or request deletion
-   without leaving the app, and document it in review notes. Add it before
-   submission if missing.
+8. **Account deletion (Guideline 5.1.1(v)):** implemented in-app — signed-in
+   users tap **Delete Account** in the header (also on the no-access screen),
+   type DELETE to confirm, and the `delete-account` Edge Function
+   (verify_jwt = true) permanently deletes their own account/data and signs
+   them out. A coach who still owns client records is refused until those
+   clients are deleted/transferred. The Edge Function must be deployed to
+   the production Supabase before submission; document the flow in review
+   notes.
 9. **Guideline 4.2 (minimum functionality):** a plain website wrapper gets
    rejected. This build is a bundled app (not a remote URL) with native
    push registration, camera/photo capture, haptics, splash/status-bar/
