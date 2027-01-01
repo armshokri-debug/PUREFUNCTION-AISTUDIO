@@ -19,6 +19,8 @@ export function nativePlatform(): string {
   return Capacitor.getPlatform();
 }
 
+/** Push is disabled for 1.0: no server sender exists yet. Re-enable only with APNs sender + entitlement. */
+export const PUSH_ENABLED = false;
 const PUSH_TOKEN_KEY = 'pf.pushToken';
 const PUSH_PLATFORM_KEY = 'pf.pushPlatform';
 
@@ -108,6 +110,7 @@ export async function initNativeShell(): Promise<void> {
 }
 
 async function registerPushListeners(): Promise<void> {
+  if (!PUSH_ENABLED) return;
   const [{PushNotifications}, {Preferences}] = await Promise.all([
     import('@capacitor/push-notifications'),
     import('@capacitor/preferences'),
@@ -144,7 +147,7 @@ async function registerPushListeners(): Promise<void> {
  * 'unavailable' on web.
  */
 export async function requestPushNotifications(): Promise<string> {
-  if (!isNativeApp()) return 'unavailable';
+  if (!PUSH_ENABLED || !isNativeApp()) return 'unavailable';
   const {PushNotifications} = await import('@capacitor/push-notifications');
   let permission = await PushNotifications.checkPermissions();
   if (permission.receive === 'prompt' || permission.receive === 'prompt-with-rationale') {

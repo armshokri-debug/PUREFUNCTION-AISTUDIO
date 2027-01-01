@@ -16,6 +16,9 @@ const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => (
     <div className="w-full max-w-sm bg-white rounded-3xl shadow-[0_4px_24px_rgba(0,0,0,0.06)] border border-gray-100 p-6 sm:p-7">
       {children}
     </div>
+    <a href="https://pure-function.com/privacy-policy" target="_blank" rel="noreferrer" className="mt-6 inline-flex min-h-[44px] items-center text-sm font-medium text-gray-500 underline underline-offset-4">
+      Privacy Policy
+    </a>
   </div>
 );
 
