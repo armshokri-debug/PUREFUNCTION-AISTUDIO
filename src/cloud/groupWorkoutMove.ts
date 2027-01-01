@@ -18,7 +18,7 @@ import {
   type WorkoutSelectionBlocker,
   type WorkoutSelectionPair
 } from '../lib/workoutSelection';
-import { sortWorkouts, workoutRow, type WorkoutRow } from './rows';
+import { sortWorkouts, type WorkoutRow } from './rows';
 import { stableStringify } from './supabase';
 import { isSessionChangeError } from './recordSync';
 import { isVersionConflictCode } from './versionConflict';
@@ -96,8 +96,6 @@ export interface PlannedGroupMove {
   item: GroupWorkoutMoveItem;
   sourceWorkout: Workout;
   movedWorkout: Workout;
-  sourceRow: WorkoutRow;
-  expectedRow: WorkoutRow;
 }
 
 function failed(code: GroupWorkoutMoveFailureCode, message = GROUP_MOVE_MESSAGES[code]): GroupWorkoutMoveOutcome {
@@ -171,7 +169,7 @@ export function planGroupWorkoutMove(
   for (const pair of pairs) {
     const sourceWorkout = (source.workouts ?? []).find((w) => w.date === pair.sourceDate);
     if (!sourceWorkout) {
-      return { ok: false, outcome: { status: 'blocked', blockers: [{ ...pair, reason: 'source-missing' }] } };
+      return { ok: false, outcome: { status: 'blocked', blockers: [{ ...pair, reason: 'source-missing' as const }] } };
     }
     const expectedVersion = getWorkoutVersion(sourceWorkout.id);
     if (!expectedVersion) return { ok: false, outcome: failed('unsaved') };
@@ -184,9 +182,7 @@ export function planGroupWorkoutMove(
         expectedVersion
       },
       sourceWorkout,
-      movedWorkout,
-      sourceRow: workoutRow(source.id, sourceWorkout),
-      expectedRow: workoutRow(destination.id, movedWorkout)
+      movedWorkout
     });
   }
   planned.sort((a, b) => a.item.id.localeCompare(b.item.id));

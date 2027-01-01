@@ -163,10 +163,10 @@ async function run() {
       assert.equal(result.rows.length, 1);
       return result.rows[0].updated_at;
     };
-    const seed = async (id, clientId, date, data = workout(id, date)) => {
+    const seed = async (id, clientId, date, data = workout(id, date), updatedAt = OLD) => {
       await db.query(
         'INSERT INTO public.workouts(id, client_id, date, data, updated_at) VALUES ($1,$2,$3::date,$4::jsonb,$5::timestamptz)',
-        [id, clientId, date, JSON.stringify(data), OLD]
+        [id, clientId, date, JSON.stringify(data), updatedAt]
       );
     };
     const resetWorkouts = () => db.exec('TRUNCATE public.workouts');
@@ -253,8 +253,8 @@ async function run() {
     assert.ok(!movedText.includes('Private coach note marker'));
     assert.ok(!movedText.includes('Private assessment marker'));
     assert.ok(!movedText.includes('Private message marker'));
-    assert.equal(JSON.stringify((await db.query("SELECT data FROM public.clients WHERE id='client-b'")).rows[0].data),
-      JSON.stringify({ name: 'Client B', assessments: [] }));
+    assert.deepEqual((await db.query("SELECT data FROM public.clients WHERE id='client-b'")).rows[0].data,
+      { name: 'Client B', assessments: [] });
     const repeated = await move('primary', moves);
     assert.deepEqual(repeated, saved, 'exact repeated request returns the same versions');
     assert.equal(timeOf((await row('a1')).updated_at), timeOf(movedA1.updated_at));
@@ -271,7 +271,7 @@ async function run() {
       'PT409', /Client changed/);
     await expectError(move('primary', moves, { destinationVersion: '2020-01-01T00:00:00.000Z' }),
       'PT409', /Client changed/);
-    assert.ok((await rowsFor('client-a')).some((entry) => entry.id === 'a1'));
+    assert.equal((await row('a1')).client_id, 'client-b');
     assert.equal(timeOf((await row('a1')).updated_at), timeOf(movedA1.updated_at));
 
     // 3) Occupied destination and second-row failure roll back the whole batch.
@@ -309,7 +309,7 @@ async function run() {
 
     await resetWorkouts();
     await seed('d1', 'client-a', '2027-01-04', workout('d1', '2027-01-04'));
-    await seed('d2', 'client-a', '2027-01-05', workout('d2', '2027-01-05'));
+    await seed('d2', 'client-a', '2027-01-05', workout('d2', '2027-01-05'), '2020-01-02T00:00:00.000Z');
     const vD1 = await workoutVersion('d1');
     await expectError(move('primary', [
       moveItem('d1', '2027-01-04', '2027-01-11', vD1),
