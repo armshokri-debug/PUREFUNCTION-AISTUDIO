@@ -786,7 +786,7 @@ export const NewAssessmentView: React.FC<NewAssessmentViewProps> = ({
                             <button
                               onClick={() => handleDeleteRomMovement(item.id)}
                               title="Remove movement"
-                              className="opacity-0 group-hover:opacity-100 text-gray-300 hover:text-red-500 p-1 transition-opacity cursor-pointer"
+                              className="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-red-500 p-1 transition-opacity cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>

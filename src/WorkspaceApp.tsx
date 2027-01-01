@@ -689,7 +689,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
 
   return (
     <div
-      className={`min-h-screen bg-[#F7F8FA] text-[#111827] flex flex-col ${
+      className={`min-h-dvh bg-[#F7F8FA] text-[#111827] flex flex-col ${
         role === 'coach' ? 'pf-coach-shell md:flex-row' : `pf-client-shell ${clientPreviewFrame ? '' : 'md:flex-row'}`
       }`}
     >
@@ -816,7 +816,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
           MOBILE & CLIENT TOP BAR
          ===================================================================== */}
       <header
-        className={`pf-app-header no-print flex items-center justify-between px-4 py-2.5 bg-white border-b border-gray-200/80 sticky top-0 z-30 ${
+        className={`pf-app-header no-print flex items-center justify-between px-4 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] bg-white border-b border-gray-200/80 sticky top-0 z-30 ${
           role === 'coach' ? 'md:hidden' : clientPreviewFrame ? 'w-full' : 'w-full md:hidden'
         }`}
       >
@@ -865,7 +865,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
               disabled={signingOut}
               aria-label="Sign out"
               title="Sign out"
-              className={`p-2 rounded-lg text-gray-400 hover:text-[#111827] hover:bg-gray-100 cursor-pointer disabled:opacity-50 ${
+              className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-gray-400 hover:text-[#111827] hover:bg-gray-100 cursor-pointer disabled:opacity-50 ${
                 isClientUser ? '' : 'md:hidden'
               }`}
             >
@@ -878,7 +878,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
           <div className="bg-gray-100 p-0.5 rounded-xl inline-flex items-center">
             <button
               onClick={() => setRole('coach')}
-              className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`min-h-[44px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 role === 'coach'
                   ? 'bg-[#111827] text-white'
                   : 'text-gray-600 hover:text-[#111827]'
@@ -889,7 +889,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
             <button
               onClick={() => setRole('client')}
               disabled={!canPreviewClient}
-              className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
+              className={`min-h-[44px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
                 role === 'client'
                   ? 'bg-[#111827] text-white'
                   : 'text-gray-600 hover:text-[#111827]'

@@ -617,7 +617,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
           <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl p-5 pf-bottom-sheet pb-[max(1.25rem,env(safe-area-inset-bottom))]">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-bold text-[#111827]">{workout.status === 'completed' ? 'Edit session results' : coachMode ? 'Confirm workout completion' : 'Nice work 👏'}</h3>
-              <button onClick={() => setFinishing(false)} aria-label="Close" className="p-1.5 text-gray-400 cursor-pointer">
+              <button onClick={() => setFinishing(false)} aria-label="Close" className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-gray-400 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -662,7 +662,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
           <div className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl p-5 pf-bottom-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-base font-bold text-[#111827]">{videoExercise?.name ?? 'Exercise'}</h3>
-              <button onClick={() => setVideoFor(null)} aria-label="Close" className="p-1.5 text-gray-400 cursor-pointer">
+              <button onClick={() => setVideoFor(null)} aria-label="Close" className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-gray-400 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>

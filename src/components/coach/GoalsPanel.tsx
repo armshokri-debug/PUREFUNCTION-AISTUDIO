@@ -56,7 +56,7 @@ export const GoalsPanel: React.FC<{
                       <button
                         onClick={() => onDelete(g.id)}
                         aria-label={`Remove goal ${g.label}`}
-                        className="p-1.5 rounded-lg text-gray-300 hover:text-red-600 cursor-pointer"
+                        className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>

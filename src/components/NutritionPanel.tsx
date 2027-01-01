@@ -77,8 +77,8 @@ export const NutritionTodayCard: React.FC<{ client: ClientProfile; onUpdateClien
           <div className="flex-1 h-2 bg-gray-100 rounded-full overflow-hidden">
             <div className="h-2 bg-[#FFC809] rounded-full" style={{ width: `${Math.min(100, ((l[key] ?? 0) / target) * 100)}%` }} />
           </div>
-          <button onClick={() => bump(key, -step)} aria-label={`Less ${label}`} className="w-8 h-8 rounded-full border border-gray-200 text-sm font-bold cursor-pointer">−</button>
-          <button onClick={() => bump(key, step)} aria-label={`More ${label}`} className="w-8 h-8 rounded-full bg-[#111827] text-white text-sm font-bold cursor-pointer">+</button>
+          <button onClick={() => bump(key, -step)} aria-label={`Less ${label}`} className="w-11 h-11 rounded-full border border-gray-200 text-sm font-bold cursor-pointer">−</button>
+          <button onClick={() => bump(key, step)} aria-label={`More ${label}`} className="w-11 h-11 rounded-full bg-[#111827] text-white text-sm font-bold cursor-pointer">+</button>
         </div>
       </div>
     ) : null;

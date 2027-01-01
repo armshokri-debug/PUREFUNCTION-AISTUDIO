@@ -146,7 +146,7 @@ export const AssessmentClips: React.FC<{
                 <button
                   onClick={() => onUpdateClient({ ...client, clips: clips.filter((x) => x.id !== c.id) })}
                   aria-label={`Remove ${c.movement} video`}
-                  className="p-1.5 text-gray-300 hover:text-red-600 cursor-pointer"
+                  className="p-1.5 text-gray-400 hover:text-red-600 cursor-pointer"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>

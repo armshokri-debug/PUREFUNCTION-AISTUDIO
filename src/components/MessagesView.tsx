@@ -74,7 +74,7 @@ export const Thread: React.FC<{
     <div className="flex flex-col h-full min-h-0">
       <div className="flex items-center gap-3 px-4 sm:px-5 py-3.5 border-b border-gray-100">
         {onBack && (
-          <button onClick={onBack} aria-label="Back" className="w-9 h-9 rounded-full hover:bg-gray-100 flex items-center justify-center cursor-pointer md:hidden">
+          <button onClick={onBack} aria-label="Back" className="w-11 h-11 rounded-full hover:bg-gray-100 flex items-center justify-center cursor-pointer md:hidden">
             <ArrowLeft className="w-4 h-4" />
           </button>
         )}
@@ -131,7 +131,7 @@ export const Thread: React.FC<{
               e.target.value = '';
             }}
           />
-          <button type="button" onClick={() => fileIn.current?.click()} aria-label="Attach photo or video" className="w-10 h-10 rounded-full hover:bg-gray-100 flex items-center justify-center cursor-pointer shrink-0">
+          <button type="button" onClick={() => fileIn.current?.click()} aria-label="Attach photo or video" className="w-11 h-11 rounded-full hover:bg-gray-100 flex items-center justify-center cursor-pointer shrink-0">
             <Paperclip className="w-4 h-4 text-gray-500" />
           </button>
           <textarea
@@ -147,7 +147,7 @@ export const Thread: React.FC<{
             placeholder={`Message ${title.split(' ')[0]}…`}
             className="flex-1 resize-none border border-gray-200 rounded-[22px] px-4 py-2.5 text-sm focus:outline-none focus:border-[#111827] max-h-32"
           />
-          <button type="submit" disabled={sending || (!text.trim() && !file)} aria-label="Send" className="w-10 h-10 rounded-full bg-[#FFC809] text-[#111827] flex items-center justify-center disabled:opacity-40 cursor-pointer shrink-0">
+          <button type="submit" disabled={sending || (!text.trim() && !file)} aria-label="Send" className="w-11 h-11 rounded-full bg-[#FFC809] text-[#111827] flex items-center justify-center disabled:opacity-40 cursor-pointer shrink-0">
             {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
           </button>
         </div>
@@ -172,7 +172,7 @@ export const CoachMessages: React.FC<{ clients: ClientProfile[]; initialClientId
   return (
     <div className="max-w-6xl mx-auto">
       <h1 className="text-2xl sm:text-[34px] font-bold tracking-tight text-[#111827] mb-5">Messages</h1>
-      <div className="bg-white rounded-[28px] border border-gray-100 shadow-[0_2px_14px_rgba(0,0,0,0.04)] overflow-hidden grid md:grid-cols-[300px_minmax(0,1fr)] h-[calc(100vh-220px)] min-h-[480px]">
+      <div className="bg-white rounded-[28px] border border-gray-100 shadow-[0_2px_14px_rgba(0,0,0,0.04)] overflow-hidden grid md:grid-cols-[300px_minmax(0,1fr)] h-[calc(100dvh-220px)] min-h-[420px] md:min-h-[480px]">
         <ul className={`border-r border-gray-100 overflow-y-auto p-2 ${current ? 'hidden md:block' : ''}`}>
           {sorted.map((c) => {
             const last = lastBy.get(c.id);

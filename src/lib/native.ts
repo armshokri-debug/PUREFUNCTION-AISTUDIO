@@ -57,8 +57,8 @@ export async function initNativeShell(): Promise<void> {
       ]);
 
     await Promise.allSettled([
-      StatusBar.setStyle({style: Style.Light}),
-      StatusBar.setBackgroundColor({color: '#111827'}),
+      StatusBar.setStyle({style: Style.Dark}),
+      StatusBar.setBackgroundColor({color: '#FFFFFF'}),
       Keyboard.setResizeMode({mode: KeyboardResize.Native}),
       Keyboard.setAccessoryBarVisible({isVisible: true}),
     ]);

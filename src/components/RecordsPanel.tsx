@@ -75,7 +75,7 @@ export const RecordsPanel: React.FC<{
         <div className="mb-4 p-3.5 rounded-xl bg-gray-50 border border-gray-100">
           <div className="flex items-center justify-between mb-2">
             <span className="text-sm font-semibold text-[#111827]">New record</span>
-            <button onClick={() => setAdding(false)} aria-label="Cancel" className="p-1 text-gray-400 cursor-pointer">
+            <button onClick={() => setAdding(false)} aria-label="Cancel" className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-gray-400 cursor-pointer">
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -126,7 +126,7 @@ export const RecordsPanel: React.FC<{
                   <div className="text-[11px] text-gray-500 tabular-nums">est. 1RM {formatWeight(r.best1RM)}</div>
                 </div>
                 {onUpdateClient && r.manualId && (
-                  <button onClick={() => remove(r.manualId!)} aria-label={`Remove record ${r.name}`} className="p-1.5 text-gray-300 hover:text-red-600 cursor-pointer">
+                  <button onClick={() => remove(r.manualId!)} aria-label={`Remove record ${r.name}`} className="p-1.5 text-gray-400 hover:text-red-600 cursor-pointer">
                     <Trash2 className="w-4 h-4" />
                   </button>
                 )}
