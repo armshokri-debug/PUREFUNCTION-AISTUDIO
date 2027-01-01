@@ -234,7 +234,7 @@ function ScopedProgramLibrary({ clients, client, onFlush, onAssigned, fallback, 
   const trainers = [...new Map(pool.map(row => [ownerKey(row), designer(row)]))];
   const categories = [...new Set([...suggestions, ...pool.map(category)])].sort();
   const query = search.trim().toLowerCase();
-  const visible = pool.filter(row => (!myPrograms || row.editable) && (!trainer || trainer === ownerKey(row) || (trainer === 'unknown' && !ownerKey(row))) &&
+  const visible = pool.filter(row => (!myPrograms || row.ownerId === profile?.id) && (!trainer || trainer === ownerKey(row) || (trainer === 'unknown' && !ownerKey(row))) &&
     (!categoryFilter || categoryFilter === category(row)) && (!query || row.data.name.toLowerCase().includes(query) || programNumber(row.number).toLowerCase() === query));
   const groups = new Map<string,ProgramLibraryRow[]>();
   for (const row of visible) {

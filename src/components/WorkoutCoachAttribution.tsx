@@ -61,6 +61,16 @@ export function CoachAttributionText({ labels, coach = false, completed = false 
   return parts.length ? <p className="text-xs text-gray-600 break-words mt-1" aria-label="Workout coach attribution">{parts.join(' · ')}</p> : null;
 }
 
+/** Compact name for one day on the coach's weekly calendar. */
+export function DayCoachName({ labels }: { labels?: WorkoutCoachLabels }) {
+  // No row means the lookup is loading or unavailable, so claim nothing.
+  if (!labels) return null;
+  return <p className="text-[11px] text-gray-600 break-words mb-1" aria-label="Day coach">
+    {labels.createdBy ? 'Created by ' + labels.createdBy : 'Coach name not set'}
+    {labels.createdBy && labels.updatedBy && labels.updatedBy !== labels.createdBy && ' · Edited by ' + labels.updatedBy}
+  </p>;
+}
+
 export function WorkoutCoachAttribution({ clientId, workout, coach = false }: {
   clientId: string; workout: Workout; coach?: boolean;
 }) {
