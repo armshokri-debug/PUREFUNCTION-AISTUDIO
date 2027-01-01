@@ -182,6 +182,18 @@ async function main(){
     const listBefore = (await db.query("SELECT pg_get_functiondef('public.pf_list_trainer_programs()'::regprocedure) AS definition")).rows[0].definition;
     await db.query(read('supabase/proposals/head_coach_program_oversight.sql'));
     await db.query(read('supabase/qa/phase1/head-coach-program-oversight.sql'));
+    const definitions = async () => (await db.query(`SELECT pg_get_functiondef(p.oid) AS definition, p.proacl::text AS acl FROM pg_proc p
+      WHERE p.oid IN ('public.pf_list_trainer_programs()'::regprocedure,'public.pf_save_trainer_program(text,bigint,jsonb)'::regprocedure) ORDER BY p.oid`)).rows;
+    const editingBefore = await definitions();
+    const editing = read('supabase/proposals/head_coach_program_editing.sql');
+    await db.query(editing);
+    await assert.rejects(db.query(editing),e=>e.code==='55000');
+    await db.query('ROLLBACK');
+    await db.query(read('supabase/qa/phase1/head-coach-program-editing.sql'));
+    await db.query(read('supabase/proposals/head_coach_program_editing_rollback.sql'));
+    assert.deepEqual(await definitions(),editingBefore);
+    assert.equal((await db.query("SELECT to_regprocedure('private.pf_can_edit_program(uuid)') AS fn")).rows[0].fn,null);
+    console.log('PASS Head Coach program editing, trainer/client/foreign denial, stale edit refusal, unchanged ownership and exact rollback');
     await db.query(read('supabase/proposals/head_coach_program_oversight_rollback.sql'));
     assert.equal((await db.query("SELECT pg_get_functiondef('public.pf_list_trainer_programs()'::regprocedure) AS definition")).rows[0].definition,listBefore);
     assert.deepEqual(await snapshot(db),oversightBefore,'oversight install, synthetic tests and rollback preserve saved data');

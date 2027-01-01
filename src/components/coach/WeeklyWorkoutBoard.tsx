@@ -12,6 +12,7 @@ import {
   type WorkoutSelectionPair
 } from '../../lib/workoutSelection';
 import { formatWeight } from '../../lib/units';
+import { DayCoachName, useWorkoutCoachLabels } from '../WorkoutCoachAttribution';
 
 const MIME = 'application/x-purefunction-weekly-workout';
 type Clipboard = { fromDate: string; mode: WorkoutTransferMode };
@@ -299,6 +300,10 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
   const [selectionDialog, setSelectionDialog] = useState<SelectionMode | null>(null);
   const [selectionMessage, setSelectionMessage] = useState<string | null>(null);
   const weekKey = days[0] ?? '';
+  const coachLabels = useWorkoutCoachLabels(client.id, days.flatMap(date => {
+    const workout = workoutOn(client, date);
+    return workout ? [workout] : [];
+  }));
 
   useEffect(() => {
     setClipboard(null);
@@ -489,7 +494,7 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
                 {workout ? (
                   <>
                     <div className="text-xs font-bold text-[#111827] leading-snug break-words mb-1">{workout.title || 'Workout'}</div>
-                    
+                    <DayCoachName labels={coachLabels.get(workout.id)} />
                     <div className="space-y-1.5 flex-1">
                       {workout.blocks.map((block, i) => {
                         const group = groups[i];
