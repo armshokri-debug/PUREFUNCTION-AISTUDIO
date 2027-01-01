@@ -580,11 +580,11 @@ export const ProgramTemplateEditor: React.FC<{
         </button>
       </div>
       {previewExercise?.video && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center sm:p-4"
+        <div className="pf-sheet-overlay fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center sm:p-4"
           onClick={() => setPreviewExerciseId(null)}>
           <div role="dialog" aria-modal="true" aria-label={`Preview ${previewExercise.name} video`}
             onClick={(event) => event.stopPropagation()}
-            className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl p-5 max-h-[90dvh] overflow-y-auto">
+            className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl p-5 pf-bottom-sheet">
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-base font-bold text-[#111827]">{previewExercise.name}</h3>
               <button type="button" aria-label="Close video preview" onClick={() => setPreviewExerciseId(null)} className="p-2 rounded-lg text-gray-500"><X className="w-5 h-5" /></button>

@@ -613,8 +613,8 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
 
       {/* Finish sheet */}
       {finishing && workout && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center sm:p-4">
-          <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+        <div className="pf-sheet-overlay fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center sm:p-4">
+          <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl p-5 pf-bottom-sheet pb-[max(1.25rem,env(safe-area-inset-bottom))]">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-bold text-[#111827]">{workout.status === 'completed' ? 'Edit session results' : coachMode ? 'Confirm workout completion' : 'Nice work 👏'}</h3>
               <button onClick={() => setFinishing(false)} aria-label="Close" className="p-1.5 text-gray-400 cursor-pointer">
@@ -658,8 +658,8 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
 
       {/* Demo video */}
       {videoFor && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center sm:p-4" onClick={() => setVideoFor(null)}>
-          <div className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl p-5 max-h-[90dvh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+        <div className="pf-sheet-overlay fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center sm:p-4" onClick={() => setVideoFor(null)}>
+          <div className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl p-5 pf-bottom-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-base font-bold text-[#111827]">{videoExercise?.name ?? 'Exercise'}</h3>
               <button onClick={() => setVideoFor(null)} aria-label="Close" className="p-1.5 text-gray-400 cursor-pointer">
