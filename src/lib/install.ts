@@ -12,6 +12,7 @@ export function installPlatform(ua: string, maxTouchPoints = 0): InstallPlatform
 }
 
 export function isStandalone(): boolean {
+  if (import.meta.env.MODE === 'ios-demo' || import.meta.env.MODE === 'ios-cloud') return true;
   try {
     return window.matchMedia('(display-mode: standalone)').matches || (navigator as unknown as { standalone?: boolean }).standalone === true;
   } catch {

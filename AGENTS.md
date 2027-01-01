@@ -20,11 +20,11 @@ evidence command approved without a deployment is
 does not verify backup/restore or email delivery.
 
 
-Owner: Armin. Answer him in short, simple Persian. He is not a programmer.
+Owner: Pure Function Fitness (Hamoon Hosseinpour). Armin assists with scoped development under the owner’s control. Do not infer access permissions from historical records.
 
 ## Current project
 
-- Repository: https://github.com/armshokri-debug/PUREFUNCTION-AISTUDIO
+- Repository: https://github.com/purefunctionfitness-lab/PUREFUNCTION-AISTUDIO
 - Production (owner-reported): https://app.pure-function.com/ on Contabo.
 - Backend: self-hosted Supabase/Edge Functions on the Contabo deployment (live host/API/database inventory not yet independently verified).
 - Legacy hosted Supabase project: `rugwzvztweiffprkxfdc` (historical; do not treat as current Production).
@@ -152,3 +152,14 @@ catalog and live assignment evidence remain unverified without approved
 read-only access; no production write, SQL execution, deployment or live coach
 acceptance was performed, and the shared-client roadmap milestone stays pending
 until that live acceptance passes.
+
+## iOS preparation — 2026-12-31
+
+The iOS work on `feat/ios-app-store-preparation` is review-only and uses a
+bundled Vite shell and pinned Capacitor staging utilities. See
+[the iOS preparation audit](docs/IOS_APP_STORE_PREPARATION.md). No release,
+actual iOS signing, production migrations, live database writes or production
+deployment are authorized by the branch. Preserve the standard web build and
+server-controlled trainer and client permissions. Treat all native functionality,
+account recovery, security and physical-device acceptance as pending until
+verified. Do not expose live customer records in review/test accounts.

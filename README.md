@@ -4,7 +4,7 @@ Assessment-driven coaching PWA with independent coach rosters, client workouts, 
 
 Production (owner-reported): https://app.pure-function.com/ on Contabo. The former GitHub Pages URL is a legacy deployment target, not current Production. The live signed release pointer must be independently verified before release claims.
 
-Repository: https://github.com/armshokri-debug/PUREFUNCTION-AISTUDIO
+Repository: https://github.com/purefunctionfitness-lab/PUREFUNCTION-AISTUDIO
 
 ## Development and validation
 
@@ -21,6 +21,10 @@ npm run build
 Without `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`, the app uses local sample data. A cloud build requires both variables; only a publishable key belongs in the browser. Never put a service-role key in a Vite variable.
 
 Browser validation is documented in [e2e/README.md](e2e/README.md). GitHub Actions runs checks at 375, 768, 1024 and 1440 pixels, library/PWA checks and isolated cloud-flow tests. The GitHub Pages workflow is a separate legacy/manual target. Current Contabo Production activation uses the signed release chain and requires a fresh live inventory plus backup/restore evidence; a green PR preview is not a Production deployment.
+
+## iOS prototype
+
+See [iOS preparation and release gates](docs/IOS_APP_STORE_PREPARATION.md). The isolated build modes and staging tools do not sign, publish, or modify the backend.
 
 ## Access and data
 

@@ -1,0 +1,123 @@
+name: iOS simulator prototype (no signing or release)
+
+on:
+  push:
+    branches: [feat/ios-app-store-preparation]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pf-ios-simulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    if: github.repository == 'purefunctionfitness-lab/PUREFUNCTION-AISTUDIO' && github.ref == 'refs/heads/feat/ios-app-store-preparation' && github.event.repository.private == false
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      VITE_SUPABASE_URL: ''
+      VITE_SUPABASE_ANON_KEY: ''
+      VITE_ERROR_ENDPOINT: ''
+    steps:
+      - name: Checkout isolated branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Set up Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify macOS and Xcode
+        run: |
+          xcodebuild -version
+          xcrun simctl list devices available
+          node --version
+      - name: Build and stage synthetic demo only
+        run: |
+          npm ci --legacy-peer-deps --no-audit --no-fund
+          npm run build:ios:demo
+          node scripts/ios/stage-ios.mjs dist-ios-demo "$RUNNER_TEMP/pf-native" com.purefunctionfitness.training
+          test -f "$RUNNER_TEMP/pf-native/PROTOTYPE-ONLY.txt"
+      - name: Generate native Xcode project
+        working-directory: ${{ runner.temp }}/pf-native
+        run: |
+          npm install --no-audit --no-fund
+          npm ls @capacitor/core @capacitor/cli @capacitor/ios
+          npm run ios:add
+          npm run ios:icon
+          npm run ios:sync
+          test -f ios/App/App.xcodeproj/project.pbxproj
+      - name: Compile unsigned iPhone simulator application
+        working-directory: ${{ runner.temp }}/pf-native
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/pf-derived" CODE_SIGNING_ALLOWED=NO build
+          APP="$RUNNER_TEMP/pf-derived/Build/Products/Debug-iphonesimulator/App.app"
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist" | grep -Fx com.purefunctionfitness.training
+          test -f "$APP/public/index.html"
+          grep -Fq 'ios-demo' "$APP/public/index.html"
+          echo "Native simulator compilation succeeded, synthetic demo only."
+      - name: Install and launch on an available iPhone simulator
+        run: |
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/pf-devices.json"
+          DEVICE=$(node -e 'const j=require(process.argv[1]);const d=Object.entries(j.devices).filter(([k])=>k.includes("iOS-")).flatMap(([,v])=>v).find(x=>x.isAvailable&&x.name.startsWith("iPhone"));if(!d)throw Error("No iPhone simulator runtime");console.log(d.udid)' "$RUNNER_TEMP/pf-devices.json")
+          echo "PF_SIMULATOR=$DEVICE" >> "$GITHUB_ENV"
+          xcrun simctl boot "$DEVICE" || xcrun simctl list devices | grep -F "$DEVICE" | grep -q Booted
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl install "$DEVICE" "$RUNNER_TEMP/pf-derived/Build/Products/Debug-iphonesimulator/App.app"
+          xcrun simctl launch "$DEVICE" com.purefunctionfitness.training
+          sleep 12
+          xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/pf-demo-screen.png"
+          test -s "$RUNNER_TEMP/pf-demo-screen.png"
+      - name: Assert expected demo workspace is visible
+        run: |
+          cat > "$RUNNER_TEMP/pf-ocr.swift" <<'SWIFT'
+          import Foundation
+          import Vision
+          import ImageIO
+          let url = URL(fileURLWithPath: CommandLine.arguments[1])
+          let request = VNRecognizeTextRequest()
+          request.recognitionLevel = .accurate
+          try VNImageRequestHandler(url: url, options: [:]).perform([request])
+          let words = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+          let screen = words.joined(separator: " ").lowercased()
+          let workspaceVisible = screen.contains("clients") && (screen.contains("library") || screen.contains("programs") || screen.contains("add client"))
+          guard workspaceVisible && !screen.contains("workspace could not load") else {
+            FileHandle.standardError.write(Data("Expected synthetic coach workspace was not recognized.\n".utf8))
+            exit(1)
+          }
+          print("Recognized synthetic coach workspace in native simulator screenshot.")
+          SWIFT
+          swift "$RUNNER_TEMP/pf-ocr.swift" "$RUNNER_TEMP/pf-demo-screen.png"
+      - name: Retain synthetic native screenshot for internal review
+        uses: actions/upload-artifact@v4
+        with:
+          name: pf-ios-synthetic-simulator-reference
+          path: ${{ runner.temp }}/pf-demo-screen.png
+          if-no-files-found: error
+          retention-days: 1
+      - name: Compile unsigned physical-device target
+        working-directory: ${{ runner.temp }}/pf-native
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/pf-device-derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          APP="$RUNNER_TEMP/pf-device-derived/Build/Products/Release-iphoneos/App.app"
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist" | grep -Fx com.purefunctionfitness.training
+          /usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms:0' "$APP/Info.plist" | grep -Fx iPhoneOS
+          test -f "$APP/public/index.html"
+          grep -Fq 'ios-demo' "$APP/public/index.html"
+          echo "Unsigned physical-device compilation succeeded; NOT installable or eligible for submission."
+      - name: Clean up simulator
+        if: always()
+        run: |
+          if [ -n "${PF_SIMULATOR:-}" ]; then
+            xcrun simctl shutdown "$PF_SIMULATOR" || true
+          fi
+          rm -f "$RUNNER_TEMP/pf-demo-screen.png"
