@@ -148,7 +148,7 @@ export const ProgressCharts: React.FC<{
                   <button
                     onClick={() => onUpdateClient({ ...client, events: events.filter((x) => x.id !== e.id) })}
                     aria-label={`Remove event ${e.text}`}
-                    className="p-1 text-gray-300 hover:text-red-600 cursor-pointer"
+                    className="p-1 text-gray-400 hover:text-red-600 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>

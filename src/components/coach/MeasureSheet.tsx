@@ -85,7 +85,7 @@ export const MeasureSheet: React.FC<{
               {assessment.week})
             </p>
           </div>
-          <button onClick={onClose} aria-label="Close" className="p-1.5 rounded-lg text-gray-400 hover:text-[#111827] cursor-pointer">
+          <button onClick={onClose} aria-label="Close" className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-gray-400 hover:text-[#111827] cursor-pointer">
             <X className="w-5 h-5" />
           </button>
         </div>

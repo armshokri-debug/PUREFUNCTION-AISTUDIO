@@ -29,7 +29,7 @@ export const ReferralLanding: React.FC<{ code: string; onSignIn: () => void }> =
   const input = 'w-full border border-gray-200 rounded-xl px-3.5 py-3 text-sm bg-white focus:outline-none focus:border-[#111827]';
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center px-4 py-10">
+    <div className="min-h-dvh bg-[#F7F8FA] flex items-center justify-center px-4 py-10">
       <div className="w-full max-w-md bg-white rounded-3xl border border-gray-100 shadow-[0_2px_14px_rgba(0,0,0,0.04)] p-6 sm:p-8">
         <div className="text-xs font-semibold text-gray-500">Pure Function · Remote coaching</div>
         {state === 'done' ? (
