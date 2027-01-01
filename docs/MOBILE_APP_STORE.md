@@ -77,25 +77,85 @@ npm run cap:assets:generate  # REQUIRED first on a fresh clone: icons/splash/wra
 npm run cap:assets        # platform sizes only, from existing resources/
 ```
 
+## TestFlight from CI (no Mac / Xcode needed)
+
+`.github/workflows/ios-testflight.yml` builds, signs and uploads to
+TestFlight on a GitHub macOS runner. It is **manual only**
+(`workflow_dispatch`) — merges never ship a build by accident. Signing is
+automatic (`ios/ExportOptions.plist`, team `CLAWFR5UHS`) using an App Store
+Connect API key; Xcode registers/updates the App ID and provisioning
+profile itself (`-allowProvisioningUpdates`). The build number is the
+workflow run number, so every upload is unique. The workflow refuses to
+run if any secret below is missing, so a sample-data build can never ship.
+
+### One-time setup: create the App Store Connect API key (account owner)
+
+1. Go to https://appstoreconnect.apple.com → **Users and Access** →
+   **Integrations** tab → **App Store Connect API**.
+2. If prompted, request API access (account holder approval).
+3. Click **+** / **Generate API Key**, name it e.g. `GitHub TestFlight CI`,
+   role **App Manager** (Admin also works; App Manager is enough for
+   signing + upload).
+4. Download the `.p8` file — Apple allows downloading it **only once**.
+   Note the **Key ID** shown next to it and the **Issuer ID** at the top
+   of the page.
+
+### One-time setup: add the GitHub secrets
+
+Repository → **Settings** → **Secrets and variables** → **Actions** →
+**New repository secret**. Add exactly these five:
+
+| Secret | Value |
+| --- | --- |
+| `APP_STORE_CONNECT_API_KEY_ID` | Key ID from the API key page |
+| `APP_STORE_CONNECT_ISSUER_ID` | Issuer ID from the API key page |
+| `APP_STORE_CONNECT_API_KEY_P8` | The `.p8` file, base64-encoded on one line: `base64 -i AuthKey_XXXX.p8 \| tr -d '\n'` |
+| `VITE_SUPABASE_URL` | Production Supabase URL (same value the web build uses) |
+| `VITE_SUPABASE_ANON_KEY` | Publishable/anon key only — never the service-role key |
+
+Keep the downloaded `.p8` in a password manager as the backup; never commit
+it or paste it anywhere else.
+
+### Run it
+
+Repository → **Actions** → **iOS TestFlight** → **Run workflow** (branch:
+`main`; marketing version optional — blank keeps 1.0). The job lints,
+tests, generates icons, builds with the production environment, archives,
+exports and uploads. A green run means Apple accepted the upload; the
+build then appears under App Store Connect → Pure Function Training →
+**TestFlight** after a few minutes of processing.
+
+### TestFlight internal testing
+
+1. App Store Connect → **Pure Function Training** → **TestFlight** tab.
+2. When the build finishes processing, answer the export-compliance
+   question if asked (standard HTTPS only — matches the Info.plist
+   declaration).
+3. **Internal Testing** → create/select a group → add testers (owner +
+   coaches; internal testers must be App Store Connect users) → enable
+   the build for the group.
+4. Testers install the **TestFlight** app on iPhone, accept the invite,
+   and install Pure Function Training. Run a real coach + client login
+   against production data before any external testing (external groups
+   need Beta App Review).
+
 ## Remaining path to the App Store (iOS first)
 
-A Mac with Xcode (or a macOS CI runner) is required from step 2 on; the
-Linux dev environment cannot compile or sign iOS.
+Signing/upload is handled by the TestFlight CI workflow above (macOS
+runner); a personal Mac with Xcode is only a fallback. The Linux dev
+environment cannot compile or sign iOS.
 
 1. **App Store Connect housekeeping (owner, web):** clear the two pending
    notices on the account — EU trader status declaration and the updated
    age-rating questionnaire. Confirm the "Pure Function Training" 1.0
    record, category (Health & Fitness), and price (Free).
-2. **Signing (Mac/Xcode):** open `ios/App/App.xcodeproj`, select the App
-   target → Signing & Capabilities → Team **Pure Function Inc**
-   (`CLAWFR5UHS`), automatic signing. Confirm the Push Notifications
-   capability is present (entitlements file is already in the repo) and the
-   bundle ID reads `com.purefunctionfitness.training`. Xcode registers the
-   App ID / provisioning profile automatically.
-3. **Production build:** build the web bundle with the production `VITE_`
-   variables (above), `npm run cap:assets:generate`, `npx cap sync ios`, bump `MARKETING_VERSION` /
-   `CURRENT_PROJECT_VERSION` if needed (currently 1.0 / 1), then Xcode →
-   Product → Archive → Distribute App → App Store Connect → Upload.
+2. **Signing:** automatic, team **Pure Function Inc** (`CLAWFR5UHS`),
+   bundle ID `com.purefunctionfitness.training`, push entitlement already
+   in the repo. The CI workflow passes the team at archive time, so no
+   Xcode signing setup is needed.
+3. **Production build + upload:** run the **iOS TestFlight** workflow
+   (above). It builds with the production `VITE_` secrets and uploads to
+   TestFlight; build numbers auto-increment per run.
 4. **TestFlight:** once the build finishes processing in App Store Connect,
    add internal testers first (owner + coaches), install via TestFlight and
    run a real coach + client login against production data. Fix crashes
