@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, Upload, Link2, Check, AlertCircle, Trash2, Loader2 } from 'lucide-react';
 import { BODY_PARTS, EQUIPMENT, Exercise, ExerciseVideo, PATTERNS, PHASES, PLANES } from '../../types';
 import {
@@ -58,6 +58,10 @@ export const ExerciseEditorModal: React.FC<Props> = ({ exercise, saveAsCopy = fa
   const [confirmDelete, setConfirmDelete] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
+  const pendingRef = useRef<typeof pendingFile>(null);
+  useEffect(() => { pendingRef.current = pendingFile; }, [pendingFile]);
+  useEffect(() => () => { if (pendingRef.current) URL.revokeObjectURL(pendingRef.current.previewUrl); }, []);
+
   const clearPending = () => {
     if (pendingFile) URL.revokeObjectURL(pendingFile.previewUrl);
     setPendingFile(null);
@@ -68,7 +72,14 @@ export const ExerciseEditorModal: React.FC<Props> = ({ exercise, saveAsCopy = fa
     setVideoError(null);
     clearPending();
     setChecking(true);
-    const result = await checkVideoFile(file, isCloud ? CLOUD_VIDEO_MAX_BYTES : VIDEO_MAX_BYTES);
+    let result;
+    try {
+      result = await checkVideoFile(file, isCloud ? CLOUD_VIDEO_MAX_BYTES : VIDEO_MAX_BYTES);
+    } catch {
+      setChecking(false);
+      setVideoError('Could not read that video file. Try another one.');
+      return;
+    }
     setChecking(false);
     if (!result.ok) {
       setVideoError(result.error);
@@ -167,7 +178,7 @@ export const ExerciseEditorModal: React.FC<Props> = ({ exercise, saveAsCopy = fa
         {/* Header */}
         <div className="sticky top-0 bg-white z-10 flex items-center justify-between px-5 sm:px-6 py-4 border-b border-gray-100">
           <h2 className="text-lg font-bold text-[#111827]">{isNew ? 'New exercise' : saveAsCopy ? 'Save your own copy' : 'Edit exercise'}</h2>
-          <button onClick={onClose} className="p-2 -mr-2 rounded-lg text-gray-400 hover:text-[#111827] hover:bg-gray-100 cursor-pointer" aria-label="Close">
+          <button onClick={onClose} disabled={saving} className="p-2 -mr-2 rounded-lg text-gray-400 hover:text-[#111827] hover:bg-gray-100 cursor-pointer" aria-label="Close">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -378,7 +389,7 @@ export const ExerciseEditorModal: React.FC<Props> = ({ exercise, saveAsCopy = fa
             <span />
           )}
           <div className="flex items-center gap-2">
-            <button onClick={onClose} className="px-4 py-2.5 text-sm font-medium text-gray-500 hover:text-[#111827] cursor-pointer">
+            <button onClick={onClose} disabled={saving} className="px-4 py-2.5 text-sm font-medium text-gray-500 hover:text-[#111827] cursor-pointer">
               Cancel
             </button>
             <button

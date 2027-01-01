@@ -25,13 +25,18 @@ export const DeleteAccountButton: React.FC<{ onDeleted: () => Promise<void> }> =
     if (!canDelete || deleting) return;
     setDeleting(true);
     setError(null);
-    const result = await deleteAccountRemote();
-    if (!result.ok) {
+    try {
+      const result = await deleteAccountRemote();
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      await onDeleted();
+    } catch {
+      setError('Something went wrong. Check your connection and try again.');
+    } finally {
       setDeleting(false);
-      setError(result.error);
-      return;
     }
-    await onDeleted();
   };
 
   return (

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Download, Plus, Share, X } from 'lucide-react';
 import { InstallPlatform, installPlatform, isStandalone } from '../../lib/install';
+import { isNativeApp } from '../../lib/native';
 
 const KEY = 'pf.install.dismissed';
 
@@ -38,7 +39,7 @@ export const InstallCard: React.FC = () => {
     };
   }, []);
 
-  if (hidden || platform === 'desktop') return null;
+  if (hidden || platform === 'desktop' || isNativeApp()) return null;
 
   const dismiss = () => {
     try {

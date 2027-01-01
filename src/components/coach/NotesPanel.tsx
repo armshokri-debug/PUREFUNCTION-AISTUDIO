@@ -4,7 +4,7 @@ import { useTrainingContext } from '../../cloud/trainerPrograms';
 import { useSession } from '../../cloud/Session';
 import { Eye, EyeOff, Lock, Pin, Trash2 } from 'lucide-react';
 import { ClientProfile, CoachNote } from '../../types';
-import { formatDate, formatTimeOfDay, newId, todayISO } from '../../lib/workouts';
+import { formatDate, formatTimeOfDay, localDateOf, newId, todayISO } from '../../lib/workouts';
 
 const card = 'bg-white rounded-[28px] border border-gray-100 shadow-[0_2px_14px_rgba(0,0,0,0.04)] p-4 sm:p-6';
 
@@ -65,7 +65,7 @@ export const NotesPanel: React.FC<{ client: ClientProfile; onUpdateClient: (c: C
         <ul className="divide-y divide-gray-100">
           {sorted.map((n) => (
             <li key={n.id} className="py-3.5 flex gap-3">
-              <div className="w-16 shrink-0 text-xs font-semibold text-gray-400 pt-0.5">{n.authored_at ? <time dateTime={n.authored_at}>{formatDate(n.authored_at.slice(0,10))}</time> : formatDate(n.date)}</div>
+              <div className="w-16 shrink-0 text-xs font-semibold text-gray-400 pt-0.5">{n.authored_at ? <time dateTime={n.authored_at}>{formatDate(localDateOf(n.authored_at))}</time> : formatDate(n.date)}</div>
               <div className="flex-1 min-w-0">
                 <p className="text-sm text-[#111827] whitespace-pre-wrap break-words leading-relaxed">{n.text}</p>
                 <div className="flex items-center gap-2 mt-2">

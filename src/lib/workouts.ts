@@ -64,6 +64,14 @@ export function formatDate(iso: string, opts: { weekday?: boolean } = {}): strin
   return opts.weekday ? `${DOW[d.getDay()]}, ${base}` : base;
 }
 
+/** Local calendar date (YYYY-MM-DD) for a timestamp, matching formatTimeOfDay's local clock. */
+export function localDateOf(timestamp: string): string {
+  const d = new Date(timestamp);
+  if (Number.isNaN(d.getTime())) return timestamp.slice(0, 10);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 /** Exact server-recorded time of day, shown beside a note's date. */
 export function formatTimeOfDay(timestamp: string): string {
   return new Date(timestamp).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });

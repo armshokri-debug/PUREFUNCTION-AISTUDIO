@@ -52,13 +52,13 @@ export function useMessages(clientId: string | null) {
     const read = () => {
       const revision = ++readRevision;
       const baseline = legacyRevision;
-      let q = sb.from('coach_messages').select('*').order('created_at', { ascending: true }).limit(500);
+      let q = sb.from('coach_messages').select('*').order('created_at', { ascending: false }).limit(500);
       if (clientId) q = q.eq('client_id', clientId);
       void q.then(({ data, error }) => {
         if (cancelled || revision !== readRevision) return;
         if (baseline !== legacyRevision) { read(); return; }
         if (error) setError(messagesErrorText(error));
-        else { setMessages((data ?? []).map(toMsg)); setError(null); }
+        else { setMessages((data ?? []).map(toMsg).reverse()); setError(null); }
         setLoading(false);
       });
     };
@@ -104,7 +104,10 @@ export function useMessages(clientId: string | null) {
         .insert({ client_id: input.clientId, from_coach: input.fromCoach, body: input.body.trim(), attachment_path, attachment_type })
         .select()
         .single();
-      if (error) throw error;
+      if (error) {
+        if (attachment_path) void supabase.storage.from('message-media').remove([attachment_path]).catch(() => undefined);
+        throw error;
+      }
       const m = toMsg(data as Row);
       setMessages((cur) => (cur.some((x) => x.id === m.id) ? cur : [...cur, m]));
     },
@@ -115,7 +118,8 @@ export function useMessages(clientId: string | null) {
     if (!supabase || !ids.length) return;
     const now = new Date().toISOString();
     setMessages((cur) => cur.map((m) => (ids.includes(m.id) ? { ...m, readAt: now } : m)));
-    await supabase.from('coach_messages').update({ read_at: now }).in('id', ids);
+    const { error } = await supabase.from('coach_messages').update({ read_at: now }).in('id', ids);
+    if (error) setMessages((cur) => cur.map((m) => (ids.includes(m.id) && m.readAt === now ? { ...m, readAt: undefined } : m)));
   }, []);
 
   return { messages, error, loading, send, markRead };

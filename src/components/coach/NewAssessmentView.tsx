@@ -1,6 +1,6 @@
 import { parseVisceralFatLevel, saveAssessment } from '../../lib/assessments';
 import { AssessmentClips } from './AssessmentClips';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   CloudUpload,
@@ -27,7 +27,7 @@ import { parseDegreeInput } from '../../lib/spectrum';
 import { InBodyPrintoutThumbnail, InBodySegmentSilhouette } from '../VisualAssets';
 import { WeightInput } from '../WeightInput';
 import { isCloud } from '../../cloud/supabase';
-import { deletePrintout, printoutUrl, uploadPrintout } from '../../cloud/printouts';
+import { printoutUrl, uploadPrintout } from '../../cloud/printouts';
 import { PRINTOUT_ACCEPT, blobToDataUrl, preparePrintout } from '../../lib/media';
 
 /** Shows the saved InBody printout (photo or PDF) so the coach can read the numbers from it. */
@@ -105,6 +105,8 @@ export const NewAssessmentView: React.FC<NewAssessmentViewProps> = ({
   const [newMovementName, setNewMovementName] = useState('');
   const [activeVideoIndex, setActiveVideoIndex] = useState(0);
   const [uploadingPrintout, setUploadingPrintout] = useState(false);
+  const latestClient = useRef(client);
+  useEffect(() => { latestClient.current = client; });
 
   const showToast = (msg: string) => {
     setSavedToast(msg);
@@ -152,7 +154,6 @@ export const NewAssessmentView: React.FC<NewAssessmentViewProps> = ({
       }
       const baseName = file.name.replace(/\.[^.]+$/, '') || 'InBody printout';
       const printoutFileName = `${baseName}.${prepared.ext}`;
-      const oldPath = client.inBody.printoutPath;
       let printoutPath: string | undefined;
       let printoutPreview: string | undefined;
       if (isCloud) {
@@ -160,18 +161,19 @@ export const NewAssessmentView: React.FC<NewAssessmentViewProps> = ({
       } else if (prepared.ext === 'jpg') {
         printoutPreview = await blobToDataUrl(prepared.blob);
       }
+      const cur = latestClient.current;
       onUpdateClient({
-        ...client,
+        ...cur,
         inBody: {
-          ...client.inBody,
+          ...cur.inBody,
           printoutUploaded: true,
           printoutFileName,
           printoutPath,
           printoutPreview
         }
       });
-      if (oldPath) void deletePrintout(oldPath).catch(() => undefined);
-      showToast('Printout saved. Type the numbers from it below.');
+      // Old printout file kept: deleting before the row save confirms could break the saved link.
+      showToast('Printout uploaded. Type the numbers from it below.');
     } catch (err) {
       showToast(`Could not save the printout: ${(err as { message?: string }).message ?? 'try again'}`);
     } finally {

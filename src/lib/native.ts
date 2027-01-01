@@ -92,13 +92,18 @@ export async function initNativeShell(): Promise<void> {
     });
 
     await registerPushListeners();
-
-    // First frame is on screen by the time init runs after render.
-    requestAnimationFrame(() => {
-      void SplashScreen.hide({fadeOutDuration: 200}).catch(() => undefined);
-    });
   } catch {
     // Native shell is best-effort: the app must still run if a plugin fails.
+  } finally {
+    // Splash must never stick, even if a plugin above failed.
+    try {
+      const {SplashScreen} = await import('@capacitor/splash-screen');
+      requestAnimationFrame(() => {
+        void SplashScreen.hide({fadeOutDuration: 200}).catch(() => undefined);
+      });
+    } catch {
+      // Nothing else can dismiss it; launchAutoHide timeout is the backstop.
+    }
   }
 }
 
@@ -176,6 +181,7 @@ export async function capturePhoto(source: 'camera' | 'photos'): Promise<string 
       resultType: CameraResultType.DataUrl,
       source: source === 'camera' ? CameraSource.Camera : CameraSource.Photos,
       correctOrientation: true,
+      width: 1600,
     });
     return photo.dataUrl ?? null;
   } catch {

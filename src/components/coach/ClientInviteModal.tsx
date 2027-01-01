@@ -15,7 +15,7 @@ import { ClientProfile } from '../../types';
 import { isCloud } from '../../cloud/supabase';
 import { sendInviteEmailResult, type SendInviteErrorKind } from '../../cloud/email';
 import { duplicateClientEmailMessage, findDuplicateClientByEmail } from '../../lib/clients';
-import { formatDate } from '../../lib/workouts';
+import { formatDate, localDateOf } from '../../lib/workouts';
 
 export const INVITE_EXPIRY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -126,6 +126,7 @@ export const ClientInviteModal: React.FC<{
     setErrorKind(null);
     setMailing('sending');
 
+    try {
     if (onEnsureSaved) {
       const saved = await onEnsureSaved();
       if (!saved) {
@@ -149,6 +150,11 @@ export const ClientInviteModal: React.FC<{
 
     setMailing('accepted');
     onInviteSent?.();
+    } catch {
+      setMailing('idle');
+      setErrorKind('delivery');
+      setError('Something went wrong sending the invitation. Check your connection and try again.');
+    }
   };
 
   const copyText = async (what: 'link' | 'message' | 'signin') => {
@@ -176,7 +182,7 @@ export const ClientInviteModal: React.FC<{
           : 'Invite Client';
 
   const primaryInviteLabel = hasBeenInvited ? 'Resend Invite' : 'Send Invite';
-  const invitedDateLabel = client.invitedAt ? formatDate(client.invitedAt.slice(0, 10)) : null;
+  const invitedDateLabel = client.invitedAt ? formatDate(localDateOf(client.invitedAt)) : null;
 
   return (
     <div
