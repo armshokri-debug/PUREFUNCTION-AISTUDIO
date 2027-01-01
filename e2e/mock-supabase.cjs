@@ -9,9 +9,24 @@ require('tsx/cjs');
 const { projectCoachDashboard } = require('../src/lib/coachDashboard.ts');
 
 module.exports = function createMock({ coachEmail = 'coach@example.com', otherCoachEmail = 'othercoach@example.com' } = {}) {
-  const db = { users: [], profiles: [], clients: [], workouts: [], exercises: [], files: {}, clientFiles: {}, emails: [], resetTokens: {}, verificationTokens: {}, inviteTokens: {}, coach_messages: [], coach_notes_secure: [], food_entries: [], food_items: [], posture_public_reports: [], program_templates: [], deletionJobs: {}, assignments: [], trainerAssignments: [], workoutMoveHook: null };
+  const db = { users: [], profiles: [], clients: [], workouts: [], exercises: [], files: {}, clientFiles: {}, emails: [], resetTokens: {}, verificationTokens: {}, inviteTokens: {}, coach_messages: [], coach_notes_secure: [], food_entries: [], food_items: [], posture_public_reports: [], program_templates: [], deletionJobs: {}, assignments: [], trainerAssignments: [], workoutMoveHook: null, groupMoveHook: null, failWorkoutReads: false };
   const log = [];
   const realtimeLog = [];
+  /** Mirrors the SQL recorded-results guard, including a weight-only edited load. */
+  const workoutHasRecordedResults = (data) => {
+    if (!data || typeof data !== 'object' || data.status !== 'planned' || data.completedAt != null) return true;
+    if (data.sessionRpe != null || (typeof data.clientFeedback === 'string' && data.clientFeedback.trim())) return true;
+    const blocks = Array.isArray(data.blocks) ? data.blocks : [];
+    return blocks.some((block) => block && typeof block === 'object' && (
+      block.rpe != null || block.pain === true ||
+      (typeof block.clientNote === 'string' && block.clientNote.trim()) ||
+      (Array.isArray(block.loggedSets) ? block.loggedSets : []).some((set) => set && typeof set === 'object' && (
+        set.completed === true || set.reps != null || set.durationSec != null ||
+        set.durationLeftSec != null || set.durationRightSec != null ||
+        (set.kg != null && Number(set.kg) !== Number(block.loadKg))
+      ))
+    ));
+  };
   // A complete CORS shape for both the preflight and the actual response.
   // WebKit validates the real response's headers and the preflight separately,
   // so an allow-headers value on the preflight alone is not enough; it rejected
@@ -769,6 +784,110 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       }
       return json(route, 200, ack);
     }
+    if (path === '/rest/v1/rpc/pf_move_workouts_between_clients') {
+      const prof = profileOf(uidFrom(req));
+      const args = JSON.parse(req.postData() || '{}');
+      const deny = (status, code, message) => json(route, status, { code, message });
+      const source = db.clients.find((client) => client.id === args.p_source_client);
+      const destination = db.clients.find((client) => client.id === args.p_destination_client);
+      const moves = Array.isArray(args.p_moves) ? args.p_moves : null;
+      if (prof?.role !== 'coach' || !canManageClient(prof, source) || !canManageClient(prof, destination)) {
+        return deny(403, '42501', 'Client unavailable');
+      }
+      if (!source || !destination || source.id === destination.id ||
+          !args.p_source_version || !args.p_destination_version ||
+          !moves || moves.length < 1 || moves.length > 100) {
+        return deny(400, '22023', 'Invalid cross-client workout move');
+      }
+      if (String(source.updated_at) !== String(args.p_source_version) ||
+          String(destination.updated_at) !== String(args.p_destination_version)) {
+        return deny(409, 'PT409', 'Client changed. Refresh first.');
+      }
+      if (db.groupMoveHook === 'deny') return deny(403, '42501', 'Client unavailable');
+      if (db.groupMoveHook === 'stale-client') {
+        source.updated_at = new Date().toISOString();
+        broadcast('clients', 'UPDATE', source);
+        return deny(409, 'PT409', 'Client changed. Refresh first.');
+      }
+      if (moves.some((move) => !move || typeof move !== 'object' || typeof move.id !== 'string' || !move.id ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(String(move.source_date)) ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(String(move.target_date)) ||
+          typeof move.expected_version !== 'string')) {
+        return deny(400, '22023', 'Invalid cross-client workout move');
+      }
+      const seenIds = new Set(), seenSources = new Set(), seenTargets = new Set();
+      if (moves.some((move) => {
+        if (seenIds.has(move.id) || seenSources.has(move.source_date) || seenTargets.has(move.target_date)) return true;
+        seenIds.add(move.id); seenSources.add(move.source_date); seenTargets.add(move.target_date);
+        return false;
+      })) return deny(400, '22023', 'Invalid cross-client workout move');
+      if (db.groupMoveHook === 'fill-destination') {
+        const last = moves[moves.length - 1];
+        const competitorId = 'concurrent-' + crypto.randomUUID();
+        const competitor = {
+          id: competitorId, client_id: destination.id, date: last.target_date,
+          data: { id: competitorId, date: last.target_date, title: 'Concurrent session', focus: '', blocks: [], status: 'planned' },
+          updated_at: new Date().toISOString()
+        };
+        db.workouts.push(competitor);
+        broadcast('workouts', 'INSERT', competitor);
+        return deny(409, '23505', 'Destination day occupied');
+      }
+      const sorted = [...moves].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      if (db.groupMoveHook === 'second-row-fail' && sorted.length > 1) {
+        const row = db.workouts.find((entry) => entry.id === sorted[1].id);
+        if (row) {
+          row.updated_at = new Date(Date.parse(row.updated_at || 0) + 1000).toISOString();
+          broadcast('workouts', 'UPDATE', row);
+        }
+        return deny(409, 'PT409', 'Workout changed. Refresh first.');
+      }
+      const planned = [];
+      for (const move of sorted) {
+        const row = db.workouts.find((entry) => entry.id === move.id);
+        if (!row || row.data?.id !== move.id) return deny(409, 'PT409', 'Workout changed. Refresh first.');
+        const already = row.client_id === destination.id && row.date === move.target_date &&
+          row.data?.date === move.target_date;
+        if (!already && !(row.client_id === source.id && row.date === move.source_date &&
+            row.updated_at === move.expected_version)) {
+          return deny(409, 'PT409', 'Workout changed. Refresh first.');
+        }
+        if (workoutHasRecordedResults(row.data)) return deny(409, 'PT409', 'Workout has recorded results');
+        if (db.workouts.some((other) => other.id !== row.id &&
+            other.client_id === destination.id && other.date === move.target_date)) {
+          return deny(409, '23505', 'Destination day occupied');
+        }
+        planned.push({ row, move, already });
+      }
+      if (db.groupMoveHook === 'drop-before-commit') return route.abort('failed');
+      const oldStamps = planned.filter((entry) => !entry.already)
+        .map((entry) => Date.parse(entry.row.updated_at || '') || 0);
+      const stamp = new Date(Math.max(Date.now(), ...oldStamps.map((value) => value + 1))).toISOString();
+      const ack = [];
+      for (const entry of planned) {
+        if (!entry.already) {
+          entry.row.client_id = destination.id;
+          entry.row.date = entry.move.target_date;
+          entry.row.data = { ...entry.row.data, date: entry.move.target_date };
+          entry.row.updated_at = stamp;
+          broadcast('workouts', 'UPDATE', entry.row);
+        }
+        ack.push({ workout_id: entry.row.id, updated_version: entry.row.updated_at });
+      }
+      if (db.groupMoveHook === 'drop-after-commit-read-fail') db.failWorkoutReads = true;
+      if (db.groupMoveHook === 'drop-after-commit' || db.groupMoveHook === 'drop-after-commit-read-fail') {
+        return route.abort('failed');
+      }
+      if (db.groupMoveHook === 'delay-after-commit') {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        try {
+          return await json(route, 200, ack);
+        } catch {
+          return undefined;
+        }
+      }
+      return json(route, 200, ack);
+    }
     if (path === '/rest/v1/rpc/save_workout_results_secure') {
       const prof = profileOf(uidFrom(req)); const x = JSON.parse(req.postData() || '{}');
       const row = db.workouts.find(w => w.id === x.p_workout_id && w.client_id === x.p_client_id);
@@ -805,6 +924,7 @@ module.exports = function createMock({ coachEmail = 'coach@example.com', otherCo
       const prof = profileOf(uid);
 
       if (method === 'GET') {
+        if (table === 'workouts' && db.failWorkoutReads) return json(route, 503, { message: 'Simulated workout read failure' });
         if (table === 'coach_notes_secure' && (url.searchParams.get('select') || '').split(',').includes('revision')) {
           return json(route, 400, { code: '42703', message: 'Legacy notes have no revision column' });
         }

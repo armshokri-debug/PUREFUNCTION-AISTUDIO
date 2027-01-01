@@ -12,6 +12,7 @@ import {
   type WorkoutSelectionPair
 } from '../../lib/workoutSelection';
 import { formatWeight } from '../../lib/units';
+import { crossClientGroupMoveEnabled } from '../../cloud/crossClientMoveConfig';
 
 const MIME = 'application/x-purefunction-weekly-workout';
 type Clipboard = { fromDate: string; mode: WorkoutTransferMode };
@@ -126,7 +127,9 @@ const WorkoutSelectionDialog: React.FC<WorkoutSelectionDialogProps> = ({
     ? copyWorkoutSelection(client, destination, pairs)
     : null;
   const movePreview = mode === 'move' && destinationReady
-    ? moveWorkoutSelectionBetweenClients(client, destination, pairs)
+    ? moveWorkoutSelectionBetweenClients(client, destination, pairs, {
+      allowCrossClientGroup: crossClientGroupMoveEnabled
+    })
     : null;
   const previewBlockers: WorkoutSelectionBlocker[] = copyPreview?.blockers ?? movePreview?.blockers ?? [];
 
@@ -211,6 +214,8 @@ const WorkoutSelectionDialog: React.FC<WorkoutSelectionDialogProps> = ({
         <p className="text-sm text-gray-700 mb-3 break-words">
           {mode === 'copy'
             ? 'Copied workouts become planned sessions with no client results. Occupied days are skipped, never overwritten.'
+            : crossClientGroupMoveEnabled
+            ? 'Move removes the selected workout(s) from their current day only when every destination is empty. Cross-client moves keep the workout ID and never overwrite an occupied day.'
             : 'Move removes the selected workout(s) from their current day only when every destination is empty. A cross-client move handles one workout at a time, keeps the workout ID and never overwrites an occupied day.'}
         </p>
         <div className="space-y-3">

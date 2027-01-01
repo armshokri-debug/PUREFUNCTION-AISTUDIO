@@ -196,6 +196,15 @@ jobs:
           npx vite build --outDir dist-cloud --base=/
           node e2e/cloud-flow.cjs dist-cloud
           node e2e/shared-client.cjs dist-cloud
+      - name: Cross-client group workout move on WebKit
+        env:
+          PF_BROWSER: webkit
+          VITE_SUPABASE_URL: https://mock.supabase.co
+          VITE_SUPABASE_ANON_KEY: anon
+          VITE_CROSS_CLIENT_MOVE_RPC: 'true'
+        run: |
+          npx vite build --outDir dist-group-move --base=/
+          node e2e/cross-client-group-move.cjs dist-group-move
       - name: Program templates and workout lifecycle on WebKit
         env:
           PF_BROWSER: webkit
@@ -310,6 +319,14 @@ jobs:
       - run: node e2e/shared-client.cjs dist-cloud
       - run: node e2e/head-coach-incident.cjs dist-cloud
       - run: node e2e/program-template-preview.cjs dist-cloud
+      - name: Cross-client group workout move (gated RPC path)
+        env:
+          VITE_SUPABASE_URL: https://mock.supabase.co
+          VITE_SUPABASE_ANON_KEY: anon
+          VITE_CROSS_CLIENT_MOVE_RPC: 'true'
+        run: |
+          npx vite build --outDir dist-group-move --base=/
+          node e2e/cross-client-group-move.cjs dist-group-move
       - name: Verify review-only cloud transition against pinned baseline
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'feat/production-consolidation' || github.head_ref == 'feat/production-motion-health')
         env:

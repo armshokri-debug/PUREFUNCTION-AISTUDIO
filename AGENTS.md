@@ -152,3 +152,22 @@ catalog and live assignment evidence remain unverified without approved
 read-only access; no production write, SQL execution, deployment or live coach
 acceptance was performed, and the shared-client roadmap milestone stays pending
 until that live acceptance passes.
+
+## Status — cross-client group workout move RPC proposal (stacked, 2026-12-31)
+
+PR #149 (`601ac19`) made a single cross-client workout move atomic and kept
+multi-workout cross-client moves blocked. A separate stacked PR adds the final
+group-move design in [docs/CROSS_CLIENT_WORKOUT_MOVE_ATOMICITY.md](docs/CROSS_CLIENT_WORKOUT_MOVE_ATOMICITY.md):
+the additive `supabase/proposals/cross_client_workout_move.sql` RPC with
+server-side permission for both clients, expected versions of both client rows
+and every workout row, deterministic locks, all-or-nothing rollback, occupied
+destination and recorded-result (including weight-only) rejection, stable IDs
+and server versions, and `cross_client_workout_move_rollback.sql` that drops
+only the function without deleting data. The UI stays single-workout unless a
+build explicitly sets `VITE_CROSS_CLIENT_MOVE_RPC=true`; `recordSync.ts` never
+sends multiple independent cross-client PATCHes. Isolated PGlite, unit and
+synthetic Chromium/WebKit tests cover the contract. No SQL was executed on a
+real database, no merge/deploy occurred, and Production remains unchanged.
+Production SQL application, backup/restore, activation and live acceptance are
+separate owner-approved steps; #142/#144 stay outside this release and #109 is
+not a substitute for W03.

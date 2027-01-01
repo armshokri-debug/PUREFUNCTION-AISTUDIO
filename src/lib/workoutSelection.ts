@@ -235,14 +235,15 @@ export function moveWorkoutSelection(
  * must be an unprotected planned workout. Same-day moves between different
  * clients are allowed because the calendars are separate.
  *
- * Moving several workouts between two clients is blocked here because each row
- * is a separate server statement; a multi-row cross-client move needs its own
- * transactional server operation. Same-client multi-day moves are unchanged.
+ * Moving several workouts between two clients requires the additive atomic RPC;
+ * by default this helper blocks it until the feature gate is explicitly enabled.
+ * Same-client multi-day moves are unchanged.
  */
 export function moveWorkoutSelectionBetweenClients(
   source: ClientProfile,
   destination: ClientProfile,
-  pairs: WorkoutSelectionPair[]
+  pairs: WorkoutSelectionPair[],
+  options: { allowCrossClientGroup?: boolean } = {}
 ): WorkoutSelectionMoveResult {
   if (pairs.length === 0) return { source, destination, changed: 0, skipped: 0, blockers: [] };
   if (source.id === destination.id) {
@@ -252,7 +253,7 @@ export function moveWorkoutSelectionBetweenClients(
       changed: result.changed, skipped: result.skipped, blockers: result.blockers
     };
   }
-  if (pairs.length > 1) {
+  if (pairs.length > 1 && !options.allowCrossClientGroup) {
     return {
       source,
       destination,

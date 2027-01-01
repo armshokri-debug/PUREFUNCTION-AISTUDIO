@@ -69,6 +69,7 @@ import {
   type WorkoutSelectionPair
 } from './lib/workoutSelection';
 import { canCreateTestClient, createTestClient } from './lib/testClient';
+import { crossClientGroupMoveEnabled } from './cloud/crossClientMoveConfig';
 import { NutritionTodayCard } from './components/NutritionPanel';
 import { CoachNotesCard } from './components/client/CoachNotesCard';
 import { ExerciseLibraryView } from './components/coach/ExerciseLibraryView';
@@ -609,7 +610,24 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
       throw Error('Unable to load the selected client. Try again.');
     }
     const moveAtomically = store.moveWorkoutBetweenClients;
-    if (targetClientId !== sourceClientId && moveAtomically) {
+    const moveGroupAtomically = store.moveWorkoutGroupBetweenClients;
+    if (targetClientId !== sourceClientId && pairs.length > 1) {
+      if (!crossClientGroupMoveEnabled) {
+        throw Error('Move one workout at a time between clients. Nothing moved.');
+      }
+      if (moveGroupAtomically) {
+        const outcome = await moveGroupAtomically(sourceClientId, targetClientId, pairs);
+        if (outcome.status === 'moved') return { changed: outcome.workouts.length, skipped: 0, blockers: [] };
+        if (outcome.status === 'blocked') {
+          const reason = outcome.blockers[0]?.reason;
+          throw Error(reason === 'cross-client-single-only'
+            ? 'Move one workout at a time between clients. Nothing moved.'
+            : 'The source or destination changed. Nothing moved. Review the preview and try again.');
+        }
+        throw Error(outcome.message);
+      }
+    }
+    if (targetClientId !== sourceClientId && pairs.length === 1 && moveAtomically) {
       const outcome = await moveAtomically(sourceClientId, targetClientId, pairs);
       if (outcome.status === 'moved') return { changed: 1, skipped: 0, blockers: [] };
       if (outcome.status === 'blocked') {
@@ -637,7 +655,9 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
           finish({ changed: 0, skipped: pairs.length, blockers });
           return prev;
         }
-        const result = moveWorkoutSelectionBetweenClients(source, destination, pairs);
+        const result = moveWorkoutSelectionBetweenClients(source, destination, pairs, {
+          allowCrossClientGroup: crossClientGroupMoveEnabled
+        });
         finish({ changed: result.changed, skipped: result.skipped, blockers: result.blockers });
         if (result.changed === 0) return prev;
         return prev.map((c) => (

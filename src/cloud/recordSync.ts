@@ -327,10 +327,32 @@ export async function syncRecords(input: RecordSyncInput): Promise<RecordSyncRes
   const dueWorkouts = changedWorkouts.filter((x) => !deferredClients.has(x.row.client_id) &&
     !(heldClients?.has(x.row.client_id) && !maps.pushedClients.has(x.row.client_id)));
   const processedWorkouts = new Set<string>();
+  // A cross-client Move changes client_id in place. Never send more than one
+  // such row as independent PATCHes in the same round; group moves must use
+  // the atomic RPC path and update their own baseline.
+  if (isCoach) {
+    const crossClientWorkouts = dueWorkouts.filter(({ row }) => {
+      const baseline = maps.pushedWorkouts.get(row.id);
+      if (!baseline) return false;
+      try {
+        return (JSON.parse(baseline) as WorkoutRow).client_id !== row.client_id;
+      } catch {
+        return false;
+      }
+    });
+    if (crossClientWorkouts.length > 1) {
+      for (const { row } of crossClientWorkouts) {
+        processedWorkouts.add(row.id);
+        failures.push(heldFailure('workout', row.id, 'update', 'PT409',
+          'Move one workout at a time between clients. Nothing was sent.', row.client_id));
+      }
+    }
+  }
 
   if (isCoach && dueWorkouts.length > 1) {
     const batchable: BatchWorkoutChange[] = [];
     for (const { row } of dueWorkouts) {
+      if (processedWorkouts.has(row.id)) continue;
       const version = maps.workoutVersions.get(row.id);
       if (!version && maps.pushedWorkouts.has(row.id)) {
         failures.push(heldFailure('workout', row.id, 'update', undefined,

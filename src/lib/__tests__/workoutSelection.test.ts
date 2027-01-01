@@ -635,6 +635,61 @@ describe('moveWorkoutSelectionBetweenClients', () => {
     }
   });
 
+  it('moves several workouts to another client only when the atomic RPC gate allows it', () => {
+    const source = client('a', [
+      wo(MON, { id: 'move-mon', title: 'Mon' }),
+      wo(TUE, { id: 'move-tue', title: 'Tue' }),
+      wo(WED, { id: 'stay-wed', title: 'Stay' })
+    ]);
+    const destination = client('b', [wo(NEXT_WED, { id: 'keep-next-wed' })]);
+    const sourceBefore = JSON.stringify(source);
+    const destinationBefore = JSON.stringify(destination);
+
+    const result = moveWorkoutSelectionBetweenClients(source, destination, [
+      { sourceDate: TUE, targetDate: NEXT_MON },
+      { sourceDate: MON, targetDate: NEXT_TUE }
+    ], { allowCrossClientGroup: true });
+
+    expect(result.changed).toBe(2);
+    expect(result.skipped).toBe(0);
+    expect(result.blockers).toEqual([]);
+    expect(JSON.stringify(source)).toBe(sourceBefore);
+    expect(JSON.stringify(destination)).toBe(destinationBefore);
+    expect(result.source.workouts?.map((w) => w.id)).toEqual(['stay-wed']);
+    expect(result.destination.workouts?.map((w) => [w.date, w.id])).toEqual([
+      [NEXT_MON, 'move-tue'],
+      [NEXT_TUE, 'move-mon'],
+      [NEXT_WED, 'keep-next-wed']
+    ]);
+  });
+
+  it('is all-or-nothing for a gated cross-client group, including a weight-only logged load', () => {
+    const planned = wo(MON, { id: 'planned' });
+    const weighted = wo(TUE, {
+      id: 'weighted',
+      blocks: [block('w', { loadKg: 30, loggedSets: [logged(40, 1), logged(40, 2), logged(40, 3)] })]
+    });
+    const source = client('a', [planned, weighted]);
+    const destination = client('b', []);
+    const sourceBefore = JSON.stringify(source);
+    const destinationBefore = JSON.stringify(destination);
+
+    const result = moveWorkoutSelectionBetweenClients(source, destination, [
+      { sourceDate: MON, targetDate: NEXT_MON },
+      { sourceDate: TUE, targetDate: NEXT_TUE }
+    ], { allowCrossClientGroup: true });
+
+    expect(result.changed).toBe(0);
+    expect(result.skipped).toBe(2);
+    expect(result.blockers).toEqual([
+      { sourceDate: TUE, targetDate: NEXT_TUE, reason: 'source-protected' }
+    ]);
+    expect(result.source).toBe(source);
+    expect(result.destination).toBe(destination);
+    expect(JSON.stringify(source)).toBe(sourceBefore);
+    expect(JSON.stringify(destination)).toBe(destinationBefore);
+  });
+
   it('keeps same-client moves on the existing same-day and overlap rules', () => {
     const source = client('a', [wo(MON, { id: 'mon' }), wo(TUE, { id: 'tue' })]);
     const same = moveWorkoutSelectionBetweenClients(source, source, [{ sourceDate: MON, targetDate: MON }]);
