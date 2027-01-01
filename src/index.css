@@ -601,6 +601,12 @@ html, body { overflow-x: clip; overscroll-behavior-y: none; }
 body { -webkit-tap-highlight-color: transparent; }
 button, a, summary, [role="button"] { touch-action: manipulation; }
 img, video { max-width: 100%; }
+@media (pointer: coarse) {
+  button, summary { min-height: 44px; }
+  button[aria-label] { min-width: 44px; }
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea { min-height: 44px; }
+}
+:focus-visible { outline: 2px solid #b77900; outline-offset: 2px; }
 @media screen and (max-width: 767px) {
   button, summary { min-height: 44px; }
   input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; flex-shrink: 0; }
