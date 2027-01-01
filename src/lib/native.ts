@@ -59,7 +59,7 @@ export async function initNativeShell(): Promise<void> {
       ]);
 
     await Promise.allSettled([
-      StatusBar.setStyle({style: Style.Dark}),
+      StatusBar.setStyle({style: Style.Light}),
       StatusBar.setBackgroundColor({color: '#FFFFFF'}),
       Keyboard.setResizeMode({mode: KeyboardResize.Native}),
       Keyboard.setAccessoryBarVisible({isVisible: true}),
@@ -104,7 +104,7 @@ export async function initNativeShell(): Promise<void> {
         void SplashScreen.hide({fadeOutDuration: 200}).catch(() => undefined);
       });
     } catch {
-      // Nothing else can dismiss it; launchAutoHide timeout is the backstop.
+      // launchAutoHide (3s) is the backstop if JS fails before this runs.
     }
   }
 }
