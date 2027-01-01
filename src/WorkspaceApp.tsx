@@ -64,6 +64,7 @@ import {
 } from './lib/workoutSelection';
 import { canCreateTestClient, createTestClient } from './lib/testClient';
 import { CoachNotesCard } from './components/client/CoachNotesCard';
+import { MembershipCard } from './components/client/MembershipCard';
 import { InstallCard } from './components/client/InstallCard';
 import { ClientTodayView } from './components/client/ClientTodayView';
 import { ClientWorkspaceNavigation } from './components/coach/ClientWorkspaceNavigation';
@@ -864,7 +865,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
             <ProfilePhotoButton client={selectedClient} onUpdateClient={handleUpdateClient} />
           )}
 
-          {profile && <DeleteAccountButton onDeleted={signOut} />}
+          {profile && isClientUser && <DeleteAccountButton onDeleted={signOut} />}
 
           {profile && (
             <button
@@ -1054,6 +1055,12 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
             )}
 
             {coachTab === 'messages' && <CoachMessages clients={clients} initialClientId={clientOpen ? selectedClient?.id : undefined} />}
+            {/* Coaches keep account deletion (Apple 5.1.1(v)), but at the foot of the client list, not in the header. */}
+            {profile && !isClientUser && coachTab === 'clients' && !clientOpen && (
+              <div className="mt-10 border-t border-gray-200 pt-3 flex justify-center">
+                <DeleteAccountButton onDeleted={signOut} />
+              </div>
+            )}
             </Suspense>
           </div>
         </main>
@@ -1114,6 +1121,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                   <PostureReports clientId={selectedClient.id} />
                   <FoodDiary clientId={selectedClient.id} />
                   <NutritionTodayCard client={selectedClient} onUpdateClient={handleUpdateClient} />
+                  {isClientUser && <MembershipCard />}
                 </div>
               </div>
             ) : clientTab === 'messages' ? (
