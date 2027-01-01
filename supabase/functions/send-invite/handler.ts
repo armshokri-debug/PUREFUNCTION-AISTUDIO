@@ -23,6 +23,8 @@ export interface SendInviteDeps {
   getUserByToken: (token: string) => Promise<{ id: string } | null>;
   getCoachProfile: (uid: string) => Promise<{ role?: string | null; display_name?: string | null } | null>;
   getOwnedClient: (token: string, clientId: string) => Promise<SendInviteClientRow | null>;
+  /** True only when the server confirms the caller is the active head coach of this client's organization. */
+  isHeadCoachOfClient: (token: string, clientId: string) => Promise<boolean>;
   isClientAccountConfirmed: (clientId: string) => Promise<boolean>;
   getExistingAccount: (email: string) => Promise<{ data: ExistingInviteAccount | null; error: unknown }>;
   generateInviteLink: (email: string, name: string) => Promise<{ hashedToken?: string; userId?: string; error?: { message: string } | null }>;
@@ -54,8 +56,9 @@ export async function handleSendInvite(req: Request, deps: SendInviteDeps): Prom
 
   // Read only via the caller's JWT and recheck ownership, not service-role visibility.
   const client = await deps.getOwnedClient(token, clientId);
-  if (!client || client.coach_id !== uid) {
-    return json(403, { error: 'Only the owning coach may invite this client.' });
+  // The head coach may invite any client in their organization. Ownership does not change.
+  if (!client || (client.coach_id !== uid && !(await deps.isHeadCoachOfClient(token, clientId)))) {
+    return json(403, { error: 'Only the owning coach or the head coach may invite this client.' });
   }
 
   const clientEmail = String(client.email ?? '').trim().toLowerCase();

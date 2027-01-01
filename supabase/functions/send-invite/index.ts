@@ -62,6 +62,15 @@ Deno.serve(async (req) => {
         .maybeSingle();
       return error ? null : data;
     },
+    isHeadCoachOfClient: async (token, clientId) => {
+      // Runs as the caller. The RPC raises 42501 unless they own the client's organization.
+      const caller = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, {
+        global: { headers: { Authorization: `Bearer ${token}` } },
+        auth: { persistSession: false }
+      });
+      const { data, error } = await caller.rpc('pf_list_client_coach_access', { p_client: clientId });
+      return !error && Array.isArray(data);
+    },
     isClientAccountConfirmed: async (clientId) => {
       const { data: profile } = await admin
         .from('profiles')

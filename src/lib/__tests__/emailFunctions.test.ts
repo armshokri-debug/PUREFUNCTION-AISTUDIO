@@ -192,6 +192,7 @@ describe('Route 1: send-invite (client invitation)', () => {
       getCoachProfile: vi.fn(async (uid: string) =>
         uid === 'coach-1' ? { role: 'coach', display_name: 'Coach Armin' } : { role: 'client', display_name: 'Client' }
       ),
+      isHeadCoachOfClient: vi.fn(async (_t: string, _id: string) => false),
       getOwnedClient: vi.fn(async (_t: string, id: string) =>
         id === 'client-1'
           ? { id: 'client-1', email: 'athlete@example.invalid', coach_id: 'coach-1', data: { name: 'Sara Test' } }
@@ -208,6 +209,31 @@ describe('Route 1: send-invite (client invitation)', () => {
       deleteNewUser: vi.fn(async (_id: string) => {})
     };
   };
+
+  it('lets the head coach invite a client owned by another coach, and nobody else', async () => {
+    const other = { id: 'client-2', email: 'other@example.invalid', coach_id: 'someone-else', data: { name: 'Other Client' } };
+    const send = (deps: ReturnType<typeof baseDeps>) => handleSendInvite(
+      postJson('https://fn.local/send-invite', { clientId: 'client-2' }, { Authorization: 'Bearer coach-jwt' }), deps);
+
+    const head = baseDeps();
+    head.getOwnedClient.mockResolvedValue(other);
+    head.isHeadCoachOfClient.mockResolvedValue(true);
+    expect((await send(head)).status).toBe(200);
+    expect(head.isHeadCoachOfClient).toHaveBeenCalledWith('coach-jwt', 'client-2');
+    expect(head.sendEmail).toHaveBeenCalledTimes(1);
+
+    const trainer = baseDeps();
+    trainer.getOwnedClient.mockResolvedValue(other);
+    expect((await send(trainer)).status).toBe(403);
+    expect(trainer.sendEmail).not.toHaveBeenCalled();
+
+    // A client hidden by row access stays refused, even for a head coach.
+    const hidden = baseDeps();
+    hidden.getOwnedClient.mockResolvedValue(null);
+    hidden.isHeadCoachOfClient.mockResolvedValue(true);
+    expect((await send(hidden)).status).toBe(403);
+    expect(hidden.sendEmail).not.toHaveBeenCalled();
+  });
 
   it('enforces method, auth, coach role, and owning-coach RLS isolation', async () => {
     const deps = baseDeps();
