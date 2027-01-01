@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   simulator:
-    if: github.repository == 'purefunctionfitness-lab/PUREFUNCTION-AISTUDIO' && github.ref == 'refs/heads/feat/ios-app-store-preparation'
+    if: github.repository == 'purefunctionfitness-lab/PUREFUNCTION-AISTUDIO' && github.ref == 'refs/heads/feat/ios-app-store-preparation' && github.event.repository.private == false
     runs-on: macos-26
     timeout-minutes: 30
     env:
@@ -94,6 +94,26 @@ jobs:
           print("Recognized synthetic coach workspace in native simulator screenshot.")
           SWIFT
           swift "$RUNNER_TEMP/pf-ocr.swift" "$RUNNER_TEMP/pf-demo-screen.png"
+      - name: Retain synthetic native screenshot for internal review
+        uses: actions/upload-artifact@v4
+        with:
+          name: pf-ios-synthetic-simulator-reference
+          path: ${{ runner.temp }}/pf-demo-screen.png
+          if-no-files-found: error
+          retention-days: 1
+      - name: Compile unsigned physical-device target
+        working-directory: ${{ runner.temp }}/pf-native
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/pf-device-derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          APP="$RUNNER_TEMP/pf-device-derived/Build/Products/Release-iphoneos/App.app"
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist" | grep -Fx com.purefunctionfitness.training
+          /usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms:0' "$APP/Info.plist" | grep -Fx iPhoneOS
+          test -f "$APP/public/index.html"
+          grep -Fq 'ios-demo' "$APP/public/index.html"
+          echo "Unsigned physical-device compilation succeeded; NOT installable or eligible for submission."
       - name: Clean up simulator
         if: always()
         run: |
