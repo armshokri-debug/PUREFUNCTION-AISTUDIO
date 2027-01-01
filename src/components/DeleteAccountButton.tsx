@@ -45,14 +45,14 @@ export const DeleteAccountButton: React.FC<{ onDeleted: () => Promise<void> }> =
       </button>
       {open && (
         <div
-          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-end sm:items-center justify-center sm:p-4"
+          className="pf-sheet-overlay fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-end sm:items-center justify-center sm:p-4"
           onClick={close}
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="delete-account-title"
-            className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 shadow-xl border border-gray-100 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+            className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 shadow-xl border border-gray-100 pf-bottom-sheet pb-[max(1.25rem,env(safe-area-inset-bottom))]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3 mb-4">

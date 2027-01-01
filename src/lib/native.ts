@@ -1,4 +1,5 @@
 import {Capacitor} from '@capacitor/core';
+import {setKeyboardInset} from './keyboardViewport';
 
 /**
  * Native shell integration for the Capacitor iOS/Android builds.
@@ -61,6 +62,11 @@ export async function initNativeShell(): Promise<void> {
       Keyboard.setResizeMode({mode: KeyboardResize.Native}),
       Keyboard.setAccessoryBarVisible({isVisible: true}),
     ]);
+
+    await Keyboard.addListener('keyboardWillShow', (info) => {
+      setKeyboardInset(info.keyboardHeight);
+    });
+    await Keyboard.addListener('keyboardWillHide', () => setKeyboardInset(0));
 
     await App.addListener('backButton', ({canGoBack}) => {
       if (canGoBack) {

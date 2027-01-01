@@ -577,3 +577,14 @@
 @keyframes pf-menu-fade {
   from { opacity: .83; }
 }
+
+/* Keyboard-aware bottom sheets: overlay sits above the iOS keyboard,
+   sheet height caps to the visible viewport and scrolls internally. */
+.pf-sheet-overlay { padding-bottom: var(--pf-keyboard-inset, 0px); }
+.pf-bottom-sheet {
+  max-height: calc(var(--pf-vvh, 100dvh) * 0.92);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scroll-padding-bottom: 96px;
+}

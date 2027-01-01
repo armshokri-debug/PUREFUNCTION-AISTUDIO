@@ -8,6 +8,7 @@ import {
   setMonitorContext
 } from './lib/monitoring';
 import {initNativeShell, isNativeApp} from './lib/native';
+import {initKeyboardViewport} from './lib/keyboardViewport';
 
 // Failure monitoring starts before the first render, so a first-screen crash is
 // recorded too. Everything here is best effort: it never throws and never waits.
@@ -24,6 +25,8 @@ createRoot(document.getElementById('root')!).render(
     <App />
   </SessionProvider>
 );
+
+initKeyboardViewport();
 
 // Native iOS/Android shell (Capacitor). No-op on the web/PWA.
 void initNativeShell();

@@ -162,8 +162,8 @@ export const ExerciseEditorModal: React.FC<Props> = ({ exercise, saveAsCopy = fa
   const shownVideo: ExerciseVideo | undefined = pendingFile ? undefined : video;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center sm:p-4">
-      <div className="bg-white w-full sm:max-w-2xl max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl shadow-xl">
+    <div className="pf-sheet-overlay fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center sm:p-4">
+      <div className="bg-white w-full sm:max-w-2xl pf-bottom-sheet rounded-t-3xl sm:rounded-2xl shadow-xl">
         {/* Header */}
         <div className="sticky top-0 bg-white z-10 flex items-center justify-between px-5 sm:px-6 py-4 border-b border-gray-100">
           <h2 className="text-lg font-bold text-[#111827]">{isNew ? 'New exercise' : saveAsCopy ? 'Save your own copy' : 'Edit exercise'}</h2>
