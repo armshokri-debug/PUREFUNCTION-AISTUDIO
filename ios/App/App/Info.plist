@@ -36,8 +36,6 @@
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
-		<string>UIInterfaceOrientationLandscapeLeft</string>
-		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>
@@ -50,16 +48,10 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Pure Function uses the camera so you and your coach can take progress and assessment photos for your training program.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Pure Function uses the microphone when you record assessment videos so your coach can hear your cues and breathing.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Pure Function lets you choose progress and assessment photos from your library to share with your coach.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Pure Function can save progress photos you take in the app to your photo library.</string>
-	<key>UIBackgroundModes</key>
-	<array>
-		<string>remote-notification</string>
-	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 </dict>
