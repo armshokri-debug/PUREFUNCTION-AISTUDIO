@@ -70,13 +70,23 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
 
   const workout = workoutOn(client, date);
 
+  // If the app stays open past midnight while viewing "today", roll to the new day.
+  useEffect(() => {
+    if (coachMode) return;
+    const t = window.setInterval(() => {
+      const current = todayISO();
+      setDate((d) => (d < current && d === today ? current : d));
+    }, 60_000);
+    return () => window.clearInterval(t);
+  }, [coachMode, today]);
+
   useEffect(() => {
     if (!rest) return;
     const t = window.setInterval(() => {
       const n = Date.now();
       setNow(n);
       if (n >= rest.endsAt) setRest(null);
-    }, 250);
+    }, 500);
     return () => window.clearInterval(t);
   }, [rest]);
 

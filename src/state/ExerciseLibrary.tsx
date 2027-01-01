@@ -68,17 +68,26 @@ export const ExerciseLibraryProvider: React.FC<{ children: React.ReactNode }> = 
     // Do not keep the previous account's exercise cache after a sign-out/user switch.
     setCloudEdits({ edits: {} });
     let cancelled = false;
-    supabase
-      .from('exercises')
-      .select('id, data, owner_id')
-      .then(({ data }) => {
-        if (cancelled || !data) return;
-        const edits: Record<string, Exercise> = {};
-        for (const r of data as { id: string; data: Exercise; owner_id: string | null }[]) {
-          edits[r.id] = { ...r.data, id: r.id, ownerId: r.owner_id ?? undefined };
-        }
-        setCloudEdits({ edits });
-      });
+    const sb = supabase;
+    const loadExercises = (attempt: number) => {
+      sb
+        .from('exercises')
+        .select('id, data, owner_id')
+        .then(({ data, error }) => {
+          if (cancelled) return;
+          if (error || !data) {
+            if (attempt < 2) window.setTimeout(() => { if (!cancelled) loadExercises(attempt + 1); }, 3000);
+            return;
+          }
+          const edits: Record<string, Exercise> = {};
+          for (const r of data as { id: string; data: Exercise; owner_id: string | null }[]) {
+            edits[r.id] = { ...r.data, id: r.id, ownerId: r.owner_id ?? undefined };
+          }
+          // Realtime changes that landed during the fetch win over the snapshot.
+          setCloudEdits((cur) => ({ edits: { ...edits, ...cur.edits } }));
+        });
+    };
+    loadExercises(0);
     const channel = supabase
       .channel('pf-exercises')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'exercises' }, (payload) => {

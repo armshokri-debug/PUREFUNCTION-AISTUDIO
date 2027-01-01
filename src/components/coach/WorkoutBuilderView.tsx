@@ -376,10 +376,16 @@ export const WorkoutBuilderView: React.FC<WorkoutBuilderViewProps> = ({
   const addCustomExercise = async (name: string, fields: CustomExerciseClassification) => {
     if (quickBusy || !customAvailable) return;
     setQuickBusy(true);
+    const startClientId = client.id;
+    const startDate = selectedDate;
     try {
       const exercise = await ensureExercise(name, fields);
       const block = defaultBlockFor(exercise);
       const latestClient = latestClientRef.current;
+      if (!latestClient || latestClient.id !== startClientId || selectedDate !== startDate) {
+        flash('Client or day changed while saving — exercise is in the Library, add it again here.', true);
+        return;
+      }
       const base = workoutOn(latestClient, selectedDate) ?? blankWorkout(selectedDate);
       saveWorkout({ ...base, blocks: [...base.blocks, block] });
       setSearch('');

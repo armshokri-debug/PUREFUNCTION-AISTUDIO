@@ -3,6 +3,7 @@ import { Camera, Trash2, AlertCircle } from 'lucide-react';
 import { ClientProfile } from '../../types';
 import { PHOTO_ACCEPT, preparePhoto } from '../../lib/media';
 import { ClientAvatar } from '../VisualAssets';
+import { capturePhoto, isNativeApp } from '../../lib/native';
 
 /** Client's own avatar in the top bar: tap to add, change or remove their photo. */
 export const ProfilePhotoButton: React.FC<{
@@ -13,8 +14,19 @@ export const ProfilePhotoButton: React.FC<{
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
-  const pick = () => {
+  const pick = async () => {
     setError(null);
+    if (isNativeApp()) {
+      const dataUrl = await capturePhoto('photos');
+      if (dataUrl) {
+        const blob = await (await fetch(dataUrl)).blob();
+        await handleFile(new File([blob], 'profile-photo.jpg', { type: blob.type || 'image/jpeg' }));
+        return;
+      }
+      // Cancelled or denied: fall through to the web picker only if nothing was chosen is
+      // indistinguishable, so stop here rather than opening a second picker.
+      return;
+    }
     input.current?.click();
   };
 
@@ -43,7 +55,7 @@ export const ProfilePhotoButton: React.FC<{
         }}
       />
       <button
-        onClick={() => (client.photoUrl ? setOpen((o) => !o) : pick())}
+        onClick={() => (client.photoUrl ? setOpen((o) => !o) : void pick())}
         className="relative block cursor-pointer"
         aria-label={client.photoUrl ? 'Change profile photo' : 'Add profile photo'}
         title={client.photoUrl ? 'Change profile photo' : 'Add profile photo'}
@@ -64,7 +76,7 @@ export const ProfilePhotoButton: React.FC<{
                 <span>{error}</span>
               </div>
             )}
-            <button onClick={pick} className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm text-[#111827] hover:bg-gray-50 cursor-pointer">
+            <button onClick={() => void pick()} className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm text-[#111827] hover:bg-gray-50 cursor-pointer">
               <Camera className="w-4 h-4" /> {client.photoUrl ? 'Change photo' : 'Add photo'}
             </button>
             {client.photoUrl && (

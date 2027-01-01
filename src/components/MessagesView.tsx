@@ -7,21 +7,31 @@ import { ClientAvatar } from './VisualAssets';
 
 const MAX = 50 * 1024 * 1024;
 
-const Media: React.FC<{ m: Message }> = ({ m }) => {
+const Media: React.FC<{ m: Message }> = React.memo(({ m }) => {
   const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [refresh, setRefresh] = useState(0);
   useEffect(() => {
-    if (m.attachmentPath) mediaUrl(m.attachmentPath).then(setUrl);
-  }, [m.attachmentPath]);
+    let alive = true;
+    if (m.attachmentPath) {
+      mediaUrl(m.attachmentPath)
+        .then((u) => { if (alive) { setUrl(u); if (!u) setFailed(true); } })
+        .catch(() => { if (alive) setFailed(true); });
+    }
+    return () => { alive = false; };
+  }, [m.attachmentPath, refresh]);
   if (!m.attachmentPath) return null;
+  if (failed) return <button type="button" onClick={() => { setFailed(false); setRefresh((r) => r + 1); }} className="text-xs text-gray-500 underline cursor-pointer">Attachment could not load — tap to retry</button>;
   if (!url) return <div className="w-48 h-32 rounded-2xl bg-black/10 animate-pulse" />;
+  const onError = () => { setUrl(null); setRefresh((r) => r + 1); };
   return m.attachmentType === 'video' ? (
-    <video src={url} controls playsInline className="w-56 max-w-full rounded-2xl" />
+    <video src={url} controls playsInline preload="none" onError={onError} className="w-56 max-w-full rounded-2xl" />
   ) : (
     <a href={url} target="_blank" rel="noreferrer">
-      <img src={url} alt="Attachment" className="w-56 max-w-full rounded-2xl" />
+      <img src={url} alt="Attachment" loading="lazy" decoding="async" onError={onError} className="w-56 max-w-full rounded-2xl" />
     </a>
   );
-};
+});
 
 const time = (iso: string) => {
   const d = new Date(iso);
@@ -39,7 +49,7 @@ export const Thread: React.FC<{
   onBack?: () => void;
   data: ReturnType<typeof useMessages>;
 }> = ({ clientId, me, title, subtitle, avatar, onBack, data }) => {
-  const { messages, error, send, markRead } = data;
+  const { messages, error, loading, send, markRead } = data;
   const thread = useMemo(() => messages.filter((m) => m.clientId === clientId), [messages, clientId]);
   const [text, setText] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -86,7 +96,8 @@ export const Thread: React.FC<{
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-5 py-4 space-y-2 bg-[#F7F8FA]">
         {error && <p className="text-sm text-gray-500 text-center py-10">{error}</p>}
-        {!error && !thread.length && <p className="text-sm text-gray-500 text-center py-10">No messages yet.</p>}
+        {!error && loading && !thread.length && <p className="text-sm text-gray-500 text-center py-10">Loading messages…</p>}
+        {!error && !loading && !thread.length && <p className="text-sm text-gray-500 text-center py-10">No messages yet.</p>}
         {thread.map((m) => {
           const mine = m.fromCoach === (me === 'coach');
           return (

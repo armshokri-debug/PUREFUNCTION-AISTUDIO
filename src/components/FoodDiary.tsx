@@ -51,12 +51,19 @@ export function FoodDiary({ clientId, readOnly = false, compact = false, preview
       },()=>scope.current!==requestScope)]);
       return {entries:entries.sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id)),items};
     }
-    const [a, b] = await Promise.all([
-      supabase!.from('food_entries').select('id,date,description,status').eq('client_id', clientId).order('date', { ascending: false }),
-      supabase!.from('food_items').select('id,entry_id,name,kcal,protein').eq('client_id', clientId)
+    const sb = supabase!;
+    const requestScope = scope.current;
+    const [entries, items] = await Promise.all([
+      readCloudRows<Entry>((after, size, count) => {
+        const q = sb.from('food_entries').select('id,date,description,status', count ? { count: 'exact' } : {}).eq('client_id', clientId).order('id').limit(size);
+        return after === null ? q : q.gt('id', after);
+      }, () => scope.current !== requestScope),
+      readCloudRows<Item>((after, size, count) => {
+        const q = sb.from('food_items').select('id,entry_id,name,kcal,protein', count ? { count: 'exact' } : {}).eq('client_id', clientId).order('id').limit(size);
+        return after === null ? q : q.gt('id', after);
+      }, () => scope.current !== requestScope)
     ]);
-    if (a.error || b.error) throw a.error ?? b.error;
-    return { entries: a.data as Entry[], items: b.data as Item[] };
+    return { entries: entries.sort((x, y) => y.date.localeCompare(x.date) || x.id.localeCompare(y.id)), items };
   };
   useEffect(() => {
     let active = true;

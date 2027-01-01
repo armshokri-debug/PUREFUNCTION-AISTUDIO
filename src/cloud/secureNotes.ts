@@ -36,7 +36,7 @@ export function useSecureNotes(client: ClientProfile, update?: (c: ClientProfile
       if (result.error?.code === '42703') result = await query(attributedColumns);
       if (result.error?.code === '42703') result = await query(baseColumns);
       if (result.error) throw result.error;
-      if (active) setSnapshot({ scope, notes: result.data as unknown as CoachNote[], versioned });
+      if (active) { setSnapshot({ scope, notes: result.data as unknown as CoachNote[], versioned }); setError(null); }
     })().catch(() => { if (active) { setSnapshot(undefined); setError('Could not reload notes. Try refreshing.'); } });
     return () => { active = false; };
   }, [actor, client.id, scope, reload]);

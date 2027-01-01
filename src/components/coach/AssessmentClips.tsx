@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Upload, Link2, Loader2, Trash2, AlertCircle } from 'lucide-react';
 import { AssessmentClip, ClientProfile, ExerciseVideo } from '../../types';
 import { VIDEO_ACCEPT, VIDEO_MAX_BYTES, checkVideoFile, formatBytes, parseVideoLink } from '../../lib/media';
@@ -25,10 +25,13 @@ export const AssessmentClips: React.FC<{
   const [error, setError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const name = movement === 'Other' ? custom.trim() : movement;
+  const latest = useRef({ client, clips });
+  useEffect(() => { latest.current = { client, clips }; });
 
-  const add = (video: ExerciseVideo) => {
-    const clip: AssessmentClip = { id: `clip-${Date.now().toString(36)}`, movement: name, angle, video };
-    onUpdateClient({ ...client, clips: [...clips, clip] });
+  const add = (video: ExerciseVideo, movementName = name, clipAngle = angle) => {
+    const clip: AssessmentClip = { id: `clip-${Date.now().toString(36)}`, movement: movementName, angle: clipAngle, video };
+    const cur = latest.current;
+    onUpdateClient({ ...cur.client, clips: [...cur.clips, clip] });
     setLink('');
   };
 
@@ -37,12 +40,13 @@ export const AssessmentClips: React.FC<{
     if (!name) return setError('Name the movement first.');
     setError(null);
     setBusy(true);
-    const check = await checkVideoFile(file, isCloud ? CLOUD_VIDEO_MAX_BYTES : VIDEO_MAX_BYTES);
-    if (!check.ok) {
-      setBusy(false);
-      return setError(check.error);
-    }
+    const capturedName = name;
+    const capturedAngle = angle;
     try {
+      const check = await checkVideoFile(file, isCloud ? CLOUD_VIDEO_MAX_BYTES : VIDEO_MAX_BYTES);
+      if (!check.ok) {
+        return setError(check.error);
+      }
       let video: ExerciseVideo;
       if (isCloud) {
         const src = await uploadClientVideo(client.id, file);
@@ -52,11 +56,12 @@ export const AssessmentClips: React.FC<{
         await saveVideoFile(src, file);
         video = { kind: 'file', src, fileName: file.name, sizeBytes: file.size, durationSec: check.durationSec, addedAt: new Date().toISOString() };
       }
-      add(video);
+      add(video, capturedName, capturedAngle);
     } catch {
       setError(isCloud ? 'Upload failed. Check the connection and try again.' : 'Not enough space on this device for this video.');
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   };
 
   const onLink = () => {
@@ -81,6 +86,7 @@ export const AssessmentClips: React.FC<{
           {[...PROTOCOL, 'Other'].map((m) => (
             <button
               key={m}
+              disabled={busy}
               onClick={() => setMovement(m)}
               className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer ${movement === m ? 'bg-[#111827] text-white' : 'bg-[#F3F4F6] text-[#111827]'}`}
             >
@@ -92,7 +98,7 @@ export const AssessmentClips: React.FC<{
           {movement === 'Other' && (
             <input value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="Movement name" aria-label="Movement name" className={`${field} flex-1 min-w-[160px]`} />
           )}
-          <select value={angle} onChange={(e) => setAngle(e.target.value as AssessmentClip['angle'])} aria-label="Camera angle" className={field}>
+          <select disabled={busy} value={angle} onChange={(e) => setAngle(e.target.value as AssessmentClip['angle'])} aria-label="Camera angle" className={field}>
             {ANGLES.map((a) => (
               <option key={a} value={a}>
                 {a} view
@@ -122,7 +128,7 @@ export const AssessmentClips: React.FC<{
           </button>
           <div className="flex gap-2">
             <input value={link} onChange={(e) => setLink(e.target.value)} placeholder="…or paste a link" aria-label="Video link" className={`${field} flex-1 min-w-0`} />
-            <button onClick={onLink} aria-label="Add link" className="px-3 rounded-xl border border-gray-200 cursor-pointer">
+            <button onClick={onLink} disabled={busy} aria-label="Add link" className="px-3 rounded-xl border border-gray-200 cursor-pointer">
               <Link2 className="w-4 h-4" />
             </button>
           </div>

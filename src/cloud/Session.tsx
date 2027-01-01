@@ -129,8 +129,16 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       .eq('id', s.user.id)
       .maybeSingle();
     if (request !== profileRequest.current || resetPending.current || resetCompleted.current) return null;
-    if (error || !data || !['coach', 'client'].includes(data.role)) {
-      reportFailure({ category: 'auth', code: error ? monitorCodeFromSql(error.code) : 'profile-missing', kind: 'AuthError' });
+    if (error) {
+      // A transient load failure is not "your coach hasn't added you".
+      reportFailure({ category: 'auth', code: monitorCodeFromSql(error.code), kind: 'AuthError' });
+      setMonitorContext({ role: 'unknown' }); setProfile(null);
+      setNotice('Could not load your account. Check your connection and sign in again.');
+      setStatus('signed-out');
+      return 'Could not load your account. Check your connection and try again.';
+    }
+    if (!data || !['coach', 'client'].includes(data.role)) {
+      reportFailure({ category: 'auth', code: 'profile-missing', kind: 'AuthError' });
       setMonitorContext({ role: 'unknown' }); setProfile(null);
       setStatus('no-access');
       return null;
@@ -296,7 +304,11 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setSession(data.session);
       void loadProfile(data.session);
     };
-    void start();
+    void start().catch(() => {
+      if (!active) return;
+      setNotice('Something went wrong loading the app. Check your connection and sign in again.');
+      setStatus('signed-out');
+    });
     const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
       if (!active || inviteVerifying.current || recoveryLinkToken.current !== null || recoveryVerifying.current || recoveryLoginRequired.current || (event === 'SIGNED_IN' && loginPending.current)) return;
       if (event === 'SIGNED_OUT') {

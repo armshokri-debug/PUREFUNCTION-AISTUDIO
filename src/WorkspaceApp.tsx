@@ -1,6 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CoachAccounts } from './components/coach/CoachAccounts';
-import { FoodDiary } from './components/FoodDiary';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { PostureReports } from './components/PostureReports';
 import { supabase } from './cloud/supabase';
 import { publishWorkspaceChange, refreshTarget, startLiveSync } from './cloud/liveSync';
@@ -9,8 +7,6 @@ import { useSession, Profile } from './cloud/Session';
 import { LoadingScreen } from './cloud/AuthScreen';
 import { ClientsStore, SyncState, useCloudClientsStore } from './cloud/useClientsStore';
 import { ExerciseLibraryProvider } from './state/ExerciseLibrary';
-import { ReferView } from './components/client/ReferView';
-import { ReferralsPanel } from './components/coach/ReferralsPanel';
 import { deleteClientRemote } from './cloud/deleteClient';
 import { DeleteAccountButton } from './components/DeleteAccountButton';
 import {
@@ -57,9 +53,6 @@ import {
 import { ClientAvatar, PureFunctionLogo } from './components/VisualAssets';
 import { ClientsView } from './components/coach/ClientsView';
 import { ClientDetail } from './components/coach/ClientDetail';
-import { ProgramsView } from './components/coach/ProgramsView';
-import { ProgramTemplates } from './components/coach/ProgramTemplates';
-import { TrainerProgramLibrary } from './components/coach/TrainerProgramLibrary';
 import { CoachMessages, ClientMessages, useUnreadCount } from './components/MessagesView';
 import { ProgramTemplate, applyProgramTemplate, copyTemplateWorkoutToClient } from './lib/programTemplates';
 import {
@@ -72,14 +65,24 @@ import {
 import { canCreateTestClient, createTestClient } from './lib/testClient';
 import { NutritionTodayCard } from './components/NutritionPanel';
 import { CoachNotesCard } from './components/client/CoachNotesCard';
-import { ExerciseLibraryView } from './components/coach/ExerciseLibraryView';
 import { InstallCard } from './components/client/InstallCard';
 import { ClientTodayView } from './components/client/ClientTodayView';
-import { ClientProgressView } from './components/client/ClientProgressView';
 import { ClientWorkspaceNavigation } from './components/coach/ClientWorkspaceNavigation';
 import { ClientTrainingContext } from './components/coach/ClientTrainingContext';
 import { GoalsPanel } from './components/coach/GoalsPanel';
 import { useNavigationEntrance } from './lib/useNavigationEntrance';
+import { hapticTap } from './lib/native';
+
+const CoachAccounts = lazy(() => import('./components/coach/CoachAccounts').then(m => ({ default: m.CoachAccounts })));
+const FoodDiary = lazy(() => import('./components/FoodDiary').then(m => ({ default: m.FoodDiary })));
+const ReferView = lazy(() => import('./components/client/ReferView').then(m => ({ default: m.ReferView })));
+const ReferralsPanel = lazy(() => import('./components/coach/ReferralsPanel').then(m => ({ default: m.ReferralsPanel })));
+const ProgramsView = lazy(() => import('./components/coach/ProgramsView').then(m => ({ default: m.ProgramsView })));
+const ProgramTemplates = lazy(() => import('./components/coach/ProgramTemplates').then(m => ({ default: m.ProgramTemplates })));
+const TrainerProgramLibrary = lazy(() => import('./components/coach/TrainerProgramLibrary').then(m => ({ default: m.TrainerProgramLibrary })));
+const ExerciseLibraryView = lazy(() => import('./components/coach/ExerciseLibraryView').then(m => ({ default: m.ExerciseLibraryView })));
+const ClientProgressView = lazy(() => import('./components/client/ClientProgressView').then(m => ({ default: m.ClientProgressView })));
+const tabFallback = <p role="status" className="text-sm text-gray-500 py-10 text-center">Loading…</p>;
 
 const COACH_NAV_ITEMS: {
   id: CoachTab;
@@ -424,7 +427,10 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
     const fetchJoined = async () => {
       if (document.visibilityState === 'hidden') return;
       const { data, error } = await supabase!.rpc('pf_joined_client_ids');
-      if (!cancelled) setJoinedIds(error || !data ? undefined : new Set(data as string[]));
+      if (cancelled) return;
+      if (error || !data) { setJoinedIds(undefined); return; }
+      const next = new Set(data as string[]);
+      setJoinedIds((cur) => (cur && cur.size === next.size && [...next].every((id) => cur.has(id)) ? cur : next));
     };
     void fetchJoined();
     window.addEventListener('focus', fetchJoined);
@@ -717,6 +723,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                   <button
                     key={item.id}
                     onClick={() => {
+                      void hapticTap();
                       if (item.id === 'clients') setClientOpen(false);
                       setCoachTab(item.id);
                     }}
@@ -921,7 +928,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
               ] as const).map((t) => {
                 const Icon = t.icon;
                 const active = clientTab === t.id;
-                return <button key={t.id} type="button" onClick={() => setClientTab(t.id)} aria-current={active?'page':undefined} className={`pf-client-nav-item relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 py-2 rounded-full text-[11px] font-semibold pf-navigation-action cursor-pointer ${clientPreviewFrame?'':'md:w-full md:gap-1 md:rounded-2xl lg:rounded-full lg:flex-row lg:justify-start lg:gap-3 lg:px-4 lg:py-2.5 lg:text-sm'} ${active?'pf-client-nav-selected':'text-gray-200 hover:bg-white/10'}`}>
+                return <button key={t.id} type="button" onClick={() => { void hapticTap(); setClientTab(t.id); }} aria-current={active?'page':undefined} className={`pf-client-nav-item relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 py-2 rounded-full text-[11px] font-semibold pf-navigation-action cursor-pointer ${clientPreviewFrame?'':'md:w-full md:gap-1 md:rounded-2xl lg:rounded-full lg:flex-row lg:justify-start lg:gap-3 lg:px-4 lg:py-2.5 lg:text-sm'} ${active?'pf-client-nav-selected':'text-gray-200 hover:bg-white/10'}`}>
                   <Icon className="w-4 h-4 shrink-0"/>
                   <span>{t.label}</span>
                   {t.id==='messages'&&unreadCount>0&&<span aria-label={`${unreadCount} unread messages`} className="absolute top-0 right-1 min-w-5 h-5 px-1 rounded-full bg-[#FFC809] text-[#111827] font-bold text-[10px]">{unreadCount>99?'99+':unreadCount}</span>}
@@ -948,6 +955,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
       {role === 'coach' ? (
         <main ref={entrance} data-pf-page-panel={coachTab} className="pf-coach-main flex-1 min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-12">
           <div className="px-3 sm:px-5 lg:px-6 py-4 sm:py-5">
+            <Suspense fallback={tabFallback}>
             {signOutWarning && (
               <div role="alert" className="mb-4 rounded-2xl border border-red-200 bg-red-50 p-4 flex flex-wrap items-center justify-between gap-3 text-sm text-red-800">
                 <span>Changes have not finished saving to the cloud. Signing out now could lose recent edits.</span>
@@ -1046,6 +1054,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
             )}
 
             {coachTab === 'messages' && <CoachMessages clients={clients} initialClientId={clientOpen ? selectedClient?.id : undefined} />}
+            </Suspense>
           </div>
         </main>
       ) : (
@@ -1058,6 +1067,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 : 'max-w-xl md:max-w-3xl lg:max-w-7xl mx-auto w-full min-w-0'
             }
           >
+            <Suspense fallback={tabFallback}>
             {clientUsesSidebar && selectedClient && <div className="hidden md:flex items-center justify-end mb-2"><ProfilePhotoButton client={selectedClient} onUpdateClient={handleUpdateClient} /></div>}
             {role === 'client' && !clientPreviewFrame && <InstallCard />}
             {signOutWarning && (
@@ -1113,6 +1123,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
             ) : (
               <ClientProgressView client={selectedClient} onUpdateClient={handleUpdateClient} wide={!clientPreviewFrame} />
             )}
+            </Suspense>
           </div>
         </main>
       )}
@@ -1129,6 +1140,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
               <button
                 key={item.id}
                 onClick={() => {
+                  void hapticTap();
                   if (item.id === 'clients') setClientOpen(false);
                   setCoachTab(item.id);
                 }}
