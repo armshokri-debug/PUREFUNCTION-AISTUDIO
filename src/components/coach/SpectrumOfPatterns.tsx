@@ -152,7 +152,7 @@ export const SpectrumOfPatterns: React.FC<{
                       {pat.code} · {pat.label}
                     </div>
                     {evaluation.measuredCount > 0 && (
-                      <div className="text-[10px] font-semibold opacity-80 mt-0.5">
+                      <div className="text-[11px] font-semibold opacity-80 mt-0.5">
                         Score: {scoreText} / {evaluation.measuredCount}
                       </div>
                     )}

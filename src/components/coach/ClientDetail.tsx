@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { PostureReports } from '../PostureReports';
 import { ArrowLeft } from 'lucide-react';
 import { ClientProfile, ClientSection, Exercise } from '../../types';
@@ -13,7 +13,8 @@ import { GoalsPanel } from './GoalsPanel';
 import { NotesPanel } from './NotesPanel';
 import { WorkoutHistory } from './WorkoutHistory';
 import { BodyLab } from '../BodyLab';
-import { NutritionPanel } from '../NutritionPanel';
+// Lazy: NutritionPanel pulls the food diary + local food catalog; keep it out of the client-page chunk.
+const NutritionPanel = lazy(() => import('../NutritionPanel').then((m) => ({ default: m.NutritionPanel })));
 import { AssessmentSummary } from './AssessmentSummary';
 import { SpectrumOfPatterns } from './SpectrumOfPatterns';
 import { ClientWorkspaceNavigation } from './ClientWorkspaceNavigation';
@@ -168,7 +169,7 @@ export const ClientDetail: React.FC<{
 
         {section === 'progression' && <ProgressView clients={one} client={client} onSelectClientId={noop} onUpdateClient={onUpdateClient} />}
 
-        {section === 'nutrition' && <NutritionPanel client={client} onUpdateClient={onUpdateClient} />}
+        {section === 'nutrition' && (<Suspense fallback={<div className="py-10 text-center text-sm text-gray-500">Loading nutrition…</div>}><NutritionPanel client={client} onUpdateClient={onUpdateClient} /></Suspense>)}
       </div>
     </div>
   );

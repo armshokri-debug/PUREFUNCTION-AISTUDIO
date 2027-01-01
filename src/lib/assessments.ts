@@ -6,16 +6,25 @@ import { estimated1RM, parseISODate, todayISO } from './workouts';
  * Freezes the client's current assessment values as a dated record.
  * Saving again on the same day replaces that day's record (the coach corrected something).
  */
+/** Week number an assessment saved on `date` gets: whole weeks since the
+ * client's first saved assessment (0 when there is none yet). Single source
+ * for both the saved snapshot and the week shown while assessing. */
+export function assessmentWeekFor(client: ClientProfile, date: string = todayISO()): number {
+  const first = [...(client.assessments ?? [])]
+    .filter((a) => a.date !== date)
+    .sort((a, b) => a.date.localeCompare(b.date))[0];
+  return first
+    ? Math.max(0, Math.round((parseISODate(date).getTime() - parseISODate(first.date).getTime()) / (7 * 86400000)))
+    : 0;
+}
+
 export function saveAssessment(
   client: ClientProfile,
   values: Omit<AssessmentSnapshot, 'id' | 'date' | 'week'>,
   date: string = todayISO()
 ): ClientProfile {
   const list = (client.assessments ?? []).filter((a) => a.date !== date);
-  const first = [...list].sort((a, b) => a.date.localeCompare(b.date))[0];
-  const week = first
-    ? Math.max(0, Math.round((parseISODate(date).getTime() - parseISODate(first.date).getTime()) / (7 * 86400000)))
-    : 0;
+  const week = assessmentWeekFor(client, date);
   const sameDay = (client.assessments ?? []).find((a) => a.date === date);
   const snapshot: AssessmentSnapshot = {
     id: `as-${date}`,

@@ -14,6 +14,7 @@ import { saveVideoFile } from '../../lib/videoStore';
 import { isCloud } from '../../cloud/supabase';
 import { CLOUD_VIDEO_MAX_BYTES, uploadExerciseVideo } from '../../cloud/videos';
 import { ExerciseVideoPlayer } from '../ExerciseMedia';
+import { useDialog } from '../../lib/useDialog';
 
 interface Props {
   /** Existing exercise to edit, or null to create a new one. */
@@ -32,6 +33,8 @@ const labelCls = 'block text-xs font-medium text-gray-600 mb-1.5';
 type PendingFile = { file: File; durationSec: number; previewUrl: string };
 
 export const ExerciseEditorModal: React.FC<Props> = ({ exercise, saveAsCopy = false, onSave, onDelete, onClose }) => {
+  const [saving, setSaving] = useState(false);
+  const dialogRef = useDialog(onClose, !saving);
   const isNew = !exercise;
   const [name, setName] = useState(exercise?.name ?? '');
   const [bodyPart, setBodyPart] = useState<Exercise['bodyPart']>(exercise?.bodyPart ?? 'Lower');
@@ -53,7 +56,6 @@ export const ExerciseEditorModal: React.FC<Props> = ({ exercise, saveAsCopy = fa
   const [pendingFile, setPendingFile] = useState<PendingFile | null>(null);
   const [checking, setChecking] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -174,7 +176,7 @@ export const ExerciseEditorModal: React.FC<Props> = ({ exercise, saveAsCopy = fa
 
   return (
     <div className="pf-sheet-overlay fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center sm:p-4">
-      <div className="bg-white w-full sm:max-w-2xl pf-bottom-sheet rounded-t-3xl sm:rounded-2xl shadow-xl">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={isNew ? 'New exercise' : saveAsCopy ? 'Save your own copy' : 'Edit exercise'} className="bg-white w-full sm:max-w-2xl pf-bottom-sheet rounded-t-3xl sm:rounded-2xl shadow-xl">
         {/* Header */}
         <div className="sticky top-0 bg-white z-10 flex items-center justify-between px-5 sm:px-6 py-4 border-b border-gray-100">
           <h2 className="text-lg font-bold text-[#111827]">{isNew ? 'New exercise' : saveAsCopy ? 'Save your own copy' : 'Edit exercise'}</h2>

@@ -145,7 +145,7 @@ export const ExerciseThumb: React.FC<{
             </span>
           </div>
           {video.durationSec ? (
-            <span className="absolute bottom-1.5 right-1.5 text-[10px] font-medium text-white bg-black/60 px-1.5 py-0.5 rounded">
+            <span className="absolute bottom-1.5 right-1.5 text-[11px] font-medium text-white bg-black/60 px-1.5 py-0.5 rounded">
               {formatDuration(video.durationSec)}
             </span>
           ) : null}

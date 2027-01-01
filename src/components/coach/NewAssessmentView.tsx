@@ -1,4 +1,4 @@
-import { parseVisceralFatLevel, saveAssessment } from '../../lib/assessments';
+import { assessmentWeekFor, parseVisceralFatLevel, saveAssessment } from '../../lib/assessments';
 import { AssessmentClips } from './AssessmentClips';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -100,7 +100,7 @@ export const NewAssessmentView: React.FC<NewAssessmentViewProps> = ({
 }) => {
   // Default to Step 3 (Range of Motion) or Step 1 (Body Comp) — let's start at Step 1 with 1-click access to all 6 steps
   const [activeStep, setActiveStep] = useState<number>(1);
-  const [assessmentWeek, setAssessmentWeek] = useState<string>('Week 0');
+  const currentAssessmentWeek = assessmentWeekFor(client);
   const [savedToast, setSavedToast] = useState<string | null>(null);
   const [newMovementName, setNewMovementName] = useState('');
   const [activeVideoIndex, setActiveVideoIndex] = useState(0);
@@ -332,17 +332,8 @@ export const NewAssessmentView: React.FC<NewAssessmentViewProps> = ({
               <ChevronDown className="w-4 h-4 text-gray-400 absolute right-0 pointer-events-none" />
             </div>
             <span>·</span>
-            <select
-              value={assessmentWeek}
-              onChange={(e) => setAssessmentWeek(e.target.value)}
-              className="bg-transparent font-normal text-gray-500 hover:text-[#111827] focus:outline-none cursor-pointer"
-              aria-label="Select Assessment Week"
-            >
-              <option value="Week 0">Week 0</option>
-              <option value="Week 4">Week 4</option>
-              <option value="Week 8">Week 8</option>
-              <option value="Week 12">Week 12</option>
-            </select>
+            {/* Week is derived from the first saved assessment date (see saveAssessment), not chosen. */}
+            <span className="font-normal text-gray-500">Week {currentAssessmentWeek}</span>
           </div>
         </div>
 

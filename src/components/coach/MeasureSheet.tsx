@@ -4,6 +4,7 @@ import { AssessmentSnapshot, ClientProfile, Goal } from '../../types';
 import { ComparisonRow } from '../../lib/assessments';
 import { addDays, formatDate, todayISO } from '../../lib/workouts';
 import { WEIGHT_UNIT, lbToKg, roundLb } from '../../lib/units';
+import { useDialog } from '../../lib/useDialog';
 
 /**
  * One measure from an assessment: write the coach's note for that assessment,
@@ -16,6 +17,7 @@ export const MeasureSheet: React.FC<{
   onSave: (c: ClientProfile) => void;
   onClose: () => void;
 }> = ({ row, assessment, client, onSave, onClose }) => {
+  const dialogRef = useDialog(onClose);
   const existing = client.goals?.find((g) => g.metricKey === row.key);
   const current = row.after;
   const isWeight = row.unit === WEIGHT_UNIT || row.unit === 'kg';
@@ -72,6 +74,8 @@ export const MeasureSheet: React.FC<{
   return (
     <div className="pf-sheet-overlay fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center sm:p-4" onClick={onClose}>
       <div
+        ref={dialogRef}
+        aria-modal="true"
         className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 shadow-xl pf-bottom-sheet pb-[max(1.25rem,env(safe-area-inset-bottom))]"
         onClick={(e) => e.stopPropagation()}
         role="dialog"

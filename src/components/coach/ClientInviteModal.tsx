@@ -16,6 +16,7 @@ import { isCloud } from '../../cloud/supabase';
 import { sendInviteEmailResult, type SendInviteErrorKind } from '../../cloud/email';
 import { duplicateClientEmailMessage, findDuplicateClientByEmail } from '../../lib/clients';
 import { formatDate, localDateOf } from '../../lib/workouts';
+import { useDialog } from '../../lib/useDialog';
 
 export const INVITE_EXPIRY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -63,6 +64,7 @@ export const ClientInviteModal: React.FC<{
   onInviteSent,
   onClose
 }) => {
+  const dialogRef = useDialog(onClose);
   const [name, setName] = useState(client.name);
   const [email, setEmail] = useState(client.email);
   const [phaseValue, setPhaseValue] = useState<string>(
@@ -190,6 +192,7 @@ export const ClientInviteModal: React.FC<{
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="client-modal-title"
