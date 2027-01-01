@@ -7,6 +7,7 @@ import {
   installGlobalErrorMonitoring,
   setMonitorContext
 } from './lib/monitoring';
+import {initNativeShell, isNativeApp} from './lib/native';
 
 // Failure monitoring starts before the first render, so a first-screen crash is
 // recorded too. Everything here is best effort: it never throws and never waits.
@@ -24,8 +25,12 @@ createRoot(document.getElementById('root')!).render(
   </SessionProvider>
 );
 
-// Offline shell + installability. Production only, so development never serves stale files.
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
+// Native iOS/Android shell (Capacitor). No-op on the web/PWA.
+void initNativeShell();
+
+// Offline shell + installability. Production web only — the native app ships
+// its bundle locally and must not register a service worker.
+if (!isNativeApp() && 'serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {
       /* not available (private mode, http): the app works without it */
