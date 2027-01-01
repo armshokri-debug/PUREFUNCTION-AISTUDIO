@@ -13,7 +13,7 @@ export function WeeklyProgress({client}:{client:ClientProfile}) {
       <span className="font-semibold text-sm tabular-nums">{scheduled?Math.round(completed/scheduled*100)+'%':'—'}</span>
     </div>
     {scheduled===0?<p className="text-sm text-gray-500">No workouts due in the last six weeks.</p>:<><p className="text-xs text-gray-500 mb-3">{completed} of {scheduled} due workouts completed</p><div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-      {weeks.map(w=><div key={w.from} className="text-center min-w-0"><span className="text-xs tabular-nums">{w.scheduled?w.completed+'/'+w.scheduled:'—'}</span><div className="mt-1 h-16 bg-gray-100 rounded-lg flex items-end overflow-hidden">{w.percent!==null&&<div className="w-full bg-[#FFC809]" style={{height:w.percent+'%'}}/>}</div><span className="text-[10px] text-gray-500">{formatDate(w.from)}</span></div>)}
+      {weeks.map(w=><div key={w.from} className="text-center min-w-0"><span className="text-xs tabular-nums">{w.scheduled?w.completed+'/'+w.scheduled:'—'}</span><div className="mt-1 h-16 bg-gray-100 rounded-lg flex items-end overflow-hidden">{w.percent!==null&&<div className="w-full bg-[#FFC809]" style={{height:w.percent+'%'}}/>}</div><span className="text-[11px] text-gray-500">{formatDate(w.from)}</span></div>)}
     </div></>}
   </section>;
 }

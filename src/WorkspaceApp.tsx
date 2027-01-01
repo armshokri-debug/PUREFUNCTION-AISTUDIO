@@ -63,7 +63,6 @@ import {
   type WorkoutSelectionPair
 } from './lib/workoutSelection';
 import { canCreateTestClient, createTestClient } from './lib/testClient';
-import { NutritionTodayCard } from './components/NutritionPanel';
 import { CoachNotesCard } from './components/client/CoachNotesCard';
 import { InstallCard } from './components/client/InstallCard';
 import { ClientTodayView } from './components/client/ClientTodayView';
@@ -75,6 +74,7 @@ import { hapticTap } from './lib/native';
 
 const CoachAccounts = lazy(() => import('./components/coach/CoachAccounts').then(m => ({ default: m.CoachAccounts })));
 const FoodDiary = lazy(() => import('./components/FoodDiary').then(m => ({ default: m.FoodDiary })));
+const NutritionTodayCard = lazy(() => import('./components/NutritionPanel').then(m => ({ default: m.NutritionTodayCard })));
 const ReferView = lazy(() => import('./components/client/ReferView').then(m => ({ default: m.ReferView })));
 const ReferralsPanel = lazy(() => import('./components/coach/ReferralsPanel').then(m => ({ default: m.ReferralsPanel })));
 const ProgramsView = lazy(() => import('./components/coach/ProgramsView').then(m => ({ default: m.ProgramsView })));
@@ -729,7 +729,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                     }}
                     title={item.label}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`w-full flex items-center justify-center lg:justify-between px-1 lg:px-4 py-2 lg:py-2.5 rounded-2xl lg:rounded-full text-[10px] lg:text-sm pf-navigation-action cursor-pointer ${
+                    className={`w-full flex items-center justify-center lg:justify-between px-1 lg:px-4 py-2 lg:py-2.5 rounded-2xl lg:rounded-full text-[11px] lg:text-sm pf-navigation-action cursor-pointer ${
                       isActive
                         ? 'pf-sidebar-selected text-white font-semibold'
                         : 'pf-sidebar-link text-gray-200 font-medium'
@@ -745,7 +745,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                         <span className="lg:hidden">{item.shortLabel}</span>
                         <span className="hidden lg:inline">{item.label}</span>
                       {item.id === 'messages' && unreadCount > 0 && (
-                        <span aria-label={`${unreadCount} unread messages`} className="inline-flex min-w-5 h-5 px-1 rounded-full bg-[#FFC809] text-[#111827] font-bold text-[10px] items-center justify-center">{unreadCount > 99 ? '99+' : unreadCount}</span>
+                        <span aria-label={`${unreadCount} unread messages`} className="inline-flex min-w-5 h-5 px-1 rounded-full bg-[#FFC809] text-[#111827] font-bold text-[11px] items-center justify-center">{unreadCount > 99 ? '99+' : unreadCount}</span>
                       )}
                       </span>
                     </div>
@@ -780,7 +780,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
             {!profile && <div className="bg-gray-300/75 p-1 rounded-xl grid grid-cols-1 lg:grid-cols-2 gap-1">
               <button
                 onClick={() => setRole('coach')}
-                className="py-1.5 rounded-lg text-[10px] lg:text-xs font-semibold transition-colors cursor-pointer bg-white text-[#111827] shadow-2xs"
+                className="py-1.5 rounded-lg text-[11px] lg:text-xs font-semibold transition-colors cursor-pointer bg-white text-[#111827] shadow-2xs"
               >
                 Coach
               </button>
@@ -788,7 +788,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 onClick={() => setRole('client')}
                 disabled={!canPreviewClient}
                 title={profile ? "Preview this client's app" : undefined}
-                className="py-1.5 rounded-lg text-[10px] lg:text-xs font-medium text-[#1F2937] hover:text-[#111827] disabled:opacity-40 transition-colors cursor-pointer"
+                className="py-1.5 rounded-lg text-[11px] lg:text-xs font-medium text-[#1F2937] hover:text-[#111827] disabled:opacity-40 transition-colors cursor-pointer"
               >
                 Client
               </button>
@@ -931,7 +931,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                 return <button key={t.id} type="button" onClick={() => { void hapticTap(); setClientTab(t.id); }} aria-current={active?'page':undefined} className={`pf-client-nav-item relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 py-2 rounded-full text-[11px] font-semibold pf-navigation-action cursor-pointer ${clientPreviewFrame?'':'md:w-full md:gap-1 md:rounded-2xl lg:rounded-full lg:flex-row lg:justify-start lg:gap-3 lg:px-4 lg:py-2.5 lg:text-sm'} ${active?'pf-client-nav-selected':'text-gray-200 hover:bg-white/10'}`}>
                   <Icon className="w-4 h-4 shrink-0"/>
                   <span>{t.label}</span>
-                  {t.id==='messages'&&unreadCount>0&&<span aria-label={`${unreadCount} unread messages`} className="absolute top-0 right-1 min-w-5 h-5 px-1 rounded-full bg-[#FFC809] text-[#111827] font-bold text-[10px]">{unreadCount>99?'99+':unreadCount}</span>}
+                  {t.id==='messages'&&unreadCount>0&&<span aria-label={`${unreadCount} unread messages`} className="absolute top-0 right-1 min-w-5 h-5 px-1 rounded-full bg-[#FFC809] text-[#111827] font-bold text-[11px]">{unreadCount>99?'99+':unreadCount}</span>}
                   {active&&!clientPreviewFrame&&<span aria-hidden="true" className="hidden lg:block ml-auto w-2 h-2 rounded-full bg-[#FFC809] shrink-0"/>}
                 </button>;
               })}
@@ -942,7 +942,7 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
               <ClientAvatar name={selectedClient.name} photoUrl={selectedClient.photoUrl} size="sm"/>
               <div className="hidden lg:block min-w-0"><p className="text-xs font-semibold truncate">{selectedClient.name}</p><p className="text-[11px] text-gray-300">Client</p></div>
             </div>}
-            <button type="button" onClick={()=>setClientPreviewFrame(true)} title="Toggle mobile frame preview on desktop" className="min-h-[44px] flex flex-col lg:flex-row items-center justify-center lg:justify-start gap-1 lg:gap-2 lg:px-2 text-[10px] lg:text-xs text-gray-200 rounded-xl hover:bg-white/10 cursor-pointer"><Smartphone className="w-4 h-4"/><span>Phone frame</span></button>
+            <button type="button" onClick={()=>setClientPreviewFrame(true)} title="Toggle mobile frame preview on desktop" className="min-h-[44px] flex flex-col lg:flex-row items-center justify-center lg:justify-start gap-1 lg:gap-2 lg:px-2 text-[11px] lg:text-xs text-gray-200 rounded-xl hover:bg-white/10 cursor-pointer"><Smartphone className="w-4 h-4"/><span>Phone frame</span></button>
             {!profile&&<button type="button" onClick={()=>setRole('coach')} className="min-h-[44px] rounded-xl bg-white/10 text-xs font-semibold">Coach</button>}
             {profile&&<div className="flex flex-col lg:flex-row items-center justify-between gap-1 lg:px-2"><SyncBadge sync={sync} railOnTablet/><button type="button" aria-label="Sign out" title="Sign out" onClick={()=>void handleSignOut()} disabled={signingOut} className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-gray-200 hover:bg-white/10 disabled:opacity-50"><LogOut className="w-4 h-4"/></button></div>}
           </div>}
@@ -1157,11 +1157,11 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
                     <span className="w-1.5 h-1.5 rounded-full bg-[#FFC809] absolute -top-0.5 -right-1.5" />
                   )}
                 </div>
-                <span className="text-[10px] mt-0.5 truncate max-w-full px-0.5">
+                <span className="text-[11px] mt-0.5 truncate max-w-full px-0.5">
                   {item.shortLabel}
                 </span>
                 {item.id === 'messages' && unreadCount > 0 && (
-                  <span aria-label={`${unreadCount} unread messages`} className="absolute top-0 right-1 rounded-full bg-[#FFC809] text-[#111827] min-w-5 h-5 px-1 text-[10px] font-bold">{unreadCount > 99 ? '99+' : unreadCount}</span>
+                  <span aria-label={`${unreadCount} unread messages`} className="absolute top-0 right-1 rounded-full bg-[#FFC809] text-[#111827] min-w-5 h-5 px-1 text-[11px] font-bold">{unreadCount > 99 ? '99+' : unreadCount}</span>
                 )}
               </button>
             );

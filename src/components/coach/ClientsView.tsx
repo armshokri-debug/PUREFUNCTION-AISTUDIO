@@ -14,6 +14,7 @@ import { ClientActionMenu } from './ClientActionMenu';
 import { ClientWorkspaceNavigation } from './ClientWorkspaceNavigation';
 import { ClientDeleteModal, type DeleteClientOutcome } from './ClientDeleteModal';
 import { ClientProfile, ClientSection } from '../../types';
+import { useDialog } from '../../lib/useDialog';
 import { ClientAvatar } from '../VisualAssets';
 import { CoachDashboard } from './CoachDashboard';
 import type { RosterDashboardProjection } from '../../lib/coachDashboard';
@@ -111,6 +112,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const addClientDialogRef = useDialog(() => setIsAddModalOpen(false), true, isAddModalOpen);
   const [newName, setNewName] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newPhase, setNewPhase] = useState<string>('1-Reposition');
@@ -687,6 +689,10 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
           onClick={() => setIsAddModalOpen(false)}
         >
           <div
+            ref={addClientDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Add New Client"
             className="bg-white rounded-t-3xl sm:rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-xl border border-gray-100 pf-bottom-sheet pb-[max(1.25rem,env(safe-area-inset-bottom))]"
             onClick={(e) => e.stopPropagation()}
           >

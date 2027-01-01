@@ -25,7 +25,7 @@ function PerformanceSpark({points,label}:{points:Point[];label:string}){
       <polyline points={line} fill="none" stroke="#DAA400" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round"/>
       {xy.map(([x,y],i)=><circle key={i} cx={x} cy={y} r="3.5" fill="#FFC809" stroke="white" strokeWidth="1.5"><title>{formatDate(points[i].date)}: {points[i].value} lb</title></circle>)}
     </svg>
-    <figcaption className="flex justify-between gap-2 text-[10px] text-gray-500"><span>{formatDate(points[0].date)}</span><span>{formatDate(points.at(-1)!.date)}</span></figcaption>
+    <figcaption className="flex justify-between gap-2 text-[11px] text-gray-500"><span>{formatDate(points[0].date)}</span><span>{formatDate(points.at(-1)!.date)}</span></figcaption>
   </figure>;
 }
 
@@ -66,7 +66,7 @@ export function ClientOverview({client,onSelect}:{client:ClientProfile;onSelect:
         <span className="pf-reference-ring"><b>{target??'—'}</b><small>kcal target</small></span>
         <span className="pf-reference-macros">{macros.map(([label,v])=><span key={label}><span><span>{label}</span><b>{valid(v)?v+' g':'—'}</b></span><span className="pf-reference-track"><span style={{width:(valid(v)&&macroTotal?v/macroTotal*100:0)+'%'}}/></span></span>)}</span>
       </button>
-      <p className="text-[10px] text-gray-500 mt-auto">Prescribed targets · relative macro grams</p>
+      <p className="text-[11px] text-gray-500 mt-auto">Prescribed targets · relative macro grams</p>
     </section>
   </div>;
 }

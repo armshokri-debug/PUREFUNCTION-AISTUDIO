@@ -471,11 +471,11 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
                   title="Select day to edit workout"
                   className="w-full flex items-center justify-between gap-1 rounded-lg px-1 py-1 text-left hover:bg-gray-50 cursor-pointer">
                   <span className="text-xs font-bold text-[#111827]">{dayShort(date)} {parseISODate(date).getDate()}</span>
-                  {selected && <span className="text-[10px] font-bold text-[#B45309]">Editing</span>}
+                  {selected && <span className="text-[11px] font-bold text-[#B45309]">Editing</span>}
                 </button>
-                {isToday && <div className="mt-1 self-start rounded-full bg-[#FFC809] px-2 py-0.5 text-[10px] font-bold text-[#111827]">Today</div>}
+                {isToday && <div className="mt-1 self-start rounded-full bg-[#FFC809] px-2 py-0.5 text-[11px] font-bold text-[#111827]">Today</div>}
                 <div className="flex items-center justify-between gap-1 mt-2 mb-2">
-                  <span className="text-[10px] font-semibold text-gray-500">{workout ? status : 'Rest day'}</span>
+                  <span className="text-[11px] font-semibold text-gray-500">{workout ? status : 'Rest day'}</span>
                   {workout && !movingBlocked && <Grip className="w-3.5 h-3.5 text-gray-400" aria-label="Drag workout to another day" />}
                 </div>
                 {workout && (
@@ -497,7 +497,7 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
                         <div key={block.id} data-weekly-exercise={group.label}
                           data-superset-member={group.inSuperset ? group.groupLabel : undefined}
                           className={`rounded-lg bg-[#F7F8FA] px-2 py-2 min-w-0 ${group.inSuperset ? 'border-l-2 border-[#FFC809]' : ''}`}>
-                          {group.startsSuperset && <div className="mb-1 rounded bg-[#FFF4CF] px-1.5 py-1 text-[10px] font-semibold text-[#92400E]">
+                          {group.startsSuperset && <div className="mb-1 rounded bg-[#FFF4CF] px-1.5 py-1 text-[11px] font-semibold text-[#92400E]">
                             Superset {group.groupLabel} · {group.groupSize} exercises
                           </div>}
                           <div className="text-[11px] font-semibold text-[#111827] leading-snug break-words">
@@ -506,8 +506,8 @@ export const WeeklyWorkoutBoard: React.FC<WeeklyWorkoutBoardProps> = ({
                           <div className="text-[11px] text-gray-600 mt-0.5">
                             {block.sets} sets × {block.reps || '–'} reps
                           </div>
-                          {block.loadKg > 0 && <div className="text-[10px] text-gray-500">{formatWeight(block.loadKg)}</div>}
-                          {block.restSec > 0 && <div className="text-[10px] text-gray-500">Rest {block.restSec}s</div>}
+                          {block.loadKg > 0 && <div className="text-[11px] text-gray-500">{formatWeight(block.loadKg)}</div>}
+                          {block.restSec > 0 && <div className="text-[11px] text-gray-500">Rest {block.restSec}s</div>}
                           
                         </div>
                         );

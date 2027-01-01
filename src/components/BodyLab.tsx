@@ -434,11 +434,11 @@ export const BodyLab: React.FC<{
                   </div>
                   <div className="text-2xl font-bold tabular-nums">{val === null ? '—' : `${val}°`}</div>
                   {sev ? (
-                    <span className={`inline-block mt-1 text-[10.5px] font-bold px-2 py-0.5 rounded-full ${sevBg[sev]}`}>
+                    <span className={`inline-block mt-1 text-[11.5px] font-bold px-2 py-0.5 rounded-full ${sevBg[sev]}`}>
                       {sevText[sev]}
                     </span>
                   ) : (
-                    <span className="inline-block mt-1 text-[10.5px] text-gray-400">Not measured</span>
+                    <span className="inline-block mt-1 text-[11.5px] text-gray-400">Not measured</span>
                   )}
                 </button>
               );

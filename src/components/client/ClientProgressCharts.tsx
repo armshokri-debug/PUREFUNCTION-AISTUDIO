@@ -731,7 +731,7 @@ export const ClientProgressCharts: React.FC<{
                           {formatDate(sess.date)}
                         </span>
                         {isPbSession && (
-                          <span className="inline-flex items-center gap-1 bg-[#FFC809] text-[#111827] text-[10px] font-bold px-2 py-0.5 rounded-full">
+                          <span className="inline-flex items-center gap-1 bg-[#FFC809] text-[#111827] text-[11px] font-bold px-2 py-0.5 rounded-full">
                             Personal Best
                           </span>
                         )}

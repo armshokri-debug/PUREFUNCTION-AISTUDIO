@@ -109,7 +109,7 @@ export const Thread: React.FC<{
                     {m.body}
                   </div>
                 )}
-                <span className="text-[10.5px] text-gray-400 px-1">
+                <span className="text-[11.5px] text-gray-400 px-1">
                   {time(m.createdAt)}
                   {mine && m.readAt ? ' · Seen' : ''}
                 </span>

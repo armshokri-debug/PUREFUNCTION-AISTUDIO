@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+@theme {
+  /* gray-400 (#9ca3af) is 2.54:1 on white; use the gray-500 value so
+     secondary text/icons meet contrast without touching every class. */
+  --color-gray-400: #6b7280;
+}
+
 @layer base {
   html, body {
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;

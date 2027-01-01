@@ -269,7 +269,7 @@ export const ClientTodayView: React.FC<ClientTodayViewProps> = ({ client, onUpda
                   active ? 'pf-glass-button pf-gold-action bg-[#FFC809] text-[#111827]' : d === today ? 'bg-[#FEF3C7] text-[#111827]' : 'text-gray-600'
                 }`}
               >
-                <div className="text-[10px] font-semibold">{dayShort(d)}</div>
+                <div className="text-[11px] font-semibold">{dayShort(d)}</div>
                 <div className="text-sm font-bold tabular-nums">{parseISODate(d).getDate()}</div>
                 <div className="h-1.5 flex justify-center mt-0.5">
                   {st && (

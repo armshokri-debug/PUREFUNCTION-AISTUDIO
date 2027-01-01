@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AlertCircle, AlertTriangle, Loader2, X } from 'lucide-react';
 import { deleteAccountRemote } from '../cloud/deleteAccount';
+import { useDialog } from '../lib/useDialog';
 
 /**
  * In-app account deletion entry point (Apple Guideline 5.1.1(v)).
@@ -13,6 +14,7 @@ export const DeleteAccountButton: React.FC<{ onDeleted: () => Promise<void> }> =
   const [error, setError] = useState<string | null>(null);
   const canDelete = confirmText.trim().toUpperCase() === 'DELETE';
 
+  const dialogRef = useDialog(() => { if (!deleting) { setOpen(false); setConfirmText(''); setError(null); } }, !deleting, open);
   const close = () => {
     if (deleting) return;
     setOpen(false);
@@ -54,6 +56,7 @@ export const DeleteAccountButton: React.FC<{ onDeleted: () => Promise<void> }> =
           onClick={close}
         >
           <div
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="delete-account-title"

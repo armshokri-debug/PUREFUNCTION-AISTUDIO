@@ -111,7 +111,7 @@ export const ClientProgressView: React.FC<ClientProgressViewProps> = ({
                 </div>
                 <div className="text-[11px] font-semibold break-words">{p.name}</div>
                 <div
-                  className={`text-[10px] ${
+                  className={`text-[11px] ${
                     isCurrent ? 'text-[#854D0E]' : 'text-gray-600'
                   }`}
                 >

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AlertCircle, AlertTriangle, Loader2, X } from 'lucide-react';
 import { ClientProfile } from '../../types';
+import { useDialog } from '../../lib/useDialog';
 
 export type DeleteClientOutcome =
   | { ok: true }
@@ -22,6 +23,7 @@ export const ClientDeleteModal: React.FC<ClientDeleteModalProps> = ({
 }) => {
   const [confirmName, setConfirmName] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const dialogRef = useDialog(onClose, !deleting);
   const [error, setError] = useState<string | null>(null);
   const [canRetry, setCanRetry] = useState(false);
   const isTest = Boolean(client.isTestClient);
@@ -62,6 +64,7 @@ export const ClientDeleteModal: React.FC<ClientDeleteModalProps> = ({
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="delete-client-title"

@@ -129,10 +129,10 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                   : 'text-center';
               return (
                 <div key={phase.week} className={alignClass}>
-                  <div className="text-[10px] sm:text-sm font-medium text-[#111827] break-words">
+                  <div className="text-[11px] sm:text-sm font-medium text-[#111827] break-words">
                     {phase.label}
                   </div>
-                  <div className="text-[10px] sm:text-sm text-gray-500 break-words">
+                  <div className="text-[11px] sm:text-sm text-gray-500 break-words">
                     {phase.sub}
                   </div>
                 </div>

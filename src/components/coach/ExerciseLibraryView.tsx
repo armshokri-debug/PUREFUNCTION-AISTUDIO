@@ -205,7 +205,7 @@ export const ExerciseLibraryView: React.FC<ExerciseLibraryViewProps> = ({
           <ol className="space-y-2">
             {activeExercise.cues.map((cue, idx) => (
               <li key={idx} className="flex items-start gap-2.5 text-xs text-[#111827]">
-                <span className="w-4 h-4 rounded-full bg-[#111827] text-[#FFC809] text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                <span className="w-4 h-4 rounded-full bg-[#111827] text-[#FFC809] text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
                   {idx + 1}
                 </span>
                 <span className="leading-relaxed text-gray-700">{cue}</span>
