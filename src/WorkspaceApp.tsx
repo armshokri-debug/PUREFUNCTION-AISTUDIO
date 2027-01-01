@@ -12,6 +12,7 @@ import { ExerciseLibraryProvider } from './state/ExerciseLibrary';
 import { ReferView } from './components/client/ReferView';
 import { ReferralsPanel } from './components/coach/ReferralsPanel';
 import { deleteClientRemote } from './cloud/deleteClient';
+import { DeleteAccountButton } from './components/DeleteAccountButton';
 import {
   canPermanentlyDeleteClient,
   createClientProfile,
@@ -855,6 +856,8 @@ export function Workspace({ store, profile }: { store: ClientsStore; profile: Pr
           {role === 'client' && selectedClient && !clientUsesSidebar && (
             <ProfilePhotoButton client={selectedClient} onUpdateClient={handleUpdateClient} />
           )}
+
+          {profile && <DeleteAccountButton onDeleted={signOut} />}
 
           {profile && (
             <button
